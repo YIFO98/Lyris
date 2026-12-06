@@ -17,7 +17,10 @@ public actor LyricsStore {
 
     private let cacheDirectory: URL
     private let manualDirectory: URL
-    private let translationDirectory: URL
+    private var translationDirectory: URL
+    /// Song and language → file names of its stored translations, built on
+    /// first use by reading the folder once.
+    private var archiveIndex: [String: Set<String>]?
     private let fileManager = FileManager.default
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -30,10 +33,16 @@ public actor LyricsStore {
         return decoder
     }()
 
-    public init(rootDirectory: URL) {
+    /// `translationDirectory` moves stored translations elsewhere, such as
+    /// a folder in iCloud Drive. Without it they live under `rootDirectory`.
+    public init(rootDirectory: URL, translationDirectory: URL? = nil) {
         cacheDirectory = rootDirectory.appendingPathComponent("Cache", isDirectory: true)
         manualDirectory = rootDirectory.appendingPathComponent("Manual", isDirectory: true)
-        translationDirectory = rootDirectory.appendingPathComponent("Translations", isDirectory: true)
+        self.translationDirectory = translationDirectory ?? Self.defaultTranslationDirectory(in: rootDirectory)
+    }
+
+    public static func defaultTranslationDirectory(in rootDirectory: URL) -> URL {
+        rootDirectory.appendingPathComponent("Translations", isDirectory: true)
     }
 
     // MARK: Provider cache
@@ -92,24 +101,126 @@ public actor LyricsStore {
     /// Translations stay when the lyrics cache is cleared: an API engine
     /// would have to be paid again to rebuild them.
     public func translations(for key: String, fingerprint: String) -> [String: String]? {
-        guard let data = try? Data(contentsOf: translationURL(for: key)),
-              let record = try? decoder.decode(TranslationRecord.self, from: data),
+        guard let record = readTranslationRecord(at: translationURL(for: key)),
               record.key == key, record.fingerprint == fingerprint else { return nil }
         return record.translations
     }
 
-    public func storeTranslations(_ translations: [String: String], for key: String, fingerprint: String, now: Date = Date()) {
-        let record = TranslationRecord(key: key, fingerprint: fingerprint, storedAt: now, translations: translations)
-        write(try? encoder.encode(record), to: translationURL(for: key))
+    /// Stores one engine's translation of one song.
+    public func storeTranslations(
+        _ translations: [String: String],
+        lyricsKey: String,
+        identity: String,
+        targetLanguage: String,
+        fingerprint: String,
+        now: Date = Date()
+    ) {
+        let key = Self.translationKey(lyricsKey: lyricsKey, identity: identity, targetLanguage: targetLanguage)
+        let record = TranslationRecord(
+            key: key,
+            fingerprint: fingerprint,
+            storedAt: now,
+            translations: translations,
+            lyricsKey: lyricsKey,
+            identity: identity,
+            targetLanguage: targetLanguage
+        )
+        let url = translationURL(for: key)
+        write(try? encoder.encode(record), to: url)
+        if archiveIndex != nil {
+            archiveIndex?[Self.songKey(lyricsKey, targetLanguage), default: []].insert(url.lastPathComponent)
+        }
+    }
+
+    /// Every stored translation of these lyrics into `targetLanguage`, from
+    /// any engine, newest first. Translations of other lyrics for the same
+    /// song (a different fingerprint) are left out.
+    public func archivedTranslations(
+        lyricsKey: String,
+        targetLanguage: String,
+        fingerprint: String
+    ) -> [ArchivedTranslation] {
+        let names = index()[Self.songKey(lyricsKey, targetLanguage)] ?? []
+        return names
+            .compactMap { readTranslationRecord(at: translationDirectory.appendingPathComponent($0)) }
+            .compactMap { record -> ArchivedTranslation? in
+                guard record.fingerprint == fingerprint,
+                      let parts = record.parts,
+                      parts.lyricsKey == lyricsKey,
+                      parts.targetLanguage == targetLanguage else { return nil }
+                return ArchivedTranslation(identity: parts.identity, storedAt: record.storedAt, translations: record.translations)
+            }
+            .sorted { $0.storedAt > $1.storedAt }
     }
 
     public func clearTranslations() {
         try? fileManager.removeItem(at: translationDirectory)
+        archiveIndex = [:]
     }
 
     /// Bytes used by stored translations.
     public func translationsSize() -> Int {
         directorySize(translationDirectory)
+    }
+
+    /// Number of stored translation files.
+    public func translationCount() -> Int {
+        translationFiles(in: translationDirectory).count
+    }
+
+    public var currentTranslationDirectory: URL { translationDirectory }
+
+    /// Moves future reads and writes to `directory`. Stored translations are
+    /// copied there first; a file already in `directory` is kept. Nothing is
+    /// deleted from the old folder. Returns how many files were copied.
+    @discardableResult
+    public func useTranslationDirectory(_ directory: URL) throws -> Int {
+        let directory = directory.standardizedFileURL
+        guard directory != translationDirectory.standardizedFileURL else { return 0 }
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        var copied = 0
+        for file in translationFiles(in: translationDirectory) {
+            let destination = directory.appendingPathComponent(file.lastPathComponent)
+            guard !fileManager.fileExists(atPath: destination.path) else { continue }
+            try fileManager.copyItem(at: file, to: destination)
+            copied += 1
+        }
+        translationDirectory = directory
+        archiveIndex = nil
+        return copied
+    }
+
+    private func index() -> [String: Set<String>] {
+        if let archiveIndex { return archiveIndex }
+        var built: [String: Set<String>] = [:]
+        for file in translationFiles(in: translationDirectory) {
+            guard let parts = readTranslationRecord(at: file)?.parts else { continue }
+            built[Self.songKey(parts.lyricsKey, parts.targetLanguage), default: []].insert(file.lastPathComponent)
+        }
+        archiveIndex = built
+        return built
+    }
+
+    private func translationFiles(in directory: URL) -> [URL] {
+        let files = (try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        return files.filter { $0.pathExtension == "json" }
+    }
+
+    private func readTranslationRecord(at url: URL) -> TranslationRecord? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? decoder.decode(TranslationRecord.self, from: data)
+    }
+
+    static func translationKey(lyricsKey: String, identity: String, targetLanguage: String) -> String {
+        "\(lyricsKey)|\(identity)|\(targetLanguage)"
+    }
+
+    private static func songKey(_ lyricsKey: String, _ targetLanguage: String) -> String {
+        lyricsKey + "\u{1F}" + targetLanguage
     }
 
     // MARK: Files
@@ -159,17 +270,61 @@ public actor LyricsStore {
         return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
 
-    private struct TranslationRecord: Codable {
+    struct TranslationRecord: Codable {
         var key: String
         var fingerprint: String
         var storedAt: Date
         var translations: [String: String]
+        // Written since 2.0 round 3. Older records only have `key`.
+        var lyricsKey: String?
+        var identity: String?
+        var targetLanguage: String?
+
+        struct Parts: Equatable {
+            var lyricsKey: String
+            var identity: String
+            var targetLanguage: String
+        }
+
+        var parts: Parts? {
+            if let lyricsKey, let identity, let targetLanguage {
+                return Parts(lyricsKey: lyricsKey, identity: identity, targetLanguage: targetLanguage)
+            }
+            return Self.parts(ofKey: key)
+        }
+
+        /// Splits `title|artist|duration|identity|language`. An identity can
+        /// contain "|" itself, so it is everything between the song and the
+        /// language.
+        static func parts(ofKey key: String) -> Parts? {
+            let pieces = key.components(separatedBy: "|")
+            guard pieces.count >= 5 else { return nil }
+            return Parts(
+                lyricsKey: pieces[0..<3].joined(separator: "|"),
+                identity: pieces[3..<(pieces.count - 1)].joined(separator: "|"),
+                targetLanguage: pieces[pieces.count - 1]
+            )
+        }
     }
 
     private struct CacheRecord: Codable {
         var key: String
         var storedAt: Date
         var document: LyricsDocument?
+    }
+}
+
+/// One engine's stored translation of a song.
+public struct ArchivedTranslation: Equatable, Sendable {
+    /// The engine's `cacheIdentity`.
+    public var identity: String
+    public var storedAt: Date
+    public var translations: [String: String]
+
+    public init(identity: String, storedAt: Date, translations: [String: String]) {
+        self.identity = identity
+        self.storedAt = storedAt
+        self.translations = translations
     }
 }
 

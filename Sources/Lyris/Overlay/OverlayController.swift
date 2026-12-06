@@ -217,11 +217,11 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         let root: AnyView
         switch newStyle {
         case .island:
-            root = AnyView(IslandView(model: model, state: island))
+            root = AnyView(IslandView(model: model, state: island).overlayMenu(model: model, style: .island, hide: hide))
         case .card:
-            root = AnyView(CardView(model: model, hover: hover, onHide: { [weak self] in self?.hideOnThisDisplay() }))
+            root = AnyView(CardView(model: model, hover: hover).overlayMenu(model: model, style: .card, hide: hide))
         case .desktopLyrics:
-            root = AnyView(DesktopLyricsView(model: model, hover: hover, onHide: { [weak self] in self?.hideOnThisDisplay() }))
+            root = AnyView(DesktopLyricsView(model: model, hover: hover).overlayMenu(model: model, style: .desktopLyrics, hide: hide))
         case .hidden:
             return
         }
@@ -233,7 +233,11 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         panel.contentView = hostingView
     }
 
-    /// The close button on a card or the desktop lyrics.
+    private var hide: () -> Void {
+        { [weak self] in self?.hideOnThisDisplay() }
+    }
+
+    /// "Hide on this display" in the right-click menu.
     private func hideOnThisDisplay() {
         guard let display else { return }
         model.setStyle(.hidden, for: display)
@@ -288,5 +292,31 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         let displays = model.displays.displays
         let placement = FloatingLayout.placement(for: panel.frame, style: style, on: display)
         model.preferences.placements = FloatingLayout.storing(placement, among: displays, in: model.preferences.placements)
+    }
+}
+
+/// Right-click menu of the island, the card and the desktop lyrics. Hiding
+/// lives here instead of a close button that is easy to hit by mistake.
+private struct OverlayMenu: ViewModifier {
+    let model: AppModel
+    let style: OverlayStyle
+    let hide: () -> Void
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button("打开歌词窗口") { model.openLyricsWindow() }
+            if style == .desktopLyrics {
+                Button("锁定（鼠标穿透）") { model.preferences.desktopLyricsLocked = true }
+            }
+            Button("显示设置…") { model.openSettings() }
+            Divider()
+            Button("在这块屏幕上隐藏", action: hide)
+        }
+    }
+}
+
+extension View {
+    fileprivate func overlayMenu(model: AppModel, style: OverlayStyle, hide: @escaping () -> Void) -> some View {
+        modifier(OverlayMenu(model: model, style: style, hide: hide))
     }
 }

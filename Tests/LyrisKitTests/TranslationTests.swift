@@ -104,10 +104,189 @@ final class TranslationServiceTests: XCTestCase {
 
     func testClearingLyricsCacheKeepsTranslations() async throws {
         let store = LyricsStore(rootDirectory: directory)
-        await store.storeTranslations(["a": "甲"], for: "k", fingerprint: "f")
+        await store.storeTranslations(["a": "甲"], lyricsKey: "s|a|1", identity: "x", targetLanguage: "zh-Hans", fingerprint: "f")
         await store.clearCache()
-        let kept = await store.translations(for: "k", fingerprint: "f")
+        let kept = await store.translations(for: "s|a|1|x|zh-Hans", fingerprint: "f")
         XCTAssertEqual(kept, ["a": "甲"])
+    }
+
+    func testReportsUsageOnlyForNewTranslations() async throws {
+        let store = LyricsStore(rootDirectory: directory)
+        let service = TranslationService(translator: BillingTranslator(), store: store)
+        let doc = document(["Hello"])
+        let first = try await service.translateWithDetails(doc, for: track, targetLanguage: "zh-Hans")
+        let second = try await service.translateWithDetails(doc, for: track, targetLanguage: "zh-Hans")
+        XCTAssertFalse(first.fromArchive)
+        XCTAssertEqual(first.usage, TokenUsage(inputTokens: 100, outputTokens: 20))
+        XCTAssertTrue(second.fromArchive)
+        XCTAssertNil(second.usage)
+    }
+}
+
+private struct BillingTranslator: LyricsTranslator {
+    var cacheIdentity: String { "openai:https://api.deepseek.com|deepseek-flash" }
+
+    func translate(_ request: TranslationRequest) async throws -> [String] {
+        try await translateReportingUsage(request).lines
+    }
+
+    func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
+        TranslatedLines(lines: request.lines.map { "D:" + $0 }, usage: TokenUsage(inputTokens: 100, outputTokens: 20))
+    }
+}
+
+private struct FixedTranslator: LyricsTranslator {
+    var cacheIdentity: String
+    var prefix: String
+
+    func translate(_ request: TranslationRequest) async throws -> [String] {
+        request.lines.map { prefix + $0 }
+    }
+}
+
+final class TranslationArchiveTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func translate(_ doc: LyricsDocument, identity: String, prefix: String, store: LyricsStore) async throws {
+        let service = TranslationService(translator: FixedTranslator(cacheIdentity: identity, prefix: prefix), store: store)
+        _ = try await service.translate(doc, for: track, targetLanguage: "zh-Hans")
+    }
+
+    func testFindsTranslationFromAnyEngine() async throws {
+        let store = LyricsStore(rootDirectory: directory)
+        let doc = document(["Hello", "World"])
+        try await translate(doc, identity: "openai:https://api.deepseek.com|deepseek-flash", prefix: "D:", store: store)
+
+        // A fresh store, as after relaunching, reads the folder again.
+        let archive = TranslationArchive(store: LyricsStore(rootDirectory: directory))
+        let hit = await archive.lookup(doc, for: track, targetLanguage: "zh-Hans", preferring: ["anthropic:claude-opus-5-5"])
+        XCTAssertEqual(hit?.identity, "openai:https://api.deepseek.com|deepseek-flash")
+        XCTAssertEqual(hit?.document.lines.map(\.translation), ["D:Hello", "D:World"])
+        XCTAssertEqual(hit?.fromArchive, true)
+
+        let otherLanguage = await archive.lookup(doc, for: track, targetLanguage: "ja")
+        XCTAssertNil(otherLanguage)
+        let otherLyrics = await archive.lookup(document(["Hello", "Changed"]), for: track, targetLanguage: "zh-Hans")
+        XCTAssertNil(otherLyrics)
+    }
+
+    func testPrefersCurrentEngineThenAPIOverSystem() async throws {
+        let store = LyricsStore(rootDirectory: directory)
+        let doc = document(["Hello"])
+        try await translate(doc, identity: "anthropic:claude-opus-5-5", prefix: "C:", store: store)
+        try await translate(doc, identity: "apple:en", prefix: "S:", store: store)
+        let archive = TranslationArchive(store: store)
+
+        let any = await archive.lookup(doc, for: track, targetLanguage: "zh-Hans")
+        XCTAssertEqual(any?.identity, "anthropic:claude-opus-5-5")
+
+        let preferred = await archive.lookup(doc, for: track, targetLanguage: "zh-Hans", preferring: ["apple:en"])
+        XCTAssertEqual(preferred?.identity, "apple:en")
+    }
+
+    func testReadsRecordsWrittenBeforeRound3() async throws {
+        // Older builds wrote only `key`, which joins song, engine and
+        // language; the engine itself can contain "|".
+        let lines = ["Hello"]
+        let key = "song|artist|200|openai:https://api.deepseek.com|deepseek-flash|zh-Hans"
+        let json = """
+        {"key":"\(key)","fingerprint":"\(TranslationPlanner.fingerprint(of: lines))","storedAt":"2026-12-06T10:00:00Z","translations":{"Hello":"你好"}}
+        """
+        let folder = LyricsStore.defaultTranslationDirectory(in: directory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: folder.appendingPathComponent(LyricsStore.fileName(for: key) + ".json"))
+
+        let archived = await LyricsStore(rootDirectory: directory).archivedTranslations(
+            lyricsKey: "song|artist|200",
+            targetLanguage: "zh-Hans",
+            fingerprint: TranslationPlanner.fingerprint(of: lines)
+        )
+        XCTAssertEqual(archived.map(\.identity), ["openai:https://api.deepseek.com|deepseek-flash"])
+        XCTAssertEqual(archived.first?.translations, ["Hello": "你好"])
+    }
+
+    func testMovingTheFolderCopiesAndKeepsTheOldFiles() async throws {
+        let store = LyricsStore(rootDirectory: directory)
+        let doc = document(["Hello"])
+        try await translate(doc, identity: "apple:en", prefix: "S:", store: store)
+        let oldFolder = LyricsStore.defaultTranslationDirectory(in: directory)
+        let newFolder = directory.appendingPathComponent("iCloud/Lyris 翻译", isDirectory: true)
+
+        let copied = try await store.useTranslationDirectory(newFolder)
+        XCTAssertEqual(copied, 1)
+        let oldCount = try FileManager.default.contentsOfDirectory(atPath: oldFolder.path).count
+        XCTAssertEqual(oldCount, 1)
+        let current = await store.currentTranslationDirectory
+        XCTAssertEqual(current.standardizedFileURL, newFolder.standardizedFileURL)
+
+        let hit = await TranslationArchive(store: LyricsStore(rootDirectory: directory, translationDirectory: newFolder))
+            .lookup(doc, for: track, targetLanguage: "zh-Hans")
+        XCTAssertEqual(hit?.identity, "apple:en")
+        let again = try await store.useTranslationDirectory(newFolder)
+        XCTAssertEqual(again, 0)
+    }
+
+    func testIdentityNames() {
+        XCTAssertEqual(TranslationIdentity.displayName(of: "openai:https://api.deepseek.com|deepseek-flash"), "DeepSeek · deepseek-flash")
+        XCTAssertEqual(TranslationIdentity.displayName(of: "openai:https://dashscope-intl.aliyuncs.com/compatible-mode/v1|qwen-plus"), "通义千问 · qwen-plus")
+        XCTAssertEqual(TranslationIdentity.serviceName(of: "openai:https://generativelanguage.googleapis.com/v1beta/openai|gemini-3.8-flash"), "Gemini")
+        XCTAssertEqual(TranslationIdentity.displayName(of: "anthropic:claude-haiku-5-5"), "Claude · claude-haiku-5-5")
+        XCTAssertEqual(TranslationIdentity.displayName(of: "apple:en"), "系统翻译")
+        XCTAssertEqual(TranslationIdentity.serviceName(of: "openai:https://llm.example.org/v1|m"), "llm.example.org")
+        XCTAssertTrue(TranslationIdentity.isSystem("apple:ja"))
+        XCTAssertNil(TranslationIdentity.model(of: "apple:ja"))
+    }
+}
+
+final class UsageLedgerTests: XCTestCase {
+    func testBuiltInPrices() throws {
+        let december = ISO8601DateFormatter().date(from: "2026-12-06T12:00:00Z")!
+        let january = ISO8601DateFormatter().date(from: "2027-01-02T12:00:00Z")!
+        XCTAssertEqual(ModelPricing.builtIn(for: "deepseek-flash")?.outputPerMillion, 1.20)
+        XCTAssertEqual(ModelPricing.builtIn(for: "models/gemini-3.8-flash", on: december)?.inputPerMillion, 0.75)
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-3.8-flash", on: january)?.inputPerMillion, 1.50)
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-3.1-flash-lite")?.inputPerMillion, 0.25)
+        XCTAssertEqual(ModelPricing.builtIn(for: "claude-haiku-5-5")?.outputPerMillion, 0.50)
+        XCTAssertNil(ModelPricing.builtIn(for: "some-new-model"))
+    }
+
+    func testRecordsSongsTokensAndCost() throws {
+        var ledger = UsageLedger()
+        let price = ModelPrice(inputPerMillion: 0.30, outputPerMillion: 1.20)
+        // Whole seconds, because the file stores ISO 8601 dates.
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        ledger.record(service: "DeepSeek", model: "deepseek-flash", usage: TokenUsage(inputTokens: 1_000_000, outputTokens: 500_000), price: price, at: now)
+        ledger.record(service: "DeepSeek", model: "deepseek-flash", usage: TokenUsage(inputTokens: 1_000, outputTokens: 1_000), price: nil, at: now)
+        ledger.recordArchiveHit(at: now)
+
+        let entry = try XCTUnwrap(ledger.entries.first)
+        XCTAssertEqual(ledger.entries.count, 1)
+        XCTAssertEqual(entry.songs, 2)
+        XCTAssertEqual(entry.inputTokens, 1_001_000)
+        XCTAssertEqual(entry.cost, 0.90, accuracy: 0.0001)
+        XCTAssertEqual(entry.unpricedSongs, 1)
+        XCTAssertEqual(ledger.archiveHits, 1)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        ledger.save(to: url)
+        XCTAssertEqual(UsageLedger.load(from: url), ledger)
+    }
+
+    func testParsesUsageFromBothFormats() {
+        let anthropic = Data(#"{"usage":{"input_tokens":120,"cache_read_input_tokens":30,"output_tokens":45}}"#.utf8)
+        XCTAssertEqual(AnthropicTranslator.usage(in: anthropic), TokenUsage(inputTokens: 150, outputTokens: 45))
+        let openAI = Data(#"{"usage":{"prompt_tokens":200,"completion_tokens":80,"total_tokens":280}}"#.utf8)
+        XCTAssertEqual(OpenAICompatibleTranslator.usage(in: openAI), TokenUsage(inputTokens: 200, outputTokens: 80))
+        XCTAssertNil(OpenAICompatibleTranslator.usage(in: Data("{}".utf8)))
     }
 }
 

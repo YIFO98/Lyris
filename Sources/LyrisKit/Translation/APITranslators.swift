@@ -27,6 +27,10 @@ public struct AnthropicTranslator: LyricsTranslator {
     public var cacheIdentity: String { "anthropic:\(model)" }
 
     public func translate(_ request: TranslationRequest) async throws -> [String] {
+        try await translateReportingUsage(request).lines
+    }
+
+    public func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
         let body = try JSONSerialization.data(withJSONObject: requestBody(for: request))
         var headers = [
@@ -45,7 +49,7 @@ public struct AnthropicTranslator: LyricsTranslator {
             timeout: 120
         ))
         try Self.checkStatus(response)
-        return try Self.parse(response.data)
+        return TranslatedLines(lines: try Self.parse(response.data), usage: Self.usage(in: response.data))
     }
 
     func requestBody(for request: TranslationRequest) -> [String: Any] {
@@ -107,6 +111,18 @@ public struct AnthropicTranslator: LyricsTranslator {
             .compactMap { $0["text"] as? String }
             .joined()
         return try TranslationPrompt.parseAnswer(text)
+    }
+
+    /// `usage.input_tokens` (plus any cached input) and
+    /// `usage.output_tokens`.
+    static func usage(in data: Data) -> TokenUsage? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let usage = object["usage"] as? [String: Any],
+              let input = (usage["input_tokens"] as? NSNumber)?.intValue,
+              let output = (usage["output_tokens"] as? NSNumber)?.intValue else { return nil }
+        let cacheRead = (usage["cache_read_input_tokens"] as? NSNumber)?.intValue ?? 0
+        let cacheWrite = (usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0
+        return TokenUsage(inputTokens: input + cacheRead + cacheWrite, outputTokens: output)
     }
 
     static func errorMessage(in data: Data) -> String {
@@ -224,6 +240,10 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
     public var cacheIdentity: String { "openai:\(baseURL)|\(model)" }
 
     public func translate(_ request: TranslationRequest) async throws -> [String] {
+        try await translateReportingUsage(request).lines
+    }
+
+    public func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
         guard !model.isEmpty else { throw TranslationError.unavailable("请填写模型名称") }
         guard let url = URL(string: baseURL + "/chat/completions") else {
@@ -242,7 +262,7 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         }
     }
 
-    private func send(_ request: TranslationRequest, to url: URL, relaxed: Bool) async throws -> [String] {
+    private func send(_ request: TranslationRequest, to url: URL, relaxed: Bool) async throws -> TranslatedLines {
         let body = try JSONSerialization.data(withJSONObject: requestBody(for: request, relaxed: relaxed))
         let response = try await client.send(HTTPRequest(
             url: url,
@@ -255,7 +275,7 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
             timeout: 120
         ))
         try AnthropicTranslator.checkStatus(response)
-        return try Self.parse(response.data)
+        return TranslatedLines(lines: try Self.parse(response.data), usage: Self.usage(in: response.data))
     }
 
     /// `relaxed` drops the schema and reasoning fields for services that
@@ -306,5 +326,15 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
             throw TranslationError.invalidResponse
         }
         return try TranslationPrompt.parseAnswer(content)
+    }
+
+    /// `usage.prompt_tokens` and `usage.completion_tokens`; reasoning
+    /// tokens are part of the completion count.
+    static func usage(in data: Data) -> TokenUsage? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let usage = object["usage"] as? [String: Any],
+              let input = (usage["prompt_tokens"] as? NSNumber)?.intValue,
+              let output = (usage["completion_tokens"] as? NSNumber)?.intValue else { return nil }
+        return TokenUsage(inputTokens: input, outputTokens: output)
     }
 }

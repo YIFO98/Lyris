@@ -9,13 +9,13 @@ enum CardLayout {
 
 /// A small now-playing card: cover, song, the current line and its
 /// translation. Controls replace the song name while the pointer is over it.
+/// Its background has its own settings, apart from the desktop lyrics.
 struct CardView: View {
     let model: AppModel
     let hover: HoverState
-    var onHide: () -> Void = {}
 
     var body: some View {
-        let appearance = model.preferences.appearance
+        let appearance = model.preferences.cardAppearance.lyrics
         let artwork = model.artworkColor
         let text = appearance.textStyle(artwork: artwork)
 
@@ -49,7 +49,6 @@ struct CardView: View {
             PlaybackProgress(player: model.player, interactive: false, showsTimes: false, tint: artwork ?? .white)
         }
         .foregroundStyle(text)
-        .lyricShadow(opacity: appearance.background == .none && appearance.shadow ? 0.6 : 0)
         .padding(14)
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
         .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork))
@@ -67,9 +66,6 @@ struct CardView: View {
                     model.openLyricsWindow()
                 } label: {
                     Label("打开歌词窗口", systemImage: "quote.bubble")
-                }
-                Button(action: onHide) {
-                    Label("这块屏幕不再显示", systemImage: "xmark")
                 }
             }
             .labelStyle(.iconOnly)

@@ -1,6 +1,7 @@
 import AppKit
 import LyrisKit
 import Observation
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Loads lyrics for the playing track and keeps imported lyrics.
@@ -17,12 +18,21 @@ final class LyricsController {
 
     enum TranslationStatus: Equatable {
         case idle
+        /// Automatic translation is off and nothing is stored for the song.
+        case off
         /// The lyrics already carry a second language.
         case builtIn
         /// The lyrics are already in the target language.
         case notNeeded
-        case translating
-        case translated(engine: String)
+        /// Working, with nothing on screen yet. Names the engine.
+        case translating(String)
+        /// Read from the archive at no cost. Names the engine that made it.
+        case archived(String)
+        /// A new translation, with a note when the chosen engine failed and
+        /// another one stood in.
+        case translated(String, note: String? = nil)
+        /// `shown` is on screen while `by` makes a better one.
+        case polishing(shown: String, by: String)
         case failed(String)
     }
 
@@ -40,14 +50,20 @@ final class LyricsController {
     @ObservationIgnored private let service: LyricsService
     @ObservationIgnored let store: LyricsStore
     @ObservationIgnored private let preferences: Preferences
+    @ObservationIgnored private let usage: UsageTracker
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var translationTask: Task<Void, Never>?
     /// The lyrics as loaded, before translation.
     @ObservationIgnored private var original: LyricsDocument?
 
-    init(directory: URL, userAgent: String, preferences: Preferences) {
+    init(directory: URL, userAgent: String, preferences: Preferences, usage: UsageTracker) {
         self.preferences = preferences
-        store = LyricsStore(rootDirectory: directory)
+        self.usage = usage
+        let folder = preferences.translationFolder
+        store = LyricsStore(
+            rootDirectory: directory,
+            translationDirectory: folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true)
+        )
         service = LyricsService(
             provider: LRCLIBProvider(userAgent: userAgent),
             store: store
@@ -85,7 +101,7 @@ final class LyricsController {
                 case .found(let document):
                     state = .loaded(document)
                     original = document
-                    translate(document, for: track, refresh: false)
+                    translate(document, for: track, refresh: false, countsArchiveHit: true)
                 case .notFound:
                     state = .notFound
                 }
@@ -105,7 +121,7 @@ final class LyricsController {
         self.track = track
         original = document
         state = .loaded(document)
-        translation = .translated(engine: "预览")
+        translation = .translated("预览")
     }
 
     // MARK: Translation
@@ -117,10 +133,11 @@ final class LyricsController {
         translate(original, for: track, refresh: true)
     }
 
-    /// Applies changed translation settings to the current lyrics.
+    /// Applies changed translation settings to the current lyrics. Stored
+    /// translations are read again, so this costs nothing unless the new
+    /// settings need a translation the archive does not have.
     func translationSettingsChanged() {
         guard let track, let original else { return }
-        if case .translated = translation { return }
         translate(original, for: track, refresh: false)
     }
 
@@ -132,13 +149,24 @@ final class LyricsController {
         translate(original, for: track, refresh: false)
     }
 
-    private func translate(_ document: LyricsDocument, for track: Track, refresh: Bool) {
+    /// The archive moved to another folder: read the current song from it.
+    func translationFolderChanged() {
+        translationSettingsChanged()
+    }
+
+    /// Order of work, cheapest first:
+    /// 1. The archive, from any engine. Nothing is paid twice.
+    /// 2. System translation, free and quick, so a line shows at once.
+    /// 3. The chosen API engine, which replaces the system translation.
+    /// `refresh` (the user asked to translate again) skips the archive and
+    /// runs even with automatic translation off.
+    private func translate(_ document: LyricsDocument, for track: Track, refresh: Bool, countsArchiveHit: Bool = false) {
         translationTask?.cancel()
         if document.hasTranslation {
             translation = .builtIn
             return
         }
-        guard preferences.translationEnabled, TranslationPlanner.needsTranslation(document) else {
+        guard TranslationPlanner.needsTranslation(document) else {
             translation = .idle
             return
         }
@@ -149,52 +177,143 @@ final class LyricsController {
             translation = .notNeeded
             return
         }
-        let engines = translators(sourceLanguage: language ?? "en")
+        let plan = translationPlan(sourceLanguage: language ?? "en")
+        let enabled = preferences.translationEnabled || refresh
+        let apiAllowed = enabled && !preferences.translationAPIPaused
+        let systemFirst = preferences.translationTwoStage
         let store = store
-        translation = .translating
+        let usage = usage
+
         translationTask = Task {
-            var lastError: Error?
-            var primaryFailure: String?
-            for (index, (name, translator)) in engines.enumerated() {
+            func isCurrent() -> Bool {
+                !Task.isCancelled && self.track == track && self.original == document
+            }
+            /// What is on screen so far, by engine name.
+            var shown: String?
+
+            if !refresh {
+                let preferred = [plan.api?.translator.cacheIdentity, plan.system?.cacheIdentity].compactMap { $0 }
+                if let hit = await TranslationArchive(store: store).lookup(
+                    document,
+                    for: track,
+                    targetLanguage: target,
+                    preferring: preferred
+                ) {
+                    guard isCurrent() else { return }
+                    state = .loaded(hit.document)
+                    let name = TranslationIdentity.displayName(of: hit.identity)
+                    translation = .archived(name)
+                    if countsArchiveHit { usage.recordArchiveHit() }
+                    // Only a stored system translation is worth replacing,
+                    // and only when an API engine is chosen and allowed.
+                    guard apiAllowed, plan.api != nil, TranslationIdentity.isSystem(hit.identity) else { return }
+                    shown = name
+                }
+            }
+            guard isCurrent() else { return }
+            guard enabled else {
+                state = .loaded(document)
+                translation = .off
+                return
+            }
+
+            let apiWillRun = plan.api != nil && apiAllowed
+            if shown == nil, let system = plan.system, !apiWillRun || systemFirst {
+                translation = .translating("系统翻译")
                 do {
-                    let service = TranslationService(translator: translator, store: store)
-                    let translated = try await service.translate(
-                        document,
-                        for: track,
-                        targetLanguage: target,
-                        refresh: refresh
-                    )
-                    guard !Task.isCancelled, self.track == track, self.original == document else { return }
-                    state = .loaded(translated)
-                    if let primaryFailure {
-                        translation = .translated(engine: "\(name)（\(primaryFailure)）")
-                    } else {
-                        translation = .translated(engine: name)
+                    let outcome = try await TranslationService(translator: system, store: store)
+                        .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
+                    guard isCurrent() else { return }
+                    state = .loaded(outcome.document)
+                    shown = "系统翻译"
+                    if !apiWillRun {
+                        translation = .translated("系统翻译")
+                        return
                     }
-                    return
                 } catch is CancellationError {
                     return
                 } catch {
-                    lastError = error
-                    if index == 0, engines.count > 1 {
-                        primaryFailure = "\(name)没成功：\(Self.translationMessage(for: error))"
+                    guard isCurrent() else { return }
+                    if !apiWillRun {
+                        translation = .failed(Self.translationMessage(for: error))
+                        return
                     }
                 }
             }
-            guard !Task.isCancelled, self.track == track else { return }
-            translation = .failed(Self.translationMessage(for: lastError))
+
+            guard let api = plan.api, apiAllowed else {
+                if shown == nil {
+                    translation = .failed(plan.api == nil
+                        ? "系统翻译需要 macOS 26 或更新版本，请在设置里选一种 API"
+                        : "API 已暂停，这台 Mac 也用不了系统翻译")
+                }
+                return
+            }
+            if let shown {
+                translation = .polishing(shown: shown, by: api.name)
+            } else {
+                translation = .translating(api.name)
+            }
+            do {
+                let outcome = try await TranslationService(translator: api.translator, store: store)
+                    .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
+                guard isCurrent() else { return }
+                withAnimation(.easeInOut(duration: 0.4)) {
+                    state = .loaded(outcome.document)
+                }
+                let name = TranslationIdentity.displayName(of: outcome.identity)
+                if outcome.fromArchive {
+                    translation = .archived(name)
+                } else {
+                    translation = .translated(name)
+                    usage.recordTranslation(identity: outcome.identity, usage: outcome.usage)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard isCurrent() else { return }
+                let note = "\(api.name)没成功：\(Self.translationMessage(for: error))"
+                if let shown {
+                    translation = .translated(shown, note: note)
+                    return
+                }
+                // Nothing on screen yet: system translation stands in.
+                guard let system = plan.system else {
+                    translation = .failed(Self.translationMessage(for: error))
+                    return
+                }
+                do {
+                    let outcome = try await TranslationService(translator: system, store: store)
+                        .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
+                    guard isCurrent() else { return }
+                    state = .loaded(outcome.document)
+                    translation = .translated("系统翻译", note: note)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard isCurrent() else { return }
+                    translation = .failed(note)
+                }
+            }
         }
     }
 
-    /// The chosen engine first; system translation as the fallback.
-    private func translators(sourceLanguage: String) -> [(String, LyricsTranslator)] {
-        let system: (String, LyricsTranslator) = ("系统翻译", SystemTranslator(sourceLanguage: sourceLanguage))
-        let fallback = SystemTranslator.isSupported ? [system] : []
+    private struct TranslationPlan {
+        /// The chosen API engine; nil when system translation is chosen.
+        var api: (name: String, translator: LyricsTranslator)?
+        /// nil before macOS 26.
+        var system: LyricsTranslator?
+    }
+
+    private func translationPlan(sourceLanguage: String) -> TranslationPlan {
+        let system: LyricsTranslator? = SystemTranslator.isSupported ? SystemTranslator(sourceLanguage: sourceLanguage) : nil
         let engine = preferences.translationEngine
-        guard let account = engine.keychainAccount else { return [system] }
+        guard let account = engine.keychainAccount else {
+            return TranslationPlan(api: nil, system: system)
+        }
         guard let key = KeychainStore.read(account) else {
-            // Say that the key is missing, then still try system translation.
-            return [(engine.shortName, MissingKeyTranslator())] + fallback
+            // Say that the key is missing; system translation still runs.
+            return TranslationPlan(api: (engine.shortName, MissingKeyTranslator()), system: system)
         }
         let translator: LyricsTranslator
         if let provider = engine.compatibleProvider {
@@ -207,7 +326,7 @@ final class LyricsController {
         } else {
             translator = AnthropicTranslator(apiKey: key, model: preferences.model(for: engine))
         }
-        return [(engine.shortName, translator)] + fallback
+        return TranslationPlan(api: (engine.shortName, translator), system: system)
     }
 
     static func translationMessage(for error: Error?) -> String {

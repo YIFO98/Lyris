@@ -31,6 +31,32 @@ public enum TranslationError: Error, Equatable, Sendable {
     case unavailable(String)
 }
 
+/// Tokens one API call used, as the service reported them.
+public struct TokenUsage: Equatable, Codable, Sendable {
+    public var inputTokens: Int
+    public var outputTokens: Int
+
+    public init(inputTokens: Int, outputTokens: Int) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+    }
+
+    public static func + (lhs: TokenUsage, rhs: TokenUsage) -> TokenUsage {
+        TokenUsage(inputTokens: lhs.inputTokens + rhs.inputTokens, outputTokens: lhs.outputTokens + rhs.outputTokens)
+    }
+}
+
+/// A translator's answer with the tokens it cost, when known.
+public struct TranslatedLines: Equatable, Sendable {
+    public var lines: [String]
+    public var usage: TokenUsage?
+
+    public init(lines: [String], usage: TokenUsage? = nil) {
+        self.lines = lines
+        self.usage = usage
+    }
+}
+
 /// Translates all lines of a song in one call, so the engine sees the
 /// whole song as context. Returns one translation per input line.
 public protocol LyricsTranslator: Sendable {
@@ -38,6 +64,15 @@ public protocol LyricsTranslator: Sendable {
     /// change of model does not reuse another model's output.
     var cacheIdentity: String { get }
     func translate(_ request: TranslationRequest) async throws -> [String]
+    /// Same as `translate`, plus the tokens used. Engines without a bill
+    /// report no usage.
+    func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines
+}
+
+extension LyricsTranslator {
+    public func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
+        TranslatedLines(lines: try await translate(request))
+    }
 }
 
 /// Pure helpers that decide what to translate and merge the result back
@@ -94,6 +129,24 @@ public enum TranslationPlanner {
     }
 }
 
+/// A translated document and where its translation came from.
+public struct TranslationOutcome: Equatable, Sendable {
+    public var document: LyricsDocument
+    /// `cacheIdentity` of the engine that made the translation.
+    public var identity: String
+    /// True when the translation was read from disk and cost nothing.
+    public var fromArchive: Bool
+    /// Tokens a new API translation used.
+    public var usage: TokenUsage?
+
+    public init(document: LyricsDocument, identity: String, fromArchive: Bool, usage: TokenUsage? = nil) {
+        self.document = document
+        self.identity = identity
+        self.fromArchive = fromArchive
+        self.usage = usage
+    }
+}
+
 /// Translates a document once, then serves it from the disk cache.
 public struct TranslationService: Sendable {
     private let translator: LyricsTranslator
@@ -110,13 +163,29 @@ public struct TranslationService: Sendable {
         targetLanguage: String,
         refresh: Bool = false
     ) async throws -> LyricsDocument {
-        guard TranslationPlanner.needsTranslation(document) else { return document }
+        try await translateWithDetails(document, for: track, targetLanguage: targetLanguage, refresh: refresh).document
+    }
+
+    public func translateWithDetails(
+        _ document: LyricsDocument,
+        for track: Track,
+        targetLanguage: String,
+        refresh: Bool = false
+    ) async throws -> TranslationOutcome {
+        let identity = translator.cacheIdentity
+        guard TranslationPlanner.needsTranslation(document) else {
+            return TranslationOutcome(document: document, identity: identity, fromArchive: true)
+        }
         let lines = TranslationPlanner.uniqueLines(in: document)
         let fingerprint = TranslationPlanner.fingerprint(of: lines)
-        let cacheKey = "\(track.lyricsKey)|\(translator.cacheIdentity)|\(targetLanguage)"
+        let cacheKey = LyricsStore.translationKey(lyricsKey: track.lyricsKey, identity: identity, targetLanguage: targetLanguage)
 
         if !refresh, let cached = await store.translations(for: cacheKey, fingerprint: fingerprint) {
-            return TranslationPlanner.apply(cached, to: document)
+            return TranslationOutcome(
+                document: TranslationPlanner.apply(cached, to: document),
+                identity: identity,
+                fromArchive: true
+            )
         }
 
         let request = TranslationRequest(
@@ -125,14 +194,105 @@ public struct TranslationService: Sendable {
             artist: track.artist,
             targetLanguage: targetLanguage
         )
-        let translated = try await translator.translate(request)
+        let translated = try await translator.translateReportingUsage(request)
         try Task.checkCancellation()
-        guard translated.count == lines.count else {
-            throw TranslationError.countMismatch(expected: lines.count, received: translated.count)
+        guard translated.lines.count == lines.count else {
+            throw TranslationError.countMismatch(expected: lines.count, received: translated.lines.count)
         }
-        let map = Dictionary(zip(lines, translated), uniquingKeysWith: { first, _ in first })
-        await store.storeTranslations(map, for: cacheKey, fingerprint: fingerprint)
-        return TranslationPlanner.apply(map, to: document)
+        let map = Dictionary(zip(lines, translated.lines), uniquingKeysWith: { first, _ in first })
+        await store.storeTranslations(
+            map,
+            lyricsKey: track.lyricsKey,
+            identity: identity,
+            targetLanguage: targetLanguage,
+            fingerprint: fingerprint
+        )
+        return TranslationOutcome(
+            document: TranslationPlanner.apply(map, to: document),
+            identity: identity,
+            fromArchive: false,
+            usage: translated.usage
+        )
+    }
+}
+
+/// Reads stored translations from any engine, so a song translated once is
+/// never paid for again, even after switching engines or turning
+/// automatic translation off.
+public struct TranslationArchive: Sendable {
+    private let store: LyricsStore
+
+    public init(store: LyricsStore) {
+        self.store = store
+    }
+
+    /// The best stored translation of `document`: one from the first engine
+    /// in `preferring` that has one, else the newest from an API model,
+    /// else the newest system translation.
+    public func lookup(
+        _ document: LyricsDocument,
+        for track: Track,
+        targetLanguage: String,
+        preferring identities: [String] = []
+    ) async -> TranslationOutcome? {
+        guard TranslationPlanner.needsTranslation(document) else { return nil }
+        let lines = TranslationPlanner.uniqueLines(in: document)
+        let candidates = await store.archivedTranslations(
+            lyricsKey: track.lyricsKey,
+            targetLanguage: targetLanguage,
+            fingerprint: TranslationPlanner.fingerprint(of: lines)
+        )
+        let chosen = identities.lazy.compactMap { identity in candidates.first { $0.identity == identity } }.first
+            ?? candidates.first { !TranslationIdentity.isSystem($0.identity) }
+            ?? candidates.first
+        guard let chosen else { return nil }
+        return TranslationOutcome(
+            document: TranslationPlanner.apply(chosen.translations, to: document),
+            identity: chosen.identity,
+            fromArchive: true
+        )
+    }
+}
+
+/// Reads an engine's `cacheIdentity` back into words for the user.
+public enum TranslationIdentity {
+    /// macOS system translation, which costs nothing.
+    public static func isSystem(_ identity: String) -> Bool {
+        identity.hasPrefix("apple:")
+    }
+
+    /// The model name, or nil for system translation.
+    public static func model(of identity: String) -> String? {
+        if identity.hasPrefix("anthropic:") {
+            return String(identity.dropFirst("anthropic:".count))
+        }
+        if identity.hasPrefix("openai:"), let bar = identity.lastIndex(of: "|") {
+            return String(identity[identity.index(after: bar)...])
+        }
+        return nil
+    }
+
+    /// The service's name: Claude, DeepSeek, 通义千问, Gemini, 系统翻译 or
+    /// the host of another compatible service.
+    public static func serviceName(of identity: String) -> String {
+        if isSystem(identity) { return "系统翻译" }
+        if identity.hasPrefix("anthropic:") { return "Claude" }
+        guard identity.hasPrefix("openai:") else { return identity }
+        var base = String(identity.dropFirst("openai:".count))
+        if let bar = base.lastIndex(of: "|") { base = String(base[..<bar]) }
+        let host = URL(string: base)?.host ?? base
+        if host.hasSuffix("deepseek.com") { return CompatibleProvider.deepSeek.name }
+        if host.contains("dashscope") || host.hasSuffix("aliyuncs.com") { return CompatibleProvider.qwen.name }
+        if host.hasSuffix("googleapis.com") { return CompatibleProvider.gemini.name }
+        if host.hasSuffix("openai.com") { return "OpenAI" }
+        return host
+    }
+
+    /// "DeepSeek · deepseek-flash", or "系统翻译".
+    public static func displayName(of identity: String) -> String {
+        let service = serviceName(of: identity)
+        guard let model = model(of: identity), !model.isEmpty else { return service }
+        return "\(service) · \(model)"
     }
 }
 

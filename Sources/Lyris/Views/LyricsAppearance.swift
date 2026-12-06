@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Look of the desktop lyrics. The card uses the same background settings.
+/// Look of the desktop lyrics.
 struct LyricsAppearance: Equatable, Codable {
     enum Background: String, Codable, CaseIterable, Identifiable {
         /// Liquid Glass on macOS 26, frosted material before that.
@@ -69,6 +69,66 @@ struct LyricsAppearance: Equatable, Codable {
         }
     }
 
+    enum FontWeight: String, Codable, CaseIterable, Identifiable {
+        case light
+        case regular
+        case medium
+        case bold
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .light: "细"
+            case .regular: "常规"
+            case .medium: "中等"
+            case .bold: "粗"
+            }
+        }
+
+        var primary: Font.Weight {
+            switch self {
+            case .light: .light
+            case .regular: .regular
+            case .medium: .medium
+            case .bold: .bold
+            }
+        }
+
+        /// The second line is one step lighter.
+        var secondary: Font.Weight {
+            switch self {
+            case .light: .light
+            case .regular: .regular
+            case .medium: .regular
+            case .bold: .semibold
+            }
+        }
+    }
+
+    /// What keeps the lyrics readable over a bright window.
+    enum Legibility: String, Codable, CaseIterable, Identifiable {
+        /// Outline without a background, soft shadow with one.
+        case automatic
+        case shadow
+        case outline
+        /// A soft dark plate right behind the text.
+        case backing
+        case none
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .automatic: "自动"
+            case .shadow: "柔和阴影"
+            case .outline: "描边"
+            case .backing: "衬底"
+            case .none: "不加"
+            }
+        }
+    }
+
     static let defaultWidth: Double = 760
     static let widthRange: ClosedRange<Double> = 420...1_600
     static let fontSizeRange: ClosedRange<Double> = 16...56
@@ -82,14 +142,21 @@ struct LyricsAppearance: Equatable, Codable {
     var fontSize: Double = 28
     var textColor: ColorChoice = .automatic
     var customTextColor = RGBAColor(red: 1, green: 1, blue: 1)
-    var shadow = true
+    var fontWeight: FontWeight = .medium
+    var legibility: Legibility = .automatic
     var alignment: Alignment = .center
     var secondLine: SecondLine = .translation
     /// Fills the line from left to right as it is sung.
     var karaoke = false
-    var showsArtwork = true
+    var showsArtwork = false
+    /// 2 since round 3, when the cover became off by default.
+    var revision = 2
 
     init() {}
+
+    private enum LegacyKeys: String, CodingKey {
+        case shadow
+    }
 
     // Settings saved by an older build may miss newer keys; each missing key
     // keeps its default instead of throwing the whole look away.
@@ -104,11 +171,24 @@ struct LyricsAppearance: Equatable, Codable {
         fontSize = (try? container.decodeIfPresent(Double.self, forKey: .fontSize)) ?? defaults.fontSize
         textColor = (try? container.decodeIfPresent(ColorChoice.self, forKey: .textColor)) ?? defaults.textColor
         customTextColor = (try? container.decodeIfPresent(RGBAColor.self, forKey: .customTextColor)) ?? defaults.customTextColor
-        shadow = (try? container.decodeIfPresent(Bool.self, forKey: .shadow)) ?? defaults.shadow
+        fontWeight = (try? container.decodeIfPresent(FontWeight.self, forKey: .fontWeight)) ?? defaults.fontWeight
+        if let legibility = try? container.decodeIfPresent(Legibility.self, forKey: .legibility) {
+            self.legibility = legibility
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+            let shadow = (try? legacy.decodeIfPresent(Bool.self, forKey: .shadow)) ?? true
+            legibility = shadow ? .automatic : .none
+        }
         alignment = (try? container.decodeIfPresent(Alignment.self, forKey: .alignment)) ?? defaults.alignment
         secondLine = (try? container.decodeIfPresent(SecondLine.self, forKey: .secondLine)) ?? defaults.secondLine
         karaoke = (try? container.decodeIfPresent(Bool.self, forKey: .karaoke)) ?? defaults.karaoke
-        showsArtwork = (try? container.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? defaults.showsArtwork
+        let revision = (try? container.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
+        // Looks saved before round 3 had the cover on by default; testing
+        // showed it leaves a gap beside centered lyrics, so it starts off.
+        showsArtwork = revision < 2
+            ? false
+            : (try? container.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? defaults.showsArtwork
+        self.revision = defaults.revision
     }
 
     // MARK: Metrics
@@ -120,7 +200,8 @@ struct LyricsAppearance: Equatable, Codable {
     var desktopHeight: CGFloat {
         let primary = primaryFontSize * 1.3
         let secondary = secondLine == .none ? 0 : secondaryFontSize * 1.3 + 4
-        return (primary + secondary + 30 + 16).rounded()
+        let backing: CGFloat = resolvedLegibility == .backing ? 12 : 0
+        return (primary + secondary + backing + 30 + 16).rounded()
     }
 
     var artworkSize: CGFloat {
@@ -164,6 +245,81 @@ struct LyricsAppearance: Equatable, Codable {
         case ..<0.8: .thickMaterial
         default: .ultraThickMaterial
         }
+    }
+
+    /// The choice with `automatic` worked out.
+    var resolvedLegibility: Legibility {
+        guard legibility == .automatic else { return legibility }
+        return background == .none ? .outline : .shadow
+    }
+
+    /// True when the lyrics are drawn in a light color.
+    func textIsLight(artwork: Color?, colorScheme: ColorScheme) -> Bool {
+        switch textColor {
+        case .artwork: return (artwork ?? .white).isLight
+        case .custom: return customTextColor.color.isLight
+        case .automatic:
+            switch background {
+            case .none: return true
+            case .solid: return !(resolvedTint(artwork: artwork) ?? .black).isLight
+            case .glass, .frosted: return colorScheme == .dark
+            }
+        }
+    }
+}
+
+/// Background of the card. It has no transparent option and keeps at least
+/// half opacity, so the card stays readable on any window.
+struct CardAppearance: Equatable, Codable {
+    enum Background: String, Codable, CaseIterable, Identifiable {
+        case glass
+        case frosted
+        case solid
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .glass: "液态玻璃"
+            case .frosted: "磨砂"
+            case .solid: "纯色"
+            }
+        }
+    }
+
+    static let opacityRange: ClosedRange<Double> = 0.5...1
+
+    var background: Background = .glass
+    var frost: Double = 0.5
+    var opacity: Double = 0.92
+    var tint: LyricsAppearance.ColorChoice = .automatic
+    var tintColor = RGBAColor(red: 0.12, green: 0.12, blue: 0.14)
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = CardAppearance()
+        background = (try? container.decodeIfPresent(Background.self, forKey: .background)) ?? defaults.background
+        frost = (try? container.decodeIfPresent(Double.self, forKey: .frost)) ?? defaults.frost
+        opacity = (try? container.decodeIfPresent(Double.self, forKey: .opacity)) ?? defaults.opacity
+        tint = (try? container.decodeIfPresent(LyricsAppearance.ColorChoice.self, forKey: .tint)) ?? defaults.tint
+        tintColor = (try? container.decodeIfPresent(RGBAColor.self, forKey: .tintColor)) ?? defaults.tintColor
+    }
+
+    /// The same settings in the form `LyricsBackground` draws.
+    var lyrics: LyricsAppearance {
+        var look = LyricsAppearance()
+        switch background {
+        case .glass: look.background = .glass
+        case .frosted: look.background = .frosted
+        case .solid: look.background = .solid
+        }
+        look.frost = frost
+        look.backgroundOpacity = min(max(opacity, Self.opacityRange.lowerBound), Self.opacityRange.upperBound)
+        look.tint = tint
+        look.tintColor = tintColor
+        return look
     }
 }
 
@@ -370,6 +526,32 @@ struct KaraokeText: View {
 }
 
 extension View {
+    /// Keeps lyrics readable over any window behind them. `halo` is the
+    /// color that contrasts with the text.
+    @ViewBuilder
+    func lyricLegibility(_ mode: LyricsAppearance.Legibility, halo: Color, strong: Bool) -> some View {
+        switch mode {
+        case .shadow:
+            shadow(color: halo.opacity(strong ? 0.6 : 0.22), radius: 2.5, y: 1)
+        case .outline:
+            // Four hard shadows draw a thin outline; a soft one blends it.
+            shadow(color: halo.opacity(0.8), radius: 0, x: 0.8, y: 0)
+                .shadow(color: halo.opacity(0.8), radius: 0, x: -0.8, y: 0)
+                .shadow(color: halo.opacity(0.8), radius: 0, x: 0, y: 0.8)
+                .shadow(color: halo.opacity(0.8), radius: 0, x: 0, y: -0.8)
+                .shadow(color: halo.opacity(0.35), radius: 3, y: 1)
+        case .backing:
+            padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(halo.opacity(0.42))
+                )
+        case .automatic, .none:
+            self
+        }
+    }
+
     /// Soft shadow that keeps lyrics readable on any wallpaper.
     @ViewBuilder
     func lyricShadow(opacity: Double) -> some View {

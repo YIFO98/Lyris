@@ -35,7 +35,8 @@ scripts/build-app.sh --install
 - 播放信息：通过 macOS 自动化（AppleScript）读取本机 Spotify，不需要登录 Spotify 账号，也不调用 Spotify 网页 API。
 - 歌词：先用你导入的 LRC，再查本地缓存，最后查 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
 - 翻译：只翻歌词里不重复的句子，整首一次发出，结果按原句挂回时间轴，所以不会和原文错开。中文歌和自带双语的歌词不翻。API Key 存在钥匙串里。
-- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译结果。
+- 翻译顺序：先读本地存档（任何引擎翻过的都算，0 消耗）→ 系统翻译先顶上 → 选了 API 时再用 API 译一遍替换。关掉自动翻译或暂停 API 时，存档照样显示。设置里能看到每个模型翻了多少首、用了多少 token、大约花了多少钱。
+- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译存档（可以在设置里改到 iCloud 云盘），`usage.json` 是用量统计。
 
 ## 代码结构
 

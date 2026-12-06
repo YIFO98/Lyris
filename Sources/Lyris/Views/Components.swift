@@ -42,6 +42,7 @@ struct TransportControls: View {
             Button(action: player.previousTrack) {
                 Label("上一首", systemImage: "backward.fill")
             }
+            .noKeyboardFocus()
             Button(action: player.togglePlayPause) {
                 Label(
                     player.isPlaying ? "暂停" : "播放",
@@ -51,14 +52,25 @@ struct TransportControls: View {
                 .frame(width: size * 1.6)
                 .contentTransition(.symbolEffect(.replace))
             }
+            .noKeyboardFocus()
             Button(action: player.nextTrack) {
                 Label("下一首", systemImage: "forward.fill")
             }
+            .noKeyboardFocus()
         }
         .labelStyle(.iconOnly)
         .font(.system(size: size, weight: .semibold))
         .buttonStyle(.plain)
         .disabled(player.track == nil)
+    }
+}
+
+extension View {
+    /// Icon buttons that are clicked, never tabbed to: no blue focus ring,
+    /// and Space in a window does not skip the song.
+    func noKeyboardFocus() -> some View {
+        focusable(false)
+            .focusEffectDisabled()
     }
 }
 
@@ -84,6 +96,7 @@ struct LikeButton: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
+            .noKeyboardFocus()
             .disabled(spotify.isCurrentTrackSaved == nil || spotify.isUpdatingSaved)
             .help(spotify.libraryMessage ?? (saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲"))
         }

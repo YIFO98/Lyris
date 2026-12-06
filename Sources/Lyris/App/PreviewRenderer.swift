@@ -63,6 +63,23 @@ enum PreviewRenderer {
                 .background(wallpaper)
             write(view, size: CardLayout.size, to: folder.appendingPathComponent("card\(hovering ? "-hover" : "").png"))
         }
+        // The card keeps its own background even when the desktop lyrics
+        // have none.
+        let savedDesktop = model.preferences.appearance
+        var transparent = LyricsAppearance()
+        transparent.background = .none
+        model.preferences.appearance = transparent
+        for background in CardAppearance.Background.allCases {
+            var card = CardAppearance()
+            card.background = background
+            model.preferences.cardAppearance = card
+            let view = CardView(model: model, hover: HoverState())
+                .frame(width: CardLayout.size.width, height: CardLayout.size.height)
+                .background(lightWindow)
+            write(view, size: CardLayout.size, to: folder.appendingPathComponent("card-\(background.rawValue)-light.png"))
+        }
+        model.preferences.cardAppearance = CardAppearance()
+        model.preferences.appearance = savedDesktop
 
         let saved = model.preferences.appearance
         var variants: [(String, LyricsAppearance)] = []
@@ -76,6 +93,9 @@ enum PreviewRenderer {
         big.karaoke = true
         big.alignment = .leading
         variants.append(("desktop-large-karaoke", big))
+        var withArtwork = LyricsAppearance()
+        withArtwork.showsArtwork = true
+        variants.append(("desktop-artwork-centered", withArtwork))
         for (name, appearance) in variants {
             model.preferences.appearance = appearance
             let size = CGSize(width: LyricsAppearance.defaultWidth, height: appearance.desktopHeight)
@@ -84,7 +104,37 @@ enum PreviewRenderer {
                 .background(wallpaper)
             write(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
+
+        // Readability over a white window, which is where plain white text
+        // with a shadow failed.
+        for legibility in [LyricsAppearance.Legibility.automatic, .backing, .shadow] {
+            for weight in [LyricsAppearance.FontWeight.light, .medium, .bold] where legibility == .automatic || weight == .medium {
+                var appearance = LyricsAppearance()
+                appearance.background = .none
+                appearance.legibility = legibility
+                appearance.fontWeight = weight
+                model.preferences.appearance = appearance
+                let size = CGSize(width: LyricsAppearance.defaultWidth, height: appearance.desktopHeight)
+                let view = DesktopLyricsView(model: model, hover: HoverState())
+                    .frame(width: size.width, height: size.height)
+                    .background(lightWindow)
+                write(view, size: size, to: folder.appendingPathComponent("desktop-light-\(legibility.rawValue)-\(weight.rawValue).png"))
+            }
+        }
         model.preferences.appearance = saved
+
+        let windowSize = CGSize(width: 920, height: 600)
+        let backdrop = ArtworkBackdrop(artwork: model.player.artwork)
+            .overlay(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 22) {
+                    Text("Morning light is coming through").font(.system(size: 28, weight: .bold))
+                    Text("晨光正照进来").font(.system(size: 18, weight: .medium)).opacity(0.8)
+                    Text("Hold on").font(.system(size: 28, weight: .bold)).opacity(0.4)
+                }
+                .foregroundStyle(.white)
+                .padding(.leading, 360)
+            }
+        write(backdrop, size: windowSize, to: folder.appendingPathComponent("lyrics-window-backdrop.png"))
     }
 
     private static func write<V: View>(_ view: V, size: CGSize, to url: URL) {
@@ -109,6 +159,21 @@ enum PreviewRenderer {
         )
     }
 
+    /// A bright document window, the hardest background for white lyrics.
+    private static var lightWindow: some View {
+        ZStack(alignment: .topLeading) {
+            Color(white: 0.97)
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(0..<14, id: \.self) { index in
+                    Capsule()
+                        .fill(Color(white: 0.78))
+                        .frame(width: CGFloat(260 + (index * 97) % 420), height: 7)
+                }
+            }
+            .padding(18)
+        }
+    }
+
     private static func menuBarBackdrop(height: CGFloat) -> some View {
         VStack(spacing: 0) {
             Color(white: 0.92).frame(height: height)
@@ -116,9 +181,14 @@ enum PreviewRenderer {
         }
     }
 
+    /// A cover with distinct corners, so the backdrop's color mesh shows.
     private static func sampleArtwork() -> Artwork {
         let image = NSImage(size: NSSize(width: 120, height: 120), flipped: false) { rect in
             NSGradient(colors: [.systemPink, .systemOrange])?.draw(in: rect, angle: 45)
+            NSColor.systemTeal.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 64, y: 64, width: 70, height: 70)).fill()
+            NSColor.systemIndigo.setFill()
+            NSBezierPath(ovalIn: NSRect(x: -14, y: -14, width: 60, height: 60)).fill()
             return true
         }
         return Artwork(image: image, tint: .systemPink)

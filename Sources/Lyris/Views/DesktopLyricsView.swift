@@ -4,11 +4,11 @@ import SwiftUI
 
 /// Large lyric bar that can sit anywhere on a display. Its glass, opacity,
 /// type size and colors come from `LyricsAppearance`. Controls appear on
-/// hover; when locked it lets every click through.
+/// hover; hiding it on a display is in the right-click menu. When locked it
+/// lets every click through.
 struct DesktopLyricsView: View {
     let model: AppModel
     let hover: HoverState
-    var onHide: () -> Void = {}
 
     var body: some View {
         let appearance = model.preferences.appearance
@@ -55,9 +55,6 @@ struct DesktopLyricsView: View {
                 } label: {
                     Label("调整外观", systemImage: "slider.horizontal.3")
                 }
-                Button(action: onHide) {
-                    Label("这块屏幕不再显示", systemImage: "xmark")
-                }
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
@@ -99,45 +96,26 @@ struct DesktopLyricsContent: View {
     let lineID: Int
     var isLyric = true
 
-    var body: some View {
-        let style = appearance.textStyle(artwork: artworkColor)
-        let horizontal: HorizontalAlignment = appearance.alignment == .center ? .center : .leading
-        let primaryFont = Font.system(size: appearance.primaryFontSize, weight: .semibold)
+    @Environment(\.colorScheme) private var colorScheme
 
-        HStack(spacing: 14) {
+    var body: some View {
+        let frameAlignment = Alignment(horizontal: horizontal, vertical: .center)
+        Group {
             if appearance.showsArtwork {
-                ArtworkView(artwork: artwork, size: appearance.artworkSize, cornerRadius: 10)
-            }
-            ZStack {
-                VStack(alignment: horizontal, spacing: 4) {
-                    if appearance.karaoke && isLyric {
-                        KaraokeText(text: primary, font: primaryFont, style: style, progress: progress)
-                    } else {
-                        Text(primary)
-                            .font(primaryFont)
-                            .foregroundStyle(style)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.42)
-                    }
-                    if appearance.secondLine != .none, !secondary.isEmpty {
-                        Text(secondary)
-                            .font(.system(size: appearance.secondaryFontSize, weight: .medium))
-                            .foregroundStyle(style)
-                            .opacity(0.72)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                    }
+                // The cover sits right beside the text, so centered lyrics
+                // and their cover stay together instead of leaving a gap.
+                HStack(spacing: 14) {
+                    ArtworkView(artwork: artwork, size: appearance.artworkSize, cornerRadius: 10)
+                    lines
+                        .layoutPriority(1)
                 }
-                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: horizontal, vertical: .center))
-                .id(lineID)
-                .transition(.asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 8)),
-                    removal: .opacity.combined(with: .offset(y: -8))
-                ))
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
+            } else {
+                lines
+                    .frame(maxWidth: .infinity, alignment: frameAlignment)
             }
-            .animation(.easeOut(duration: 0.28), value: lineID)
         }
-        .lyricShadow(opacity: shadowOpacity)
+        .animation(.easeOut(duration: 0.28), value: lineID)
         .padding(.horizontal, 22)
         .padding(.vertical, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,8 +123,44 @@ struct DesktopLyricsContent: View {
         .padding(8)
     }
 
-    private var shadowOpacity: Double {
-        guard appearance.shadow else { return 0 }
-        return appearance.background == .none ? 0.6 : 0.22
+    private var horizontal: HorizontalAlignment {
+        appearance.alignment == .center ? .center : .leading
+    }
+
+    private var lines: some View {
+        let style = appearance.textStyle(artwork: artworkColor)
+        let primaryFont = Font.system(size: appearance.primaryFontSize, weight: appearance.fontWeight.primary)
+        let textIsLight = appearance.textIsLight(artwork: artworkColor, colorScheme: colorScheme)
+        return ZStack {
+            VStack(alignment: horizontal, spacing: 4) {
+                if appearance.karaoke && isLyric {
+                    KaraokeText(text: primary, font: primaryFont, style: style, progress: progress)
+                } else {
+                    Text(primary)
+                        .font(primaryFont)
+                        .foregroundStyle(style)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.42)
+                }
+                if appearance.secondLine != .none, !secondary.isEmpty {
+                    Text(secondary)
+                        .font(.system(size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary))
+                        .foregroundStyle(style)
+                        .opacity(0.78)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+            }
+            .lyricLegibility(
+                appearance.resolvedLegibility,
+                halo: textIsLight ? .black : .white,
+                strong: appearance.background == .none
+            )
+            .id(lineID)
+            .transition(.asymmetric(
+                insertion: .opacity.combined(with: .offset(y: 8)),
+                removal: .opacity.combined(with: .offset(y: -8))
+            ))
+        }
     }
 }

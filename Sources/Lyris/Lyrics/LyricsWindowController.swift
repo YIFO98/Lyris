@@ -106,33 +106,89 @@ struct LyricsWindowView: View {
                 .ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
+        // The window is driven by the mouse; a focus ring on the first
+        // button only looked like a stuck selection.
+        .focusEffectDisabled()
     }
 }
 
-/// Blurred cover art behind the whole window.
-private struct ArtworkBackdrop: View {
+/// Colors from the cover blended into a soft mesh, with fine grain on top
+/// so the gradient does not band. Replaces a blurred copy of the cover,
+/// which turned muddy grey on busy covers.
+struct ArtworkBackdrop: View {
     let artwork: Artwork?
 
     var body: some View {
+        let colors = Self.colors(for: artwork)
         ZStack {
-            Color(nsColor: artwork?.tint ?? NSColor(white: 0.12, alpha: 1))
-            if let artwork {
-                Image(nsImage: artwork.image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .blur(radius: 70, opaque: true)
-                    .saturation(1.3)
-                    .opacity(0.9)
+            mesh(colors)
+            if let grain = Self.grain {
+                Image(decorative: grain, scale: 2)
+                    .resizable(resizingMode: .tile)
+                    .blendMode(.overlay)
+                    .opacity(0.2)
             }
             LinearGradient(
-                colors: [.black.opacity(0.35), .black.opacity(0.6)],
+                colors: [.black.opacity(0.08), .black.opacity(0.32)],
                 startPoint: .top,
                 endPoint: .bottom
             )
         }
         .clipped()
-        .animation(.easeInOut(duration: 0.6), value: artwork?.image)
+        .animation(.easeInOut(duration: 0.9), value: colors)
     }
+
+    @ViewBuilder
+    private func mesh(_ colors: [Color]) -> some View {
+        if #available(macOS 15.0, *) {
+            MeshGradient(
+                width: 3,
+                height: 3,
+                points: [
+                    [0, 0], [0.5, 0], [1, 0],
+                    [0, 0.5], [0.55, 0.45], [1, 0.5],
+                    [0, 1], [0.5, 1], [1, 1],
+                ],
+                colors: colors,
+                smoothsColors: true
+            )
+        } else {
+            ZStack {
+                LinearGradient(colors: [colors[0], colors[8]], startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [colors[2], colors[2].opacity(0)], center: .topTrailing, startRadius: 0, endRadius: 520)
+                RadialGradient(colors: [colors[6], colors[6].opacity(0)], center: .bottomLeading, startRadius: 0, endRadius: 520)
+                RadialGradient(colors: [colors[4].opacity(0.8), colors[4].opacity(0)], center: .center, startRadius: 0, endRadius: 360)
+            }
+        }
+    }
+
+    private static func colors(for artwork: Artwork?) -> [Color] {
+        guard let palette = artwork?.palette, palette.count == 9 else {
+            return Array(repeating: Color(white: 0.13), count: 9)
+        }
+        return palette.map { Color(nsColor: $0) }
+    }
+
+    /// 256×256 random grey pixels, made once.
+    private static let grain: CGImage? = {
+        let side = 256
+        var generator = SystemRandomNumberGenerator()
+        let bytes = (0..<(side * side)).map { _ in UInt8.random(in: 0...255, using: &generator) }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bitsPerPixel: 8,
+            bytesPerRow: side,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }()
 }
 
 // MARK: - Now playing
@@ -240,9 +296,13 @@ enum LyricsToolbarStatus {
     static func text(_ status: LyricsController.TranslationStatus) -> String? {
         switch status {
         case .idle, .notNeeded: nil
+        case .off: "自动翻译已关，这首歌还没有存档"
         case .builtIn: "翻译：歌词自带"
-        case .translating: "正在翻译…"
-        case .translated(let engine): "翻译：\(engine)"
+        case .translating(let engine): "正在用\(engine)翻译…"
+        case .archived(let engine): "本地存档（0 消耗）· \(engine)"
+        case .translated(let engine, nil): "新翻译 · \(engine)"
+        case .translated(let engine, let note?): "\(engine)（\(note)）"
+        case .polishing(let shown, let engine): "\(shown)，\(engine) 润色中…"
         case .failed(let message): "翻译失败：\(message)"
         }
     }

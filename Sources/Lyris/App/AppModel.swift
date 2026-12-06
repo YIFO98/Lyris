@@ -26,6 +26,7 @@ final class AppModel {
     let displays = DisplayMonitor()
     let lyrics: LyricsController
     let spotify: SpotifyAccount
+    let usage: UsageTracker
 
     /// Captured from a SwiftUI scene so AppKit windows can open Settings.
     @ObservationIgnored var openSettingsAction: (() -> Void)?
@@ -44,10 +45,13 @@ final class AppModel {
     private init() {
         let preferences = Preferences()
         self.preferences = preferences
+        let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
+        self.usage = usage
         lyrics = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
             userAgent: "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)",
-            preferences: preferences
+            preferences: preferences,
+            usage: usage
         )
         spotify = SpotifyAccount(preferences: preferences)
     }

@@ -264,16 +264,53 @@ private struct DisplaySettings: View {
             }
 
             Section {
-                LabeledContent("位置") {
+                Picker("背景", selection: $preferences.cardAppearance.background) {
+                    ForEach(CardAppearance.Background.allCases) { background in
+                        Text(background.title).tag(background)
+                    }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("不透明度") {
+                    PercentSlider(value: $preferences.cardAppearance.opacity, range: CardAppearance.opacityRange)
+                }
+                if preferences.cardAppearance.background != .solid {
+                    LabeledContent(preferences.cardAppearance.background == .glass ? "玻璃" : "磨砂程度") {
+                        HStack(spacing: 8) {
+                            Text("通透").font(.caption).foregroundStyle(.secondary)
+                            Slider(value: $preferences.cardAppearance.frost, in: 0...1)
+                                .frame(width: 160)
+                            Text("磨砂").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Picker("色调", selection: $preferences.cardAppearance.tint) {
+                    ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                if preferences.cardAppearance.tint == .custom {
+                    ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
+                }
+                HStack {
                     Button("放回右上角") { model.resetPlacements(for: .card) }
+                    Button("恢复默认外观") { preferences.cardAppearance = CardAppearance() }
+                    Spacer()
                 }
             } header: {
                 Text("小卡片")
             } footer: {
-                Text("卡片可以拖到屏幕任意位置，每块屏幕各记各的。背景跟「桌面歌词」里的背景设置一致。")
+                Text("卡片的背景单独设置，跟桌面歌词互不影响。为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 50%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。")
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var cardTintBinding: Binding<Color> {
+        Binding {
+            model.preferences.cardAppearance.tintColor.color
+        } set: { color in
+            model.preferences.cardAppearance.tintColor = RGBAColor(color)
+        }
     }
 
     private func choice(for display: DisplayDescriptor) -> Binding<StyleChoice> {
@@ -361,7 +398,7 @@ private struct DesktopLyricsSettings: View {
                 }
             }
 
-            Section("文字") {
+            Section {
                 LabeledContent("字号") {
                     HStack {
                         Slider(value: $preferences.appearance.fontSize, in: LyricsAppearance.fontSizeRange, step: 1)
@@ -385,15 +422,29 @@ private struct DesktopLyricsSettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                Picker("字重", selection: $preferences.appearance.fontWeight) {
+                    ForEach(LyricsAppearance.FontWeight.allCases) { weight in
+                        Text(weight.title).tag(weight)
+                    }
+                }
+                .pickerStyle(.segmented)
                 Picker("对齐", selection: $preferences.appearance.alignment) {
                     ForEach(LyricsAppearance.Alignment.allCases) { alignment in
                         Text(alignment.title).tag(alignment)
                     }
                 }
                 .pickerStyle(.segmented)
-                Toggle("文字阴影", isOn: $preferences.appearance.shadow)
+                Picker("防看不清", selection: $preferences.appearance.legibility) {
+                    ForEach(LyricsAppearance.Legibility.allCases) { legibility in
+                        Text(legibility.title).tag(legibility)
+                    }
+                }
                 Toggle("唱到哪亮到哪（卡拉 OK 效果）", isOn: $preferences.appearance.karaoke)
-                Toggle("显示封面", isOn: $preferences.appearance.showsArtwork)
+                Toggle("显示封面（贴着歌词）", isOn: $preferences.appearance.showsArtwork)
+            } header: {
+                Text("文字")
+            } footer: {
+                Text("「防看不清」管歌词在浅色窗口上的可读性：「描边」给每个字加一圈细边，「衬底」在歌词后面垫一块半透明底。选「自动」时，无背景用描边，有背景用柔和阴影。")
             }
 
             Section {
@@ -567,11 +618,18 @@ private struct LyricsSettings: View {
 private struct TranslationSettings: View {
     let model: AppModel
 
+    private enum NoteKind {
+        case progress, success, failure, info
+    }
+
     @State private var apiKey = ""
     @State private var keyNote: String?
-    @State private var testFailed = false
+    @State private var noteKind = NoteKind.info
     @State private var isTesting = false
     @State private var storedBytes: Int?
+    @State private var storedCount: Int?
+    @State private var folderNote: String?
+    @State private var confirmsClear = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -585,7 +643,7 @@ private struct TranslationSettings: View {
                         Text(target.nativeName).tag(target.code)
                     }
                 }
-                Picker("翻译方式", selection: $preferences.translationEngine) {
+                Picker("翻译引擎", selection: $preferences.translationEngine) {
                     ForEach(TranslationEngine.allCases) { engine in
                         Text(engine.title).tag(engine)
                     }
@@ -594,91 +652,117 @@ private struct TranslationSettings: View {
                     LabeledContent("当前歌曲") { Text(status).multilineTextAlignment(.trailing) }
                 }
             } footer: {
-                Text("一拿到歌词就整首一起翻，译文挂在原句的时间上，跟着歌词一起走。中文歌和自带翻译的歌词不再翻。翻过的歌存在本地，再听不重复翻。")
+                Text("每首歌先查本地存档：翻过的歌不管当时用的哪种引擎，都直接读存档，不花钱。关掉自动翻译只是不再产生新翻译，存档里有的照样显示。中文歌和自带翻译的歌词不翻。")
             }
 
             if engine == .system {
                 systemSection
             } else {
-                Section {
-                    if engine.compatibleProvider != nil {
-                        TextField("接口地址", text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
-                    }
-                    SecureField("API Key", text: $apiKey)
-                    HStack {
-                        Button("保存并测试") { saveKey(for: engine, thenTest: true) }
-                        Button("只测试") { test(engine) }
-                            .disabled(isTesting)
-                        if let link = Self.consoleLink(for: engine) {
-                            Link("去哪拿 Key", destination: link)
-                        }
-                        Spacer()
-                        if isTesting { ProgressView().controlSize(.small) }
-                    }
-                    if let keyNote {
-                        Text(keyNote)
-                            .font(.callout)
-                            .foregroundStyle(testFailed ? .red : .secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    LabeledContent("模型") {
-                        HStack(spacing: 6) {
-                            TextField("模型", text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? "必填" : engine.defaultModel))
-                                .labelsHidden()
-                            let models = preferences.translationModelLists[engine.rawValue] ?? []
-                            Menu {
-                                ForEach(models, id: \.self) { name in
-                                    Button {
-                                        modelBinding(for: engine).wrappedValue = name
-                                    } label: {
-                                        if name == preferences.model(for: engine) {
-                                            Label(name, systemImage: "checkmark")
-                                        } else {
-                                            Text(name)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Label("从列表选", systemImage: "list.bullet")
-                            }
-                            .menuStyle(.button)
-                            .fixedSize()
-                            .disabled(models.isEmpty)
-                            .help(models.isEmpty ? "先点「保存并测试」拿到可用模型" : "这个 Key 能用的 \(models.count) 个模型")
-                        }
-                    }
-                } header: {
-                    Text(engine.title)
-                } footer: {
-                    Text(Self.footer(for: engine))
-                }
+                apiSection(engine)
             }
 
-            Section("已存的翻译") {
-                LabeledContent("占用") {
-                    Text(storedBytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "计算中…")
-                }
-                HStack {
-                    Button("重新翻译当前歌曲") { model.lyrics.retranslate() }
-                        .disabled(model.lyrics.document == nil)
-                    Button("清空已存的翻译") {
-                        Task {
-                            await model.lyrics.store.clearTranslations()
-                            storedBytes = await model.lyrics.store.translationsSize()
-                        }
-                    }
-                    Spacer()
-                }
-            }
+            archiveSection
+            usageSection
         }
         .formStyle(.grouped)
         .onAppear { loadKey(for: engine) }
-        .task { storedBytes = await model.lyrics.store.translationsSize() }
+        .task { await refreshArchiveStats() }
         .onChange(of: preferences.translationEnabled) { _, _ in model.lyrics.translationSettingsChanged() }
+        .onChange(of: preferences.translationTwoStage) { _, _ in model.lyrics.translationSettingsChanged() }
+        .onChange(of: preferences.translationAPIPaused) { _, _ in model.lyrics.translationSettingsChanged() }
         .onChange(of: preferences.translationTarget) { _, _ in model.lyrics.targetLanguageChanged() }
         .onChange(of: preferences.translationEngine) { _, newEngine in
             loadKey(for: newEngine)
             model.lyrics.translationSettingsChanged()
+        }
+        .confirmationDialog("清空全部翻译存档？", isPresented: $confirmsClear) {
+            Button("清空", role: .destructive) {
+                Task {
+                    await model.lyrics.store.clearTranslations()
+                    await refreshArchiveStats()
+                }
+            }
+        } message: {
+            Text("用 API 翻过的歌，以后要重新付费才能再翻。")
+        }
+    }
+
+    // MARK: Engine
+
+    @ViewBuilder
+    private func apiSection(_ engine: TranslationEngine) -> some View {
+        @Bindable var preferences = model.preferences
+        Section {
+            if engine.compatibleProvider != nil {
+                TextField("接口地址", text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
+            }
+            SecureField("API Key", text: $apiKey)
+            LabeledContent("模型") {
+                HStack(spacing: 6) {
+                    TextField("模型", text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? "必填" : engine.defaultModel))
+                        .labelsHidden()
+                    let models = preferences.translationModelLists[engine.rawValue] ?? []
+                    Menu {
+                        ForEach(models, id: \.self) { name in
+                            Button {
+                                modelBinding(for: engine).wrappedValue = name
+                            } label: {
+                                if name == preferences.model(for: engine) {
+                                    Label(name, systemImage: "checkmark")
+                                } else {
+                                    Text(name)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("从列表选", systemImage: "list.bullet")
+                    }
+                    .menuStyle(.button)
+                    .fixedSize()
+                    .disabled(models.isEmpty)
+                    .help(models.isEmpty ? "先点「保存并测试」拿到可用模型" : "这个 Key 能用的 \(models.count) 个模型")
+                }
+            }
+            HStack {
+                Button("保存并测试") { saveKey(for: engine, thenTest: true) }
+                Button("只测试") { test(engine) }
+                    .disabled(isTesting)
+                if let link = Self.consoleLink(for: engine) {
+                    Link("去哪拿 Key", destination: link)
+                }
+                Spacer()
+            }
+            if let keyNote {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    noteIcon
+                    Text(keyNote)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.callout)
+            }
+            if SystemTranslator.isSupported {
+                Toggle("先显示系统翻译，\(engine.shortName) 译好后替换", isOn: $preferences.translationTwoStage)
+            }
+            Toggle("暂停 \(engine.shortName)，只用存档和系统翻译", isOn: $preferences.translationAPIPaused)
+        } header: {
+            Text(engine.title)
+        } footer: {
+            Text(Self.footer(for: engine))
+        }
+    }
+
+    @ViewBuilder
+    private var noteIcon: some View {
+        switch noteKind {
+        case .progress:
+            ProgressView().controlSize(.small)
+        case .success:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failure:
+            Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+        case .info:
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
         }
     }
 
@@ -702,9 +786,141 @@ private struct TranslationSettings: View {
         } header: {
             Text("系统翻译")
         } footer: {
-            Text("用 macOS 自带的翻译，逐句直译，歌词味道一般。第一次用某种语言前要先下载语言包。")
+            Text("用 macOS 自带的翻译：离线、不花钱，但逐句直译，歌词味道一般。第一次用某种语言前要先下载语言包。")
         }
     }
+
+    // MARK: Archive
+
+    @ViewBuilder
+    private var archiveSection: some View {
+        let folder = model.preferences.translationFolder
+        Section {
+            LabeledContent("位置") {
+                Text(folder.isEmpty ? "默认（Lyris 数据文件夹）" : (folder as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+                    .help(folder.isEmpty ? Self.defaultArchiveFolder.path : folder)
+            }
+            HStack {
+                Button("更改位置…") { chooseFolder() }
+                Button("在访达中显示") {
+                    Task {
+                        let url = await model.lyrics.store.currentTranslationDirectory
+                        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                }
+                if !folder.isEmpty {
+                    Button("改回默认位置") { moveArchive(to: nil) }
+                }
+                Spacer()
+            }
+            if let folderNote {
+                Text(folderNote)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            LabeledContent("已存") {
+                if let storedCount, let storedBytes {
+                    Text("\(storedCount) 份译文 · \(ByteCountFormatter.string(fromByteCount: Int64(storedBytes), countStyle: .file))")
+                } else {
+                    Text("计算中…")
+                }
+            }
+            HStack {
+                Button("重新翻译当前歌曲") { model.lyrics.retranslate() }
+                    .disabled(model.lyrics.document == nil)
+                Button("清空存档…", role: .destructive) { confirmsClear = true }
+                Spacer()
+            }
+        } header: {
+            Text("翻译存档")
+        } footer: {
+            Text("每首歌翻好就存一份，以后再听直接读存档。想换个引擎重翻某首歌，播放它时点「重新翻译当前歌曲」。位置可以改到 iCloud 云盘，几台 Mac 共用一份存档；换位置时会把已有存档复制过去，原文件夹里的不动。")
+        }
+    }
+
+    private static var defaultArchiveFolder: URL {
+        LyricsStore.defaultTranslationDirectory(in: AppModel.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true))
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "选择翻译存档的位置"
+        panel.prompt = "用这个文件夹"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        let iCloud = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        if FileManager.default.fileExists(atPath: iCloud.path) {
+            panel.directoryURL = iCloud
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        moveArchive(to: url)
+    }
+
+    /// nil moves the archive back to the default folder.
+    private func moveArchive(to url: URL?) {
+        let destination = url ?? Self.defaultArchiveFolder
+        Task {
+            do {
+                let copied = try await model.lyrics.store.useTranslationDirectory(destination)
+                model.preferences.translationFolder = url?.path ?? ""
+                folderNote = copied > 0
+                    ? "已把 \(copied) 份译文复制到新位置，原来的文件夹没动。"
+                    : "已换到新位置。"
+                model.lyrics.translationFolderChanged()
+            } catch {
+                folderNote = "换位置失败：\(error.localizedDescription)"
+            }
+            await refreshArchiveStats()
+        }
+    }
+
+    private func refreshArchiveStats() async {
+        storedBytes = await model.lyrics.store.translationsSize()
+        storedCount = await model.lyrics.store.translationCount()
+    }
+
+    // MARK: Usage
+
+    @ViewBuilder
+    private var usageSection: some View {
+        let ledger = model.usage.ledger
+        Section {
+            if ledger.entries.isEmpty {
+                Text("还没有用 API 翻译过歌。")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(ledger.entries) { entry in
+                    UsageRow(model: model, entry: entry)
+                }
+                LabeledContent("合计") {
+                    Text("\(ledger.totalSongs) 首 · 约 \(UsageFormat.money(ledger.totalCost))")
+                }
+            }
+            LabeledContent("存档命中") {
+                Text("\(ledger.archiveHits) 次（0 消耗）")
+            }
+            HStack {
+                Spacer()
+                Button("清零统计") { model.usage.reset() }
+                    .disabled(ledger.entries.isEmpty && ledger.archiveHits == 0)
+            }
+        } header: {
+            Text("用量和花费")
+        } footer: {
+            Text("按各家官方价目估算（\(ModelPricing.checkedOn) 核对），实际以账单为准。DeepSeek 按白天高峰价算，夜间时段半价；Gemini 3.8 Flash 到 2026 年底是优惠价。点单价可以改成你账单上的价格，只影响之后的统计。")
+        }
+    }
+
+    // MARK: Key and test
 
     private func modelBinding(for engine: TranslationEngine) -> Binding<String> {
         Binding {
@@ -724,7 +940,7 @@ private struct TranslationSettings: View {
 
     private func loadKey(for engine: TranslationEngine) {
         keyNote = nil
-        testFailed = false
+        noteKind = .info
         apiKey = engine.keychainAccount.flatMap(KeychainStore.read) ?? ""
     }
 
@@ -733,11 +949,11 @@ private struct TranslationSettings: View {
         let isEmpty = apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard KeychainStore.save(apiKey, for: account) else {
             keyNote = "保存失败"
-            testFailed = true
+            noteKind = .failure
             return
         }
-        testFailed = false
         keyNote = isEmpty ? "已删除" : "已保存"
+        noteKind = .info
         model.lyrics.translationSettingsChanged()
         if thenTest, !isEmpty { test(engine) }
     }
@@ -745,29 +961,29 @@ private struct TranslationSettings: View {
     private func test(_ engine: TranslationEngine) {
         isTesting = true
         keyNote = "正在测试…"
-        testFailed = false
+        noteKind = .progress
         let key = apiKey
         Task {
             let outcome = await ConnectionTest.run(engine: engine, apiKey: key, preferences: model.preferences)
             isTesting = false
             guard model.preferences.translationEngine == engine else { return }
             switch outcome {
-            case .models(let models):
+            case .models(let models, let milliseconds):
                 model.preferences.translationModelLists[engine.rawValue] = models
-                testFailed = false
+                noteKind = .success
                 let current = model.preferences.model(for: engine)
                 if models.isEmpty {
-                    keyNote = "连通了，但列表里没有可用的文字模型，模型名请手动填写。"
+                    keyNote = "连通（\(milliseconds) ms），但列表里没有可用的文字模型，模型名请手动填写。"
                 } else if models.contains(current) {
-                    keyNote = "连通了，可选 \(models.count) 个模型。现在用的是 \(current)。"
+                    keyNote = "连通（\(milliseconds) ms），可选 \(models.count) 个模型，现在用的是 \(current)。"
                 } else {
-                    keyNote = "连通了，可选 \(models.count) 个模型。现在填的 \(current) 不在列表里，点「从列表选」换一个。"
+                    keyNote = "连通（\(milliseconds) ms），可选 \(models.count) 个模型。现在填的 \(current) 不在列表里，点「从列表选」换一个。"
                 }
-            case .translated(let sample):
-                testFailed = false
-                keyNote = "连通了，试译一句：\(sample)。这家服务不提供模型列表，模型名请手动填写。"
+            case .translated(let sample, let milliseconds):
+                noteKind = .success
+                keyNote = "连通（\(milliseconds) ms），试译一句：\(sample)。这家服务不提供模型列表，模型名请手动填写。"
             case .failed(let message):
-                testFailed = true
+                noteKind = .failure
                 keyNote = "没连通：\(message)"
             }
         }
@@ -784,20 +1000,125 @@ private struct TranslationSettings: View {
     }
 
     private static func footer(for engine: TranslationEngine) -> String {
-        let common = "Key 存在钥匙串里，按用量付费。出错或没网时自动改用系统翻译。接口地址和模型留空就用默认值。"
+        let common = "Key 存在钥匙串里。接口地址和模型留空就用默认值。"
         switch engine {
         case .claude:
-            return "默认 \(AnthropicTranslator.defaultModel) 译得最好；想省钱可以从列表里换成 Haiku。" + common
+            return "默认 \(AnthropicTranslator.defaultModel)，译得最好。翻歌词用 claude-haiku-5-5 也够，单价便宜约 40 倍，可以从列表里换。" + common
         case .deepSeek:
-            return "默认 deepseek-flash，翻译时关掉深度思考，更快更省。" + common
+            return "默认 deepseek-flash，是 DeepSeek 现在的主力型号（官方价目表里已经没有 deepseek-chat）。Lyris 发请求时会自动关掉深度思考，不用另外设置。" + common
         case .qwen:
-            return "默认地址是国际站（新加坡）。中国站的 Key 请把地址改成 \(CompatibleProvider.qwenChinaBaseURL)。默认模型 qwen-plus，翻译时关掉思考。" + common
+            return "默认地址是国际站（新加坡）；中国站的 Key 请把地址改成 \(CompatibleProvider.qwenChinaBaseURL)。默认模型 qwen-plus，Lyris 会自动关掉思考。" + common
         case .gemini:
-            return "用 Google AI Studio 的 Key。默认 gemini-3.8-flash，思考强度设为低。" + common
+            return "用 Google AI Studio 的 Key。默认 gemini-3.8-flash，Lyris 会把思考强度调到低。" + common
         case .openAI:
             return "OpenAI 或任何兼容它的服务，填对应的接口地址和模型名。" + common
         case .system:
             return ""
+        }
+    }
+}
+
+/// One service and model in the usage list. The price opens an editor.
+private struct UsageRow: View {
+    let model: AppModel
+    let entry: UsageEntry
+
+    @State private var editsPrice = false
+
+    var body: some View {
+        LabeledContent {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(entry.songs) 首 · \(costText)")
+                Text("输入 \(UsageFormat.tokens(entry.inputTokens)) · 输出 \(UsageFormat.tokens(entry.outputTokens)) token")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.service) · \(entry.model)")
+                Button(priceText) { editsPrice = true }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .popover(isPresented: $editsPrice, arrowEdge: .bottom) {
+                        PriceEditor(model: model, modelName: entry.model)
+                    }
+            }
+        }
+    }
+
+    private var costText: String {
+        if entry.unpricedSongs == entry.songs { return "单价未知" }
+        let cost = "约 " + UsageFormat.money(entry.cost)
+        return entry.unpricedSongs > 0 ? cost + "（\(entry.unpricedSongs) 首没算）" : cost
+    }
+
+    private var priceText: String {
+        guard let price = model.preferences.price(for: entry.model) else { return "设置单价" }
+        return "单价 \(UsageFormat.money(price.inputPerMillion)) / \(UsageFormat.money(price.outputPerMillion)) 每百万 token"
+    }
+}
+
+private struct PriceEditor: View {
+    let model: AppModel
+    let modelName: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var output = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(modelName).font(.headline)
+            Text("美元 / 每百万 token").font(.caption).foregroundStyle(.secondary)
+            LabeledContent("输入") { TextField("", text: $input).frame(width: 90) }
+            LabeledContent("输出") { TextField("", text: $output).frame(width: 90) }
+            HStack {
+                Button("用内置价格") {
+                    model.preferences.modelPrices[ModelPricing.normalized(modelName)] = nil
+                    dismiss()
+                }
+                Spacer()
+                Button("保存") {
+                    if let inputPrice = Double(input), let outputPrice = Double(output) {
+                        model.preferences.modelPrices[ModelPricing.normalized(modelName)] =
+                            ModelPrice(inputPerMillion: inputPrice, outputPerMillion: outputPrice)
+                    }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(Double(input) == nil || Double(output) == nil)
+            }
+        }
+        .padding(16)
+        .frame(width: 260)
+        .onAppear {
+            let price = model.preferences.price(for: modelName)
+            input = price.map { UsageFormat.plain($0.inputPerMillion) } ?? ""
+            output = price.map { UsageFormat.plain($0.outputPerMillion) } ?? ""
+        }
+    }
+}
+
+enum UsageFormat {
+    static func money(_ value: Double) -> String {
+        if value == 0 { return "$0" }
+        if value < 0.01 { return String(format: "$%.4f", value) }
+        if value < 1 { return String(format: "$%.3f", value) }
+        return String(format: "$%.2f", value)
+    }
+
+    static func plain(_ value: Double) -> String {
+        var text = String(format: "%.4f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
+    static func tokens(_ count: Int) -> String {
+        switch count {
+        case ..<1_000: return "\(count)"
+        case ..<1_000_000: return String(format: "%.1fK", Double(count) / 1_000)
+        default: return String(format: "%.2fM", Double(count) / 1_000_000)
         }
     }
 }

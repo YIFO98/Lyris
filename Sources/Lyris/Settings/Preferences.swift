@@ -167,9 +167,15 @@ final class Preferences {
         didSet { defaults.set(desktopLyricsWidth, forKey: Keys.desktopLyricsWidth) }
     }
 
-    /// Look of the desktop lyrics; the card shares its background settings.
+    /// Look of the desktop lyrics.
     var appearance: LyricsAppearance {
         didSet { save(appearance, forKey: Keys.appearance) }
+    }
+
+    /// Background of the card, kept apart from the desktop lyrics so a
+    /// transparent desktop look never leaves the card unreadable.
+    var cardAppearance: CardAppearance {
+        didSet { save(cardAppearance, forKey: Keys.cardAppearance) }
     }
 
     /// Show the translation line when the lyrics carry one.
@@ -212,6 +218,34 @@ final class Preferences {
         didSet { defaults.set(translationModelLists, forKey: Keys.translationModelLists) }
     }
 
+    /// With an API engine, show system translation at once and replace it
+    /// when the API answers.
+    var translationTwoStage: Bool {
+        didSet { defaults.set(translationTwoStage, forKey: Keys.translationTwoStage) }
+    }
+
+    /// Make no new API calls: stored translations and system translation
+    /// only.
+    var translationAPIPaused: Bool {
+        didSet { defaults.set(translationAPIPaused, forKey: Keys.translationAPIPaused) }
+    }
+
+    /// Folder for stored translations; empty means the default inside
+    /// Application Support.
+    var translationFolder: String {
+        didSet { defaults.set(translationFolder, forKey: Keys.translationFolder) }
+    }
+
+    /// Prices the user entered, keyed by model name. They win over the
+    /// built-in list.
+    var modelPrices: [String: ModelPrice] {
+        didSet { save(modelPrices, forKey: Keys.modelPrices) }
+    }
+
+    func price(for model: String) -> ModelPrice? {
+        modelPrices[ModelPricing.normalized(model)] ?? ModelPricing.builtIn(for: model)
+    }
+
     /// Client ID of the user's own Spotify app. Not a secret with PKCE.
     var spotifyClientID: String {
         didSet { defaults.set(spotifyClientID, forKey: Keys.spotifyClientID) }
@@ -250,6 +284,7 @@ final class Preferences {
             ?? defaults.object(forKey: Keys.legacyFloatingWidth) as? Double
             ?? LyricsAppearance.defaultWidth
         appearance = Self.load(LyricsAppearance.self, from: defaults, key: Keys.appearance) ?? LyricsAppearance()
+        cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
@@ -261,6 +296,10 @@ final class Preferences {
         translationBaseURLs = defaults.dictionary(forKey: Keys.translationBaseURLs) as? [String: String] ?? [:]
         translationModelLists = defaults.dictionary(forKey: Keys.translationModelLists) as? [String: [String]] ?? [:]
         spotifyClientID = defaults.string(forKey: Keys.spotifyClientID) ?? ""
+        translationTwoStage = defaults.object(forKey: Keys.translationTwoStage) as? Bool ?? true
+        translationAPIPaused = defaults.bool(forKey: Keys.translationAPIPaused)
+        translationFolder = defaults.string(forKey: Keys.translationFolder) ?? ""
+        modelPrices = Self.load([String: ModelPrice].self, from: defaults, key: Keys.modelPrices) ?? [:]
     }
 
     /// Carries over the single style from the first 2.0 builds.
@@ -293,6 +332,7 @@ final class Preferences {
         static let desktopLyricsLocked = "v2.desktopLyrics.locked"
         static let desktopLyricsWidth = "v2.desktopLyrics.width"
         static let appearance = "v2.desktopLyrics.appearance"
+        static let cardAppearance = "v2.card.appearance"
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
         static let translationEnabled = "v2.translation.enabled"
@@ -301,6 +341,10 @@ final class Preferences {
         static let translationModels = "v2.translation.models"
         static let translationBaseURLs = "v2.translation.baseURLs"
         static let translationModelLists = "v2.translation.modelLists"
+        static let translationTwoStage = "v2.translation.twoStage"
+        static let translationAPIPaused = "v2.translation.apiPaused"
+        static let translationFolder = "v2.translation.folder"
+        static let modelPrices = "v2.translation.prices"
         static let spotifyClientID = "v2.spotify.clientID"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
