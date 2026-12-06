@@ -190,19 +190,23 @@ public enum AutoHide {
 
 /// Type sizes for full-screen lyrics, from the display's size.
 public struct ImmersiveMetrics: Equatable, Sendable {
-    public var current: Double
+    /// Every lyric line. Lines keep one size so nothing jumps; the playing
+    /// line is lit and the rest are dimmed.
+    public var line: Double
     public var translation: Double
-    public var other: Double
+    /// Between lines.
     public var spacing: Double
+    /// Song title beside the lyrics.
+    public var title: Double
 
     public init(screenWidth: Double, screenHeight: Double) {
-        // About 14 lines fit on the screen's height; wide screens are capped
-        // so a line still fits in the lyrics column.
-        let byHeight = screenHeight / 14
-        let byWidth = screenWidth / 22
-        current = min(max(min(byHeight, byWidth), 34), 96).rounded()
-        translation = (current * 0.56).rounded()
-        other = (current * 0.62).rounded()
-        spacing = (current * 0.7).rounded()
+        // About seven lines fit on the screen's height; wide screens are
+        // capped so a typical line of about 30 letters fits in the column.
+        let byHeight = screenHeight / 18
+        let byWidth = screenWidth / 30
+        line = min(max(min(byHeight, byWidth), 28), 80).rounded()
+        translation = (line * 0.55).rounded()
+        spacing = (line * 0.6).rounded()
+        title = (line * 0.6).rounded()
     }
 }

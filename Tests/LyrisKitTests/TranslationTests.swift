@@ -190,6 +190,12 @@ final class TranslationArchiveTests: XCTestCase {
 
         let preferred = await archive.lookup(doc, for: track, targetLanguage: "zh-Hans", preferring: ["apple:en"])
         XCTAssertEqual(preferred?.identity, "apple:en")
+
+        // A new style must not fall back to the old style's translation.
+        let exact = await archive.lookup(doc, for: track, targetLanguage: "zh-Hans", preferring: ["anthropic:claude-opus-5-5~poetic"], exactly: true)
+        XCTAssertNil(exact)
+        let exactHit = await archive.lookup(doc, for: track, targetLanguage: "zh-Hans", preferring: ["anthropic:claude-opus-5-5"], exactly: true)
+        XCTAssertEqual(exactHit?.identity, "anthropic:claude-opus-5-5")
     }
 
     func testReadsRecordsWrittenBeforeRound3() async throws {
@@ -482,6 +488,13 @@ final class Round4CoreTests: XCTestCase {
         XCTAssertTrue(second.fromArchive)
         XCTAssertEqual(client.requests.count, 1)
 
+        // Reading the archive alone never calls the model.
+        let stored = await service.archived(request, lyricsKey: "s|a|200")
+        XCTAssertEqual(stored?.text, first.text)
+        let other = await service.archived(ExplanationRequest(line: "Hold on", context: [], title: "S", artist: "A", targetLanguage: "zh-Hans"), lyricsKey: "s|a|200")
+        XCTAssertNil(other)
+        XCTAssertEqual(client.requests.count, 1)
+
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(client.requests.first?.body)) as? [String: Any])
         XCTAssertNil(body["output_config"].flatMap { ($0 as? [String: Any])?["format"] })
         XCTAssertTrue((body["system"] as? String)?.contains("Simplified Chinese") == true)
@@ -541,12 +554,14 @@ final class Round4CoreTests: XCTestCase {
 
     func testImmersiveMetrics() {
         let external = ImmersiveMetrics(screenWidth: 1920, screenHeight: 1080)
-        XCTAssertEqual(external.current, 77)
+        XCTAssertEqual(external.line, 60)
+        XCTAssertEqual(external.translation, 33)
+        XCTAssertEqual(external.spacing, 36)
         let laptop = ImmersiveMetrics(screenWidth: 1512, screenHeight: 982)
-        XCTAssertEqual(laptop.current, 69)
+        XCTAssertEqual(laptop.line, 50)
         let tiny = ImmersiveMetrics(screenWidth: 400, screenHeight: 300)
-        XCTAssertEqual(tiny.current, 34)
+        XCTAssertEqual(tiny.line, 28)
         let huge = ImmersiveMetrics(screenWidth: 6016, screenHeight: 3384)
-        XCTAssertEqual(huge.current, 96)
+        XCTAssertEqual(huge.line, 80)
     }
 }

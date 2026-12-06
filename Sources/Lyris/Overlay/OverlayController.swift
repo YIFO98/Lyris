@@ -44,7 +44,9 @@ final class OverlayController {
     private func layout() {
         let preferences = model.preferences
         let displays = model.displays.displays
-        let hasTrack = model.player.track != nil
+        // Nothing shows while hidden by hand or by a watched app.
+        let hasTrack = model.player.track != nil && model.hideReason == nil
+        let immersive = model.immersiveDisplayID
         // Read here so observation re-runs layout when they change.
         _ = preferences.appearance
         _ = preferences.desktopLyricsWidth
@@ -61,7 +63,7 @@ final class OverlayController {
                     rules: preferences.displayRules,
                     defaultStyle: preferences.defaultStyle
                 )
-                if style != .hidden { wanted[display.id] = (display, style) }
+                if style != .hidden, display.id != immersive { wanted[display.id] = (display, style) }
             }
         }
 
@@ -217,11 +219,11 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         let root: AnyView
         switch newStyle {
         case .island:
-            root = AnyView(IslandView(model: model, state: island).overlayMenu(model: model, style: .island, hide: hide))
+            root = AnyView(IslandView(model: model, state: island).overlayMenu(model: model, style: .island, hide: hide, immersive: immersive))
         case .card:
-            root = AnyView(CardView(model: model, hover: hover).overlayMenu(model: model, style: .card, hide: hide))
+            root = AnyView(CardView(model: model, hover: hover).overlayMenu(model: model, style: .card, hide: hide, immersive: immersive))
         case .desktopLyrics:
-            root = AnyView(DesktopLyricsView(model: model, hover: hover).overlayMenu(model: model, style: .desktopLyrics, hide: hide))
+            root = AnyView(DesktopLyricsView(model: model, hover: hover).overlayMenu(model: model, style: .desktopLyrics, hide: hide, immersive: immersive))
         case .hidden:
             return
         }
@@ -235,6 +237,13 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     private var hide: () -> Void {
         { [weak self] in self?.hideOnThisDisplay() }
+    }
+
+    private var immersive: () -> Void {
+        { [weak self] in
+            guard let self else { return }
+            self.model.toggleImmersive(on: self.panel.screen)
+        }
     }
 
     /// "Hide on this display" in the right-click menu.
@@ -301,22 +310,30 @@ private struct OverlayMenu: ViewModifier {
     let model: AppModel
     let style: OverlayStyle
     let hide: () -> Void
+    let immersive: () -> Void
 
     func body(content: Content) -> some View {
         content.contextMenu {
             Button("打开歌词窗口") { model.openLyricsWindow() }
+            Button("在这块屏幕上沉浸全屏", action: immersive)
             if style == .desktopLyrics {
                 Button("锁定（鼠标穿透）") { model.preferences.desktopLyricsLocked = true }
             }
             Button("显示设置…") { model.openSettings() }
             Divider()
+            Button("暂时隐藏歌词") { model.lyricsHiddenManually = true }
             Button("在这块屏幕上隐藏", action: hide)
         }
     }
 }
 
 extension View {
-    fileprivate func overlayMenu(model: AppModel, style: OverlayStyle, hide: @escaping () -> Void) -> some View {
-        modifier(OverlayMenu(model: model, style: style, hide: hide))
+    fileprivate func overlayMenu(
+        model: AppModel,
+        style: OverlayStyle,
+        hide: @escaping () -> Void,
+        immersive: @escaping () -> Void
+    ) -> some View {
+        modifier(OverlayMenu(model: model, style: style, hide: hide, immersive: immersive))
     }
 }

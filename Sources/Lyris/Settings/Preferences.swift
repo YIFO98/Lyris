@@ -246,6 +246,29 @@ final class Preferences {
         modelPrices[ModelPricing.normalized(model)] ?? ModelPricing.builtIn(for: model)
     }
 
+    /// How freely API engines translate.
+    var translationStyle: TranslationStyle {
+        didSet { defaults.set(translationStyle.rawValue, forKey: Keys.translationStyle) }
+    }
+
+    /// Global shortcuts. An action missing here has no shortcut.
+    var hotkeys: [HotkeyAction: KeyCombo] {
+        didSet { save(hotkeys, forKey: Keys.hotkeys) }
+    }
+
+    var hotkeysEnabled: Bool {
+        didSet { defaults.set(hotkeysEnabled, forKey: Keys.hotkeysEnabled) }
+    }
+
+    /// Apps that hide the lyrics while they run.
+    var watchedApps: [WatchedApp] {
+        didSet { save(watchedApps, forKey: Keys.watchedApps) }
+    }
+
+    var autoHideEnabled: Bool {
+        didSet { defaults.set(autoHideEnabled, forKey: Keys.autoHideEnabled) }
+    }
+
     /// Client ID of the user's own Spotify app. Not a secret with PKCE.
     var spotifyClientID: String {
         didSet { defaults.set(spotifyClientID, forKey: Keys.spotifyClientID) }
@@ -300,6 +323,12 @@ final class Preferences {
         translationAPIPaused = defaults.bool(forKey: Keys.translationAPIPaused)
         translationFolder = defaults.string(forKey: Keys.translationFolder) ?? ""
         modelPrices = Self.load([String: ModelPrice].self, from: defaults, key: Keys.modelPrices) ?? [:]
+        translationStyle = defaults.string(forKey: Keys.translationStyle)
+            .flatMap(TranslationStyle.init(rawValue:)) ?? .natural
+        hotkeys = Self.load([HotkeyAction: KeyCombo].self, from: defaults, key: Keys.hotkeys) ?? HotkeyAction.defaults
+        hotkeysEnabled = defaults.object(forKey: Keys.hotkeysEnabled) as? Bool ?? true
+        watchedApps = Self.load([WatchedApp].self, from: defaults, key: Keys.watchedApps) ?? WatchedApp.defaults
+        autoHideEnabled = defaults.object(forKey: Keys.autoHideEnabled) as? Bool ?? true
     }
 
     /// Carries over the single style from the first 2.0 builds.
@@ -346,6 +375,11 @@ final class Preferences {
         static let translationFolder = "v2.translation.folder"
         static let modelPrices = "v2.translation.prices"
         static let spotifyClientID = "v2.spotify.clientID"
+        static let translationStyle = "v2.translation.style"
+        static let hotkeys = "v2.hotkeys"
+        static let hotkeysEnabled = "v2.hotkeys.enabled"
+        static let watchedApps = "v2.autoHide.apps"
+        static let autoHideEnabled = "v2.autoHide.enabled"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

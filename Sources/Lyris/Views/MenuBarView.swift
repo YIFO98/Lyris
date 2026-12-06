@@ -26,6 +26,7 @@ struct MenuBarView: View {
             PlayerStatusView(model: model)
             Divider()
             PresentationControls(model: model)
+            HideAndImmersiveRow(model: model)
             Divider()
             footer
         }
@@ -267,6 +268,74 @@ private struct PresentationControls: View {
             model.displays.displays.first.map { model.style(for: $0) } ?? model.preferences.defaultStyle
         } set: { style in
             model.setStyleEverywhere(style)
+        }
+    }
+}
+
+/// Hidden state with a way back, and full-screen lyrics.
+private struct HideAndImmersiveRow: View {
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let reason = model.hideReason {
+                Label(Self.text(for: reason), systemImage: "eye.slash")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("仍然显示") { model.showLyricsAnyway() }
+                    .controlSize(.small)
+            } else {
+                Button {
+                    model.lyricsHiddenManually = true
+                } label: {
+                    Label("暂时隐藏", systemImage: "eye.slash")
+                }
+                .help(hint(for: .toggleLyrics, fallback: "隐藏屏幕上的歌词，歌词窗口不受影响"))
+                Spacer(minLength: 8)
+                immersiveButton
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+    }
+
+    @ViewBuilder
+    private var immersiveButton: some View {
+        let displays = model.displays.displays
+        if displays.count > 1 {
+            Menu {
+                ForEach(displays, id: \.id) { display in
+                    Button(display.name) {
+                        model.toggleImmersive(on: model.displays.screen(for: display))
+                    }
+                }
+            } label: {
+                Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(hint(for: .immersive, fallback: "选一块屏幕铺满大字歌词"))
+        } else {
+            Button {
+                model.toggleImmersive()
+            } label: {
+                Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .help(hint(for: .immersive, fallback: "铺满屏幕的大字歌词"))
+        }
+    }
+
+    private func hint(for action: HotkeyAction, fallback: String) -> String {
+        guard model.preferences.hotkeysEnabled, let combo = model.preferences.hotkeys[action] else { return fallback }
+        return "\(fallback)（\(combo.displayString)）"
+    }
+
+    static func text(for reason: AutoHide.Reason) -> String {
+        switch reason {
+        case .manual: "歌词已隐藏"
+        case .app(let name): "\(name) 正在运行，歌词已隐藏"
         }
     }
 }

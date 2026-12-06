@@ -36,9 +36,24 @@ final class LyricsController {
         case failed(String)
     }
 
+    /// What an API model said about one line, shown in the lyrics window.
+    struct LineExplanation: Equatable {
+        enum Phase: Equatable {
+            case loading(String)
+            /// `source` says where it came from and whether it cost anything.
+            case done(text: String, source: String)
+            case failed(String)
+        }
+
+        var lineID: Int
+        var line: String
+        var phase: Phase
+    }
+
     private(set) var state: State = .idle
     private(set) var track: Track?
     private(set) var translation: TranslationStatus = .idle
+    private(set) var explanation: LineExplanation?
     /// Main language of the current lyrics, when detected.
     private(set) var lyricsLanguage: String?
 
@@ -53,6 +68,7 @@ final class LyricsController {
     @ObservationIgnored private let usage: UsageTracker
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var translationTask: Task<Void, Never>?
+    @ObservationIgnored private var explanationTask: Task<Void, Never>?
     /// The lyrics as loaded, before translation.
     @ObservationIgnored private var original: LyricsDocument?
 
@@ -84,6 +100,7 @@ final class LyricsController {
     private func load(refresh: Bool) {
         task?.cancel()
         translationTask?.cancel()
+        dismissExplanation()
         original = nil
         translation = .idle
         lyricsLanguage = nil
@@ -115,9 +132,10 @@ final class LyricsController {
     }
 
     /// Fixed lyrics for rendering previews.
-    func showPreview(_ document: LyricsDocument, for track: Track) {
+    func showPreview(_ document: LyricsDocument, for track: Track, explanation: LineExplanation? = nil) {
         task?.cancel()
         translationTask?.cancel()
+        self.explanation = explanation
         self.track = track
         original = document
         state = .loaded(document)
@@ -154,13 +172,30 @@ final class LyricsController {
         translationSettingsChanged()
     }
 
+    /// The translation style changed. The current song is shown in the new
+    /// style, from the archive when it is there; other songs keep whatever
+    /// the archive has until they are translated again.
+    func translationStyleChanged() {
+        guard let track, let original else { return }
+        state = .loaded(original)
+        translate(original, for: track, refresh: false, exactEngine: true)
+    }
+
     /// Order of work, cheapest first:
     /// 1. The archive, from any engine. Nothing is paid twice.
     /// 2. System translation, free and quick, so a line shows at once.
     /// 3. The chosen API engine, which replaces the system translation.
     /// `refresh` (the user asked to translate again) skips the archive and
-    /// runs even with automatic translation off.
-    private func translate(_ document: LyricsDocument, for track: Track, refresh: Bool, countsArchiveHit: Bool = false) {
+    /// runs even with automatic translation off. `exactEngine` reads only
+    /// the chosen engine's own archive, so a new style is not hidden by an
+    /// old one.
+    private func translate(
+        _ document: LyricsDocument,
+        for track: Track,
+        refresh: Bool,
+        countsArchiveHit: Bool = false,
+        exactEngine: Bool = false
+    ) {
         translationTask?.cancel()
         if document.hasTranslation {
             translation = .builtIn
@@ -190,11 +225,13 @@ final class LyricsController {
 
             if !refresh {
                 let preferred = [plan.api?.translator.cacheIdentity, plan.system?.cacheIdentity].compactMap { $0 }
+                let exact = exactEngine && plan.api != nil
                 if let hit = await TranslationArchive(store: store).lookup(
                     document,
                     for: track,
                     targetLanguage: target,
-                    preferring: preferred
+                    preferring: exact ? Array(preferred.prefix(1)) : preferred,
+                    exactly: exact
                 ) {
                     guard self.isCurrent(track, document) else { return }
                     state = .loaded(hit.document)
@@ -310,25 +347,109 @@ final class LyricsController {
     private func translationPlan(sourceLanguage: String) -> TranslationPlan {
         let system: LyricsTranslator? = SystemTranslator.isSupported ? SystemTranslator(sourceLanguage: sourceLanguage) : nil
         let engine = preferences.translationEngine
-        guard let account = engine.keychainAccount else {
+        guard engine.keychainAccount != nil else {
             return TranslationPlan(api: nil, system: system)
         }
-        guard let key = KeychainStore.read(account) else {
+        guard let translator: LyricsTranslator = apiTranslator() else {
             // Say that the key is missing; system translation still runs.
             return TranslationPlan(api: (engine.shortName, MissingKeyTranslator()), system: system)
         }
-        let translator: LyricsTranslator
+        return TranslationPlan(api: (engine.shortName, translator), system: system)
+    }
+
+    /// The chosen API engine with its saved key, or nil when system
+    /// translation is chosen or the key is missing.
+    private func apiTranslator() -> (LyricsTranslator & LyricsExplainer)? {
+        let engine = preferences.translationEngine
+        guard let account = engine.keychainAccount, let key = KeychainStore.read(account) else { return nil }
+        let style = preferences.translationStyle
         if let provider = engine.compatibleProvider {
-            translator = OpenAICompatibleTranslator(
+            return OpenAICompatibleTranslator(
                 apiKey: key,
                 model: preferences.model(for: engine),
                 baseURL: preferences.baseURL(for: engine),
-                provider: provider
+                provider: provider,
+                style: style
             )
-        } else {
-            translator = AnthropicTranslator(apiKey: key, model: preferences.model(for: engine))
         }
-        return TranslationPlan(api: (engine.shortName, translator), system: system)
+        return AnthropicTranslator(apiKey: key, model: preferences.model(for: engine), style: style)
+    }
+
+    // MARK: Explaining a line
+
+    /// Why lines cannot be explained, or nil when an API engine is chosen.
+    /// Cheap: menus read it on every redraw, so it does not touch the
+    /// Keychain; a missing key shows when the user asks.
+    var explanationUnavailableReason: String? {
+        preferences.translationEngine.keychainAccount == nil
+            ? "解释要用 API 引擎，系统翻译做不了。在设置的「翻译」里选一个 API"
+            : nil
+    }
+
+    /// Asks the chosen API model what `line` means. Reads the archive first,
+    /// so a line is paid for once; while the API is paused only the archive
+    /// is read.
+    func explain(_ line: LyricLine) {
+        guard let track, let document, !line.isInterlude else { return }
+        explanationTask?.cancel()
+        let engine = preferences.translationEngine
+        guard let explainer = apiTranslator() else {
+            let reason = explanationUnavailableReason ?? "还没有填\(engine.shortName)的 API Key"
+            explanation = LineExplanation(lineID: line.id, line: line.text, phase: .failed(reason))
+            return
+        }
+        let lines = document.lines.filter { !$0.isInterlude }
+        let position = lines.firstIndex { $0.id == line.id } ?? 0
+        let context = lines[max(0, position - 2)..<min(lines.count, position + 3)].map(\.text)
+        let request = ExplanationRequest(
+            line: line.text,
+            context: context,
+            title: track.title,
+            artist: track.artist,
+            targetLanguage: preferences.translationTarget
+        )
+        let service = ExplanationService(explainer: explainer, store: store)
+        let paused = preferences.translationAPIPaused
+        let key = track.lyricsKey
+        let usage = usage
+        explanation = LineExplanation(lineID: line.id, line: line.text, phase: .loading("\(engine.shortName)正在看这一句…"))
+        explanationTask = Task {
+            let result: Explanation
+            do {
+                if paused {
+                    guard let stored = await service.archived(request, lyricsKey: key) else {
+                        guard !Task.isCancelled, self.explanation?.lineID == line.id else { return }
+                        explanation?.phase = .failed("API 已暂停，这一句还没有存档的解释")
+                        return
+                    }
+                    result = stored
+                } else {
+                    result = try await service.explain(request, lyricsKey: key)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.explanation?.lineID == line.id else { return }
+                explanation?.phase = .failed(Self.translationMessage(for: error))
+                return
+            }
+            // Paid for even if the user has moved on, so count it first.
+            if !result.fromArchive {
+                usage.recordExplanation(identity: result.identity, usage: result.usage)
+            }
+            guard !Task.isCancelled, self.track?.lyricsKey == key, self.explanation?.lineID == line.id else { return }
+            let name = TranslationIdentity.displayName(of: result.identity)
+            explanation?.phase = .done(
+                text: result.text,
+                source: result.fromArchive ? "本地存档（0 消耗）· \(name)" : "\(name) · 新解释"
+            )
+        }
+    }
+
+    func dismissExplanation() {
+        explanationTask?.cancel()
+        explanationTask = nil
+        explanation = nil
     }
 
     static func translationMessage(for error: Error?) -> String {

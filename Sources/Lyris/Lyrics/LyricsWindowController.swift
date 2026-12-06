@@ -14,6 +14,7 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        window.identifier = NSUserInterfaceItemIdentifier("lyris.lyrics")
         window.title = "Lyris"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -80,7 +81,10 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        // The window still counts as visible here.
+        Task { @MainActor in
+            NSApp.refreshLyrisActivationPolicy()
+        }
     }
 }
 
@@ -275,6 +279,8 @@ private struct LyricsToolbar: View {
                 Button("重新翻译") { lyrics.retranslate() }
                     .disabled(lyrics.document == nil)
                 Divider()
+                ImmersiveMenuItems(model: model)
+                Divider()
                 Button("歌词提前 0.5 秒") { preferences.lyricOffset -= 0.5 }
                 Button("歌词推后 0.5 秒") { preferences.lyricOffset += 0.5 }
                 Button("时间校准归零") { preferences.lyricOffset = 0 }
@@ -358,7 +364,7 @@ private struct LyricsColumn: View {
                     case .synced:
                         SyncedLyricsList(model: model, document: document)
                     case .unsynced:
-                        PlainLyricsList(document: document, showsTranslation: model.preferences.showsTranslation)
+                        PlainLyricsList(model: model, document: document)
                     case .instrumental:
                         ContentUnavailableView(
                             "纯音乐",
@@ -370,6 +376,104 @@ private struct LyricsColumn: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if let explanation = lyrics.explanation {
+                ExplanationCard(explanation: explanation) {
+                    lyrics.dismissExplanation()
+                }
+                .padding(.horizontal, 28)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.86), value: lyrics.explanation)
+    }
+}
+
+/// What the API model said about a line, under the lyrics.
+struct ExplanationCard: View {
+    let explanation: LyricsController.LineExplanation
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(.secondary)
+                Text("“\(explanation.line)”")
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .background(.white.opacity(0.1), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .noKeyboardFocus()
+                .help("收起解释")
+            }
+            switch explanation.phase {
+            case .loading(let text):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(text).foregroundStyle(.secondary)
+                }
+                .font(.system(size: 14))
+            case .done(let text, let source):
+                ScrollView {
+                    Text(text)
+                        .font(.system(size: 15))
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxHeight: 150)
+                .scrollIndicators(.automatic)
+                Text(source)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            shape.fill(.ultraThinMaterial)
+            shape.fill(.black.opacity(0.25))
+            shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
+    }
+}
+
+/// Right-click menu shared by synced and plain lyric lines.
+private struct LyricLineMenu: View {
+    let model: AppModel
+    let line: LyricLine
+    var canSeek = true
+
+    var body: some View {
+        if canSeek {
+            Button("从这一句开始播放", systemImage: "play") { model.seek(to: line) }
+        }
+        let reason = model.lyrics.explanationUnavailableReason
+        Button("解释这一句", systemImage: "sparkles") { model.lyrics.explain(line) }
+            .disabled(line.isInterlude)
+        if let reason {
+            Text(reason)
+        }
+        Divider()
+        Button("复制这一句", systemImage: "doc.on.doc") {
+            let text = [line.text, line.translation].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
     }
 }
 
@@ -388,10 +492,12 @@ private struct SyncedLyricsList: View {
                             SyncedLyricRow(
                                 line: line,
                                 distance: active.map { abs(index - $0) },
-                                showsTranslation: model.preferences.showsTranslation
+                                showsTranslation: model.preferences.showsTranslation,
+                                isExplained: model.lyrics.explanation?.lineID == line.id
                             ) {
                                 model.seek(to: line)
                             }
+                            .contextMenu { LyricLineMenu(model: model, line: line) }
                             .id(line.id)
                         }
                     }
@@ -428,6 +534,7 @@ private struct SyncedLyricRow: View {
     /// Lines away from the active line, or nil before the first line.
     let distance: Int?
     let showsTranslation: Bool
+    var isExplained = false
     let onSelect: () -> Void
 
     @State private var isHovering = false
@@ -462,12 +569,12 @@ private struct SyncedLyricRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(.white.opacity(isHovering ? 0.07 : 0))
+                .fill(.white.opacity(isExplained ? 0.1 : isHovering ? 0.07 : 0))
         }
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .onTapGesture(perform: onSelect)
-        .help("从这一句开始播放")
+        .help("点一下从这一句开始播放，右键可以让 AI 解释这一句")
         .animation(.easeOut(duration: 0.3), value: distance)
         .animation(.easeOut(duration: 0.15), value: isHovering)
     }
@@ -475,10 +582,11 @@ private struct SyncedLyricRow: View {
 
 /// Lyrics without timestamps: plain, selectable text.
 private struct PlainLyricsList: View {
+    let model: AppModel
     let document: LyricsDocument
-    let showsTranslation: Bool
 
     var body: some View {
+        let showsTranslation = model.preferences.showsTranslation
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Label("这份歌词没有时间轴，不会跟着播放滚动。", systemImage: "info.circle")
@@ -495,6 +603,7 @@ private struct PlainLyricsList: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    .contextMenu { LyricLineMenu(model: model, line: line, canSeek: false) }
                 }
             }
             .textSelection(.enabled)

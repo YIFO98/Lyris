@@ -121,15 +121,27 @@ public struct ExplanationService: Sendable {
     }
 
     public func explain(_ request: ExplanationRequest, lyricsKey: String, refresh: Bool = false) async throws -> Explanation {
-        let key = [lyricsKey, explainer.explanationIdentity, request.targetLanguage, request.line].joined(separator: "|")
-        if !refresh, let text = await store.explanation(for: key) {
-            return Explanation(text: text, identity: explainer.explanationIdentity, fromArchive: true)
+        let key = Self.key(request, lyricsKey: lyricsKey, identity: explainer.explanationIdentity)
+        if !refresh, let stored = await archived(request, lyricsKey: lyricsKey) {
+            return stored
         }
         let answer = try await explainer.explain(request)
         let text = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TranslationError.invalidResponse }
         await store.storeExplanation(text, for: key)
         return Explanation(text: text, usage: answer.usage, identity: explainer.explanationIdentity)
+    }
+
+    /// The stored explanation from this model, without calling it. Used
+    /// while the API is paused.
+    public func archived(_ request: ExplanationRequest, lyricsKey: String) async -> Explanation? {
+        let key = Self.key(request, lyricsKey: lyricsKey, identity: explainer.explanationIdentity)
+        guard let text = await store.explanation(for: key) else { return nil }
+        return Explanation(text: text, identity: explainer.explanationIdentity, fromArchive: true)
+    }
+
+    static func key(_ request: ExplanationRequest, lyricsKey: String, identity: String) -> String {
+        [lyricsKey, identity, request.targetLanguage, request.line].joined(separator: "|")
     }
 }
 
@@ -330,12 +342,14 @@ public struct TranslationArchive: Sendable {
 
     /// The best stored translation of `document`: one from the first engine
     /// in `preferring` that has one, else the newest from an API model,
-    /// else the newest system translation.
+    /// else the newest system translation. With `exactly`, only engines in
+    /// `preferring` count.
     public func lookup(
         _ document: LyricsDocument,
         for track: Track,
         targetLanguage: String,
-        preferring identities: [String] = []
+        preferring identities: [String] = [],
+        exactly: Bool = false
     ) async -> TranslationOutcome? {
         guard TranslationPlanner.needsTranslation(document) else { return nil }
         let lines = TranslationPlanner.uniqueLines(in: document)
@@ -344,7 +358,8 @@ public struct TranslationArchive: Sendable {
             targetLanguage: targetLanguage,
             fingerprint: TranslationPlanner.fingerprint(of: lines)
         )
-        let chosen = identities.lazy.compactMap { identity in candidates.first { $0.identity == identity } }.first
+        let preferred = identities.lazy.compactMap { identity in candidates.first { $0.identity == identity } }.first
+        let chosen = exactly ? preferred : preferred
             ?? candidates.first { !TranslationIdentity.isSystem($0.identity) }
             ?? candidates.first
         guard let chosen else { return nil }

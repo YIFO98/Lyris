@@ -20,6 +20,8 @@ struct SettingsView: View {
                 .tabItem { Label("歌词", systemImage: "quote.bubble") }
             TranslationSettings(model: model)
                 .tabItem { Label("翻译", systemImage: "character.bubble") }
+            ControlsSettings(model: model)
+                .tabItem { Label("快捷键", systemImage: "keyboard") }
             AboutSettings()
                 .tabItem { Label("关于", systemImage: "info.circle") }
         }
@@ -659,6 +661,7 @@ private struct TranslationSettings: View {
                 systemSection
             } else {
                 apiSection(engine)
+                styleSection
             }
 
             archiveSection
@@ -671,6 +674,7 @@ private struct TranslationSettings: View {
         .onChange(of: preferences.translationTwoStage) { _, _ in model.lyrics.translationSettingsChanged() }
         .onChange(of: preferences.translationAPIPaused) { _, _ in model.lyrics.translationSettingsChanged() }
         .onChange(of: preferences.translationTarget) { _, _ in model.lyrics.targetLanguageChanged() }
+        .onChange(of: preferences.translationStyle) { _, _ in model.lyrics.translationStyleChanged() }
         .onChange(of: preferences.translationEngine) { _, newEngine in
             loadKey(for: newEngine)
             model.lyrics.translationSettingsChanged()
@@ -749,6 +753,38 @@ private struct TranslationSettings: View {
             Text(engine.title)
         } footer: {
             Text(Self.footer(for: engine))
+        }
+    }
+
+    private var styleSection: some View {
+        @Bindable var preferences = model.preferences
+        return Section {
+            Picker("翻译风格", selection: $preferences.translationStyle) {
+                ForEach(TranslationStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text(Self.styleNote(preferences.translationStyle))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            LabeledContent("解释一句") {
+                Text("歌词窗里右键某一句 →「解释这一句」")
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("风格和解释")
+        } footer: {
+            Text("每种风格分开存档。换风格后当前这首按新风格翻一次（存档里有就不花钱）；以前翻过的歌照旧先读存档，想换风格就在歌词窗点「重新翻译」。解释用同一个模型，每句只付一次费，之后读存档。")
+        }
+    }
+
+    private static func styleNote(_ style: TranslationStyle) -> String {
+        switch style {
+        case .literal: "贴着原文逐句译，字面准确，适合对照学语言。"
+        case .natural: "保留意思和情绪，读起来像中文歌词。默认。"
+        case .poetic: "像能唱的中文歌词：讲节奏、句长接近原句，合适处押韵，会稍微放开字面。"
         }
     }
 

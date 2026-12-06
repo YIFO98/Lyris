@@ -19,12 +19,22 @@ final class UsageTracker {
     }
 
     func recordTranslation(identity: String, usage: TokenUsage?) {
-        let model = TranslationIdentity.model(of: identity) ?? identity
+        record(identity: identity, usage: usage, kind: .song)
+    }
+
+    func recordExplanation(identity: String, usage: TokenUsage?) {
+        record(identity: identity, usage: usage, kind: .explanation)
+    }
+
+    private func record(identity: String, usage: TokenUsage?, kind: UsageLedger.Kind) {
+        let plain = TranslationIdentity.withoutStyle(identity)
+        let model = TranslationIdentity.model(of: plain) ?? plain
         ledger.record(
-            service: TranslationIdentity.serviceName(of: identity),
+            service: TranslationIdentity.serviceName(of: plain),
             model: model,
             usage: usage,
-            price: preferences.price(for: model)
+            price: preferences.price(for: model),
+            kind: kind
         )
         ledger.save(to: url)
     }

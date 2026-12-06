@@ -1,4 +1,5 @@
 import AppKit
+import LyrisKit
 import SwiftUI
 
 @main
@@ -21,6 +22,24 @@ struct LyrisApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The app in front before a `lyris://` link brought Lyris forward.
+    private var previousApp: NSRunningApplication?
+    private var activationObserver: NSObjectProtocol?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            MainActor.assumeIsolated {
+                self?.previousApp = app
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Menu-bar app: no Dock icon until the lyrics window opens.
         NSApp.setActivationPolicy(.accessory)
@@ -33,5 +52,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// `lyris://hide`, `lyris://show`, `lyris://toggle`, `lyris://immersive`
+    /// and `lyris://like`, for Shortcuts automations and scripts.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        AppModel.shared.start()
+        let commands = urls.compactMap(LyrisCommand.init(url:))
+        for command in commands {
+            AppModel.shared.perform(command)
+        }
+        // Opening a link brings Lyris forward. Unless it opened a window,
+        // hand the keyboard back to the app that was in front.
+        guard !commands.contains(.immersive), NSApp.activationPolicy() == .accessory else { return }
+        let previous = previousApp
+        Task { @MainActor in
+            previous?.activate()
+        }
     }
 }

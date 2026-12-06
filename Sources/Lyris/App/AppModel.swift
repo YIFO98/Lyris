@@ -27,11 +27,22 @@ final class AppModel {
     let lyrics: LyricsController
     let spotify: SpotifyAccount
     let usage: UsageTracker
+    let autoHide = AutoHideMonitor()
+    let hotkeys = HotkeyCenter()
+
+    /// Hidden from the menu bar, a shortcut or a `lyris://` link. Not kept
+    /// across launches, so the lyrics never stay hidden by surprise.
+    var lyricsHiddenManually = false
+    /// Watched apps the user chose to ignore until they quit.
+    private(set) var snoozedApps: Set<String> = []
+    /// Display that shows full-screen lyrics; its overlay steps aside.
+    private(set) var immersiveDisplayID: UInt32?
 
     /// Captured from a SwiftUI scene so AppKit windows can open Settings.
     @ObservationIgnored var openSettingsAction: (() -> Void)?
     @ObservationIgnored private var overlay: OverlayController?
     @ObservationIgnored private var lyricsWindow: LyricsWindowController?
+    @ObservationIgnored private var immersiveWindow: ImmersiveWindowController?
     @ObservationIgnored private var started = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -69,6 +80,75 @@ final class AppModel {
             guard let self else { return }
             self.spotify.trackDidChange(self.player.track)
         }
+        autoHide.onQuit = { [weak self] bundleID in
+            self?.snoozedApps.remove(bundleID)
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            self.autoHide.watched = self.preferences.autoHideEnabled
+                ? Set(self.preferences.watchedApps.map(\.bundleID))
+                : []
+        }
+        hotkeys.onAction = { [weak self] action in
+            self?.perform(action)
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            self.hotkeys.register(self.preferences.hotkeysEnabled ? self.preferences.hotkeys : [:])
+        }
+    }
+
+    // MARK: Hiding
+
+    /// Why the on-screen lyrics are hidden now, or nil when they show.
+    var hideReason: AutoHide.Reason? {
+        AutoHide.reason(
+            manual: lyricsHiddenManually,
+            running: autoHide.running.subtracting(snoozedApps),
+            watched: preferences.watchedApps
+        )
+    }
+
+    /// Shows the lyrics again: clears a manual hide and ignores the apps
+    /// that hide them until those apps quit.
+    func showLyricsAnyway() {
+        lyricsHiddenManually = false
+        snoozedApps.formUnion(autoHide.running)
+    }
+
+    func toggleLyricsHidden() {
+        if hideReason != nil {
+            showLyricsAnyway()
+        } else {
+            lyricsHiddenManually = true
+        }
+    }
+
+    // MARK: Commands
+
+    func perform(_ command: LyrisCommand) {
+        switch command {
+        case .hide: lyricsHiddenManually = true
+        case .show: showLyricsAnyway()
+        case .toggle: toggleLyricsHidden()
+        case .immersive: toggleImmersive()
+        case .like: spotify.toggleCurrentTrackSaved()
+        }
+    }
+
+    func perform(_ action: HotkeyAction) {
+        switch action {
+        case .toggleLyrics: toggleLyricsHidden()
+        case .toggleLike:
+            if spotify.canSaveCurrentTrack {
+                spotify.toggleCurrentTrackSaved()
+            } else {
+                NSSound.beep()
+            }
+        case .earlier: preferences.lyricOffset -= 0.5
+        case .later: preferences.lyricOffset += 0.5
+        case .immersive: toggleImmersive()
+        }
     }
 
     // MARK: Windows
@@ -79,6 +159,33 @@ final class AppModel {
         }
         lyricsWindow?.show()
     }
+
+    /// Full-screen lyrics on `screen`; nil picks the display under the
+    /// pointer. Asking again for the same display leaves full screen.
+    func toggleImmersive(on screen: NSScreen? = nil) {
+        if let immersiveWindow, immersiveWindow.isShowing,
+           screen == nil || immersiveWindow.screen == screen {
+            immersiveWindow.leave()
+            return
+        }
+        showImmersive(on: screen)
+    }
+
+    func showImmersive(on screen: NSScreen? = nil) {
+        let pointer = NSEvent.mouseLocation
+        guard let target = screen
+            ?? NSScreen.screens.first(where: { $0.frame.contains(pointer) })
+            ?? NSScreen.main else { return }
+        if immersiveWindow == nil {
+            immersiveWindow = ImmersiveWindowController(model: self) { [weak self] displayID in
+                self?.immersiveDisplayID = displayID
+            }
+        }
+        immersiveWindow?.show(on: target)
+    }
+
+    /// Display showing full-screen lyrics, if any.
+    var immersiveScreen: NSScreen? { immersiveWindow?.screen }
 
     /// Puts cards or desktop lyrics back to their default spot on every display.
     func resetPlacements(for style: OverlayStyle) {

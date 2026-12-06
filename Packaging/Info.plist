@@ -30,6 +30,17 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.dyifoo.lyris.command</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>lyris</string>
+            </array>
+        </dict>
+    </array>
     <key>NSAppleEventsUsageDescription</key>
     <string>Lyris 需要读取本机 Spotify 正在播放的歌曲和进度，才能同步显示歌词；也用它来暂停、切歌和跳到某一句。</string>
 </dict>

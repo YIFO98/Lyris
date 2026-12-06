@@ -135,11 +135,60 @@ enum PreviewRenderer {
                 .padding(.leading, 360)
             }
         write(backdrop, size: windowSize, to: folder.appendingPathComponent("lyrics-window-backdrop.png"))
+
+        // Explaining a line: the card under the lyrics.
+        let explained = ArtworkBackdrop(artwork: model.player.artwork)
+            .overlay(alignment: .bottom) {
+                ExplanationCard(
+                    explanation: LyricsController.LineExplanation(
+                        lineID: 1,
+                        line: document.lines[1].text,
+                        phase: .done(
+                            text: "歌手在说那些一直没敢说出口的心里话，到了夜里像回声一样一句句回到自己耳边。“singing back to me” 不是真的有人在唱，而是把回忆比作歌声。",
+                            source: "本地存档（0 消耗）· DeepSeek · deepseek-flash"
+                        )
+                    ),
+                    onClose: {}
+                )
+                .padding(.horizontal, 28)
+                .padding(.bottom, 24)
+                .padding(.leading, 340)
+            }
+            .environment(\.colorScheme, .dark)
+        write(explained, size: windowSize, to: folder.appendingPathComponent("lyrics-window-explanation.png"))
+
+        // Full-screen lyrics. The real view scrolls, which does not render
+        // off screen, so the same pieces are laid out still here.
+        for (name, screen) in [("immersive-laptop", CGSize(width: 1512, height: 982)), ("immersive-portrait", CGSize(width: 1080, height: 1600))] {
+            let metrics = ImmersiveMetrics(screenWidth: screen.width, screenHeight: screen.height)
+            let wide = screen.width > screen.height * 1.2
+            let cover = min(screen.height * 0.42, screen.width * 0.26)
+            let lines = document.lines + [LyricLine(id: 3, time: 18, text: "We are almost home", translation: "我们快到家了")]
+            let view = ZStack {
+                ArtworkBackdrop(artwork: model.player.artwork)
+                Color.black.opacity(0.2)
+                HStack(spacing: screen.width * 0.05) {
+                    if wide {
+                        ImmersiveNowPlaying(model: model, coverSize: cover, metrics: metrics)
+                            .frame(width: cover)
+                    }
+                    VStack(alignment: wide ? .leading : .center, spacing: CGFloat(metrics.spacing)) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            ImmersiveLine(line: line, distance: abs(index - 1), metrics: metrics, showsTranslation: true, centered: !wide)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
+                }
+                .padding(.horizontal, screen.width * 0.07)
+            }
+            .environment(\.colorScheme, .dark)
+            write(view, size: screen, to: folder.appendingPathComponent("\(name).png"), scale: 1)
+        }
     }
 
-    private static func write<V: View>(_ view: V, size: CGSize, to url: URL) {
+    private static func write<V: View>(_ view: V, size: CGSize, to url: URL, scale: CGFloat = 2) {
         let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
-        renderer.scale = 2
+        renderer.scale = scale
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
