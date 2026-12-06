@@ -185,9 +185,6 @@ final class LyricsController {
         let usage = usage
 
         translationTask = Task {
-            func isCurrent() -> Bool {
-                !Task.isCancelled && self.track == track && self.original == document
-            }
             /// What is on screen so far, by engine name.
             var shown: String?
 
@@ -199,7 +196,7 @@ final class LyricsController {
                     targetLanguage: target,
                     preferring: preferred
                 ) {
-                    guard isCurrent() else { return }
+                    guard self.isCurrent(track, document) else { return }
                     state = .loaded(hit.document)
                     let name = TranslationIdentity.displayName(of: hit.identity)
                     translation = .archived(name)
@@ -210,7 +207,7 @@ final class LyricsController {
                     shown = name
                 }
             }
-            guard isCurrent() else { return }
+            guard self.isCurrent(track, document) else { return }
             guard enabled else {
                 state = .loaded(document)
                 translation = .off
@@ -223,7 +220,7 @@ final class LyricsController {
                 do {
                     let outcome = try await TranslationService(translator: system, store: store)
                         .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
-                    guard isCurrent() else { return }
+                    guard self.isCurrent(track, document) else { return }
                     state = .loaded(outcome.document)
                     shown = "系统翻译"
                     if !apiWillRun {
@@ -233,7 +230,7 @@ final class LyricsController {
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard isCurrent() else { return }
+                    guard self.isCurrent(track, document) else { return }
                     if !apiWillRun {
                         translation = .failed(Self.translationMessage(for: error))
                         return
@@ -257,7 +254,7 @@ final class LyricsController {
             do {
                 let outcome = try await TranslationService(translator: api.translator, store: store)
                     .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
-                guard isCurrent() else { return }
+                guard self.isCurrent(track, document) else { return }
                 withAnimation(.easeInOut(duration: 0.4)) {
                     state = .loaded(outcome.document)
                 }
@@ -271,7 +268,7 @@ final class LyricsController {
             } catch is CancellationError {
                 return
             } catch {
-                guard isCurrent() else { return }
+                guard self.isCurrent(track, document) else { return }
                 let note = "\(api.name)没成功：\(Self.translationMessage(for: error))"
                 if let shown {
                     translation = .translated(shown, note: note)
@@ -285,17 +282,22 @@ final class LyricsController {
                 do {
                     let outcome = try await TranslationService(translator: system, store: store)
                         .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
-                    guard isCurrent() else { return }
+                    guard self.isCurrent(track, document) else { return }
                     state = .loaded(outcome.document)
                     translation = .translated("系统翻译", note: note)
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard isCurrent() else { return }
+                    guard self.isCurrent(track, document) else { return }
                     translation = .failed(note)
                 }
             }
         }
+    }
+
+    /// A translation result still belongs to what is playing.
+    private func isCurrent(_ track: Track, _ document: LyricsDocument) -> Bool {
+        !Task.isCancelled && self.track == track && original == document
     }
 
     private struct TranslationPlan {
