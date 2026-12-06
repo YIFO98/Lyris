@@ -43,8 +43,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
         self.model = model
         super.init()
         panel.delegate = self
-        observe { [weak self] in self?.layout() }
-        observe { [weak self] in self?.applyIslandExpansion() }
+        trackChanges { [weak self] in self?.layout() }
+        trackChanges { [weak self] in self?.applyIslandExpansion() }
     }
 
     // MARK: Layout

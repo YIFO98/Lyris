@@ -52,7 +52,7 @@ final class AppModel {
         started = true
         player.start()
         overlay = OverlayController(model: self)
-        observe { [weak self] in
+        trackChanges { [weak self] in
             guard let self else { return }
             self.lyrics.trackDidChange(self.player.track)
         }
@@ -113,10 +113,10 @@ final class AppModel {
 
 /// Re-runs `body` whenever an observable value it read changes.
 @MainActor
-func observe(_ body: @escaping @MainActor () -> Void) {
+func trackChanges(_ body: @escaping @MainActor () -> Void) {
     withObservationTracking {
         body()
     } onChange: {
-        Task { @MainActor in observe(body) }
+        Task { @MainActor in trackChanges(body) }
     }
 }

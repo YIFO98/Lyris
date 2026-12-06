@@ -130,7 +130,7 @@ final class PlayerController {
     }
 
     private func sleep(_ seconds: TimeInterval) async {
-        let task = Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+        let task = Task { _ = try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
         sleeper = task
         await task.value
         sleeper = nil
