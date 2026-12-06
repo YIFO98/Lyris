@@ -352,14 +352,14 @@ struct KaraokeText: View {
             .font(font)
             .foregroundStyle(style)
             .lineLimit(1)
-            .minimumScaleFactor(0.55)
+            .minimumScaleFactor(0.42)
             .opacity(0.42)
             .overlay(alignment: .leading) {
                 Text(text)
                     .font(font)
                     .foregroundStyle(style)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.55)
+                    .minimumScaleFactor(0.42)
                     .mask(alignment: .leading) {
                         GeometryReader { proxy in
                             Rectangle().frame(width: proxy.size.width * min(max(progress, 0), 1))

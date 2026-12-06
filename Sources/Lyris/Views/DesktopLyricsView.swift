@@ -117,7 +117,7 @@ struct DesktopLyricsContent: View {
                             .font(primaryFont)
                             .foregroundStyle(style)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.55)
+                            .minimumScaleFactor(0.42)
                     }
                     if appearance.secondLine != .none, !secondary.isEmpty {
                         Text(secondary)
