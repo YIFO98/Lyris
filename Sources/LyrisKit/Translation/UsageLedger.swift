@@ -86,12 +86,41 @@ public struct UsageEntry: Equatable, Codable, Sendable, Identifiable {
     public var outputTokens: Int
     /// Estimated cost of the songs that had a known price, in US dollars.
     public var cost: Double
-    /// Songs translated while no price was known for the model.
+    /// Calls made while no price was known for the model.
     public var unpricedSongs: Int
     public var firstUsed: Date
     public var lastUsed: Date
+    /// Lines explained by this model.
+    public var explanations: Int = 0
 
     public var id: String { service + "|" + model }
+
+    init(service: String, model: String, date: Date) {
+        self.service = service
+        self.model = model
+        songs = 0
+        inputTokens = 0
+        outputTokens = 0
+        cost = 0
+        unpricedSongs = 0
+        firstUsed = date
+        lastUsed = date
+    }
+
+    // Files from round 3 have no `explanations`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        service = try container.decode(String.self, forKey: .service)
+        model = try container.decode(String.self, forKey: .model)
+        songs = try container.decode(Int.self, forKey: .songs)
+        inputTokens = try container.decode(Int.self, forKey: .inputTokens)
+        outputTokens = try container.decode(Int.self, forKey: .outputTokens)
+        cost = try container.decode(Double.self, forKey: .cost)
+        unpricedSongs = try container.decode(Int.self, forKey: .unpricedSongs)
+        firstUsed = try container.decode(Date.self, forKey: .firstUsed)
+        lastUsed = try container.decode(Date.self, forKey: .lastUsed)
+        explanations = try container.decodeIfPresent(Int.self, forKey: .explanations) ?? 0
+    }
 }
 
 /// What API translation has cost so far, and how often the archive saved a
@@ -107,27 +136,33 @@ public struct UsageLedger: Equatable, Codable, Sendable {
     public var totalCost: Double { entries.reduce(0) { $0 + $1.cost } }
     public var totalSongs: Int { entries.reduce(0) { $0 + $1.songs } }
 
-    /// Adds one translated song. `price` nil means the cost is unknown.
-    public mutating func record(service: String, model: String, usage: TokenUsage?, price: ModelPrice?, at date: Date = Date()) {
+    public enum Kind: Sendable {
+        case song
+        case explanation
+    }
+
+    /// Adds one translated song or explained line. `price` nil means the
+    /// cost is unknown.
+    public mutating func record(
+        service: String,
+        model: String,
+        usage: TokenUsage?,
+        price: ModelPrice?,
+        kind: Kind = .song,
+        at date: Date = Date()
+    ) {
         since = since ?? date
         let index: Int
         if let existing = entries.firstIndex(where: { $0.service == service && $0.model == model }) {
             index = existing
         } else {
-            entries.append(UsageEntry(
-                service: service,
-                model: model,
-                songs: 0,
-                inputTokens: 0,
-                outputTokens: 0,
-                cost: 0,
-                unpricedSongs: 0,
-                firstUsed: date,
-                lastUsed: date
-            ))
+            entries.append(UsageEntry(service: service, model: model, date: date))
             index = entries.count - 1
         }
-        entries[index].songs += 1
+        switch kind {
+        case .song: entries[index].songs += 1
+        case .explanation: entries[index].explanations += 1
+        }
         entries[index].lastUsed = date
         if let usage {
             entries[index].inputTokens += usage.inputTokens

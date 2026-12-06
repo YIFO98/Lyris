@@ -31,6 +31,108 @@ public enum TranslationError: Error, Equatable, Sendable {
     case unavailable(String)
 }
 
+/// How freely an API model translates. System translation has no styles.
+public enum TranslationStyle: String, Codable, CaseIterable, Sendable, Identifiable {
+    /// Close to the original wording.
+    case literal
+    /// Natural lyrics that keep meaning and mood. The default, and the only
+    /// style before round 4, so its translations keep their old identity.
+    case natural
+    /// Singable, with rhythm and rhyme where they fit.
+    case poetic
+
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .literal: "直译"
+        case .natural: "意译"
+        case .poetic: "诗意押韵"
+        }
+    }
+
+    /// Added to an engine's `cacheIdentity`, so each style is stored apart.
+    public var identitySuffix: String {
+        self == .natural ? "" : "~" + rawValue
+    }
+
+    var instruction: String {
+        switch self {
+        case .literal:
+            "Stay close to the original wording and line structure where the target language allows. Prefer accuracy over elegance, but keep every line readable."
+        case .natural:
+            "Keep the meaning, mood and imagery of the song, and make each line read naturally as a lyric rather than a word-for-word gloss."
+        case .poetic:
+            "Write the translation as lyrics someone could sing: natural rhythm, a length close to the original line, and rhyme at line ends where it fits without bending the meaning. Keep the imagery."
+        }
+    }
+}
+
+/// Asks a model what one lyric line means.
+public struct ExplanationRequest: Equatable, Sendable {
+    public var line: String
+    /// Nearby lines in order, the asked line included, for context.
+    public var context: [String]
+    public var title: String
+    public var artist: String
+    /// Language of the answer, a BCP 47 code.
+    public var targetLanguage: String
+
+    public init(line: String, context: [String], title: String, artist: String, targetLanguage: String) {
+        self.line = line
+        self.context = context
+        self.title = title
+        self.artist = artist
+        self.targetLanguage = targetLanguage
+    }
+}
+
+public struct Explanation: Equatable, Codable, Sendable {
+    public var text: String
+    public var usage: TokenUsage?
+    /// `cacheIdentity` of the model that wrote it.
+    public var identity: String
+    /// True when it was read from disk and cost nothing.
+    public var fromArchive: Bool
+
+    public init(text: String, usage: TokenUsage? = nil, identity: String, fromArchive: Bool = false) {
+        self.text = text
+        self.usage = usage
+        self.identity = identity
+        self.fromArchive = fromArchive
+    }
+}
+
+/// An API model that can explain slang, idioms and references in a line.
+public protocol LyricsExplainer: Sendable {
+    /// The engine and model, without a translation style.
+    var explanationIdentity: String { get }
+    func explain(_ request: ExplanationRequest) async throws -> Explanation
+}
+
+/// Explains a line once, then serves it from disk.
+public struct ExplanationService: Sendable {
+    private let explainer: LyricsExplainer
+    private let store: LyricsStore
+
+    public init(explainer: LyricsExplainer, store: LyricsStore) {
+        self.explainer = explainer
+        self.store = store
+    }
+
+    public func explain(_ request: ExplanationRequest, lyricsKey: String, refresh: Bool = false) async throws -> Explanation {
+        let key = [lyricsKey, explainer.explanationIdentity, request.targetLanguage, request.line].joined(separator: "|")
+        if !refresh, let text = await store.explanation(for: key) {
+            return Explanation(text: text, identity: explainer.explanationIdentity, fromArchive: true)
+        }
+        let answer = try await explainer.explain(request)
+        let text = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw TranslationError.invalidResponse }
+        await store.storeExplanation(text, for: key)
+        return Explanation(text: text, usage: answer.usage, identity: explainer.explanationIdentity)
+    }
+}
+
 /// Tokens one API call used, as the service reported them.
 public struct TokenUsage: Equatable, Codable, Sendable {
     public var inputTokens: Int
@@ -254,6 +356,28 @@ public struct TranslationArchive: Sendable {
     }
 }
 
+/// Shared prompt for explaining one line.
+enum ExplanationPrompt {
+    static func system(targetLanguage: String) -> String {
+        let language = LanguageName.english(for: targetLanguage)
+        return """
+        You help a listener understand song lyrics. Answer in \(language).
+        Explain the given line: what it means in this song, and any slang, idioms, wordplay or cultural references in it.
+        Use two to five short sentences of plain text, without Markdown, lists or headings. Do not repeat the line. If the line is plain and has nothing special, give its meaning in one sentence.
+        """
+    }
+
+    static func user(_ request: ExplanationRequest) -> String {
+        """
+        Song: \(request.title) — \(request.artist)
+        Lines around it:
+        \(request.context.joined(separator: "\n"))
+
+        Explain this line: \(request.line)
+        """
+    }
+}
+
 /// Reads an engine's `cacheIdentity` back into words for the user.
 public enum TranslationIdentity {
     /// macOS system translation, which costs nothing.
@@ -261,8 +385,22 @@ public enum TranslationIdentity {
         identity.hasPrefix("apple:")
     }
 
+    /// The translation style named in `identity`.
+    public static func style(of identity: String) -> TranslationStyle {
+        guard let tilde = identity.lastIndex(of: "~") else { return .natural }
+        return TranslationStyle(rawValue: String(identity[identity.index(after: tilde)...])) ?? .natural
+    }
+
+    /// `identity` without its style.
+    public static func withoutStyle(_ identity: String) -> String {
+        guard let tilde = identity.lastIndex(of: "~"),
+              TranslationStyle(rawValue: String(identity[identity.index(after: tilde)...])) != nil else { return identity }
+        return String(identity[..<tilde])
+    }
+
     /// The model name, or nil for system translation.
     public static func model(of identity: String) -> String? {
+        let identity = withoutStyle(identity)
         if identity.hasPrefix("anthropic:") {
             return String(identity.dropFirst("anthropic:".count))
         }
@@ -288,11 +426,13 @@ public enum TranslationIdentity {
         return host
     }
 
-    /// "DeepSeek · deepseek-flash", or "系统翻译".
+    /// "DeepSeek · deepseek-flash", "Claude · claude-haiku-5-5 · 诗意押韵",
+    /// or "系统翻译".
     public static func displayName(of identity: String) -> String {
         let service = serviceName(of: identity)
         guard let model = model(of: identity), !model.isEmpty else { return service }
-        return "\(service) · \(model)"
+        let style = style(of: identity)
+        return style == .natural ? "\(service) · \(model)" : "\(service) · \(model) · \(style.title)"
     }
 }
 
@@ -353,11 +493,11 @@ public struct TranslationTarget: Equatable, Hashable, Sendable, Identifiable {
 
 /// Shared prompt so every model gets the same instructions.
 enum TranslationPrompt {
-    static func system(targetLanguage: String) -> String {
+    static func system(targetLanguage: String, style: TranslationStyle = .natural) -> String {
         let language = LanguageName.english(for: targetLanguage)
         return """
         You translate song lyrics for a lyrics display that shows each translated line under the original line.
-        Translate every line into \(language). Keep the meaning, mood and imagery of the song, and make each line read naturally as a lyric rather than a word-for-word gloss. Keep lines short enough to sit under the original.
+        Translate every line into \(language). \(style.instruction) Keep lines short enough to sit under the original.
         Use the whole song as context, so pronouns, slang and repeated phrases stay consistent.
         Return exactly one translation per input line, in the same order. If a line is already in \(language), or is only a name or a vocal sound such as "oh" or "la la la", return it unchanged.
         """

@@ -438,3 +438,115 @@ final class CompatibleProviderTests: XCTestCase {
         XCTAssertEqual(result, ["你好"])
     }
 }
+
+final class Round4CoreTests: XCTestCase {
+    func testStylesChangePromptAndIdentity() async throws {
+        let client = RecordingHTTPClient(json: """
+        {"choices":[{"finish_reason":"stop","message":{"content":"{\\"translations\\":[\\"晨光\\"]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}
+        """)
+        let poetic = OpenAICompatibleTranslator(apiKey: "k", model: "deepseek-flash", baseURL: "https://api.deepseek.com", provider: .deepSeek, style: .poetic, client: client)
+        XCTAssertEqual(poetic.cacheIdentity, "openai:https://api.deepseek.com|deepseek-flash~poetic")
+        XCTAssertEqual(poetic.explanationIdentity, "openai:https://api.deepseek.com|deepseek-flash")
+        let natural = OpenAICompatibleTranslator(apiKey: "k", model: "deepseek-flash", baseURL: "https://api.deepseek.com", provider: .deepSeek)
+        XCTAssertEqual(natural.cacheIdentity, "openai:https://api.deepseek.com|deepseek-flash")
+
+        _ = try await poetic.translate(TranslationRequest(lines: ["Morning light"], title: "S", artist: "A", targetLanguage: "zh-Hans"))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(client.requests.first?.body)) as? [String: Any])
+        let system = try XCTUnwrap((body["messages"] as? [[String: Any]])?.first?["content"] as? String)
+        XCTAssertTrue(system.contains("rhyme"))
+
+        XCTAssertEqual(TranslationIdentity.style(of: poetic.cacheIdentity), .poetic)
+        XCTAssertEqual(TranslationIdentity.model(of: poetic.cacheIdentity), "deepseek-flash")
+        XCTAssertEqual(TranslationIdentity.displayName(of: poetic.cacheIdentity), "DeepSeek · deepseek-flash · 诗意押韵")
+        XCTAssertEqual(TranslationIdentity.displayName(of: "anthropic:claude-haiku-5-5~literal"), "Claude · claude-haiku-5-5 · 直译")
+        XCTAssertEqual(TranslationIdentity.withoutStyle("apple:en"), "apple:en")
+    }
+
+    func testExplainsOnceThenReadsArchive() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = RecordingHTTPClient(json: """
+        {"stop_reason":"end_turn","content":[{"type":"text","text":"  这里的 morning light 指新的开始。  "}],"usage":{"input_tokens":80,"output_tokens":30}}
+        """)
+        let explainer = AnthropicTranslator(apiKey: "k", model: "claude-haiku-5-5", style: .poetic, client: client)
+        let service = ExplanationService(explainer: explainer, store: LyricsStore(rootDirectory: directory))
+        let request = ExplanationRequest(line: "Morning light", context: ["Hold on", "Morning light"], title: "S", artist: "A", targetLanguage: "zh-Hans")
+
+        let first = try await service.explain(request, lyricsKey: "s|a|200")
+        XCTAssertEqual(first.text, "这里的 morning light 指新的开始。")
+        XCTAssertEqual(first.usage, TokenUsage(inputTokens: 80, outputTokens: 30))
+        XCTAssertFalse(first.fromArchive)
+        XCTAssertEqual(first.identity, "anthropic:claude-haiku-5-5")
+
+        let second = try await service.explain(request, lyricsKey: "s|a|200")
+        XCTAssertTrue(second.fromArchive)
+        XCTAssertEqual(client.requests.count, 1)
+
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(client.requests.first?.body)) as? [String: Any])
+        XCTAssertNil(body["output_config"].flatMap { ($0 as? [String: Any])?["format"] })
+        XCTAssertTrue((body["system"] as? String)?.contains("Simplified Chinese") == true)
+    }
+
+    func testUsageCountsExplanationsAndReadsRound3Files() throws {
+        var ledger = UsageLedger()
+        ledger.record(service: "Claude", model: "claude-haiku-5-5", usage: TokenUsage(inputTokens: 10, outputTokens: 10), price: nil, kind: .explanation)
+        XCTAssertEqual(ledger.entries.first?.explanations, 1)
+        XCTAssertEqual(ledger.entries.first?.songs, 0)
+
+        let round3 = Data("""
+        {"archiveHits":2,"entries":[{"cost":0.01,"firstUsed":"2026-12-06T10:00:00Z","inputTokens":5,"lastUsed":"2026-12-06T10:00:00Z","model":"deepseek-flash","outputTokens":6,"service":"DeepSeek","songs":3,"unpricedSongs":0}]}
+        """.utf8)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try round3.write(to: url)
+        let loaded = UsageLedger.load(from: url)
+        XCTAssertEqual(loaded.entries.first?.songs, 3)
+        XCTAssertEqual(loaded.entries.first?.explanations, 0)
+        XCTAssertEqual(loaded.archiveHits, 2)
+    }
+
+    func testKeyCombos() {
+        XCTAssertEqual(HotkeyAction.toggleLyrics.defaultCombo.displayString, "⌃⌥⌘L")
+        XCTAssertEqual(HotkeyAction.earlier.defaultCombo.displayString, "⌃⌥⌘←")
+        XCTAssertTrue(HotkeyAction.defaults.values.allSatisfy(\.isAllowed))
+        XCTAssertEqual(Set(HotkeyAction.defaults.values).count, HotkeyAction.allCases.count)
+        XCTAssertFalse(KeyCombo(keyCode: 37, modifiers: [.option, .shift]).isAllowed)
+        XCTAssertFalse(KeyCombo(keyCode: 200, modifiers: [.command]).isAllowed)
+
+        var bindings = HotkeyAction.defaults
+        let taken = HotkeyAction.toggleLyrics.defaultCombo
+        XCTAssertEqual(HotkeyAction.conflict(for: taken, assigning: .immersive, in: bindings), .toggleLyrics)
+        XCTAssertNil(HotkeyAction.conflict(for: taken, assigning: .toggleLyrics, in: bindings))
+        bindings[.toggleLyrics] = nil
+        XCTAssertNil(HotkeyAction.conflict(for: taken, assigning: .immersive, in: bindings))
+
+        let data = try! JSONEncoder().encode(HotkeyAction.defaults)
+        XCTAssertEqual(try? JSONDecoder().decode([HotkeyAction: KeyCombo].self, from: data), HotkeyAction.defaults)
+    }
+
+    func testLinksAndAutoHide() {
+        XCTAssertEqual(LyrisCommand(url: URL(string: "lyris://hide")!), .hide)
+        XCTAssertEqual(LyrisCommand(url: URL(string: "LYRIS://Show")!), .show)
+        XCTAssertEqual(LyrisCommand(url: URL(string: "lyris:toggle")!), .toggle)
+        XCTAssertEqual(LyrisCommand(url: URL(string: "lyris://fullscreen")!), .immersive)
+        XCTAssertNil(LyrisCommand(url: URL(string: "lyris://delete-everything")!))
+        XCTAssertNil(LyrisCommand(url: URL(string: "https://hide")!))
+        XCTAssertEqual(LyrisCommand(url: LyrisCommand.like.url), .like)
+
+        let watched = WatchedApp.defaults
+        XCTAssertNil(AutoHide.reason(manual: false, running: ["com.apple.finder"], watched: watched))
+        XCTAssertEqual(AutoHide.reason(manual: false, running: ["com.obsproject.obs-studio"], watched: watched), .app("OBS Studio"))
+        XCTAssertEqual(AutoHide.reason(manual: true, running: [], watched: watched), .manual)
+    }
+
+    func testImmersiveMetrics() {
+        let external = ImmersiveMetrics(screenWidth: 1920, screenHeight: 1080)
+        XCTAssertEqual(external.current, 77)
+        let laptop = ImmersiveMetrics(screenWidth: 1512, screenHeight: 982)
+        XCTAssertEqual(laptop.current, 69)
+        let tiny = ImmersiveMetrics(screenWidth: 400, screenHeight: 300)
+        XCTAssertEqual(tiny.current, 34)
+        let huge = ImmersiveMetrics(screenWidth: 6016, screenHeight: 3384)
+        XCTAssertEqual(huge.current, 96)
+    }
+}

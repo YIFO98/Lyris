@@ -153,6 +153,34 @@ public actor LyricsStore {
             .sorted { $0.storedAt > $1.storedAt }
     }
 
+    // MARK: Explanations
+
+    /// A stored explanation of one line. Kept next to the translations, so
+    /// it moves with them and is never paid for twice.
+    public func explanation(for key: String) -> String? {
+        guard let data = try? Data(contentsOf: explanationURL(for: key)),
+              let record = try? decoder.decode(ExplanationRecord.self, from: data),
+              record.key == key else { return nil }
+        return record.text
+    }
+
+    public func storeExplanation(_ text: String, for key: String, now: Date = Date()) {
+        let record = ExplanationRecord(key: key, storedAt: now, text: text)
+        write(try? encoder.encode(record), to: explanationURL(for: key))
+    }
+
+    private func explanationURL(for key: String) -> URL {
+        translationDirectory
+            .appendingPathComponent("Explanations", isDirectory: true)
+            .appendingPathComponent(Self.fileName(for: key) + ".json")
+    }
+
+    private struct ExplanationRecord: Codable {
+        var key: String
+        var storedAt: Date
+        var text: String
+    }
+
     public func clearTranslations() {
         try? fileManager.removeItem(at: translationDirectory)
         archiveIndex = [:]
@@ -184,6 +212,17 @@ public actor LyricsStore {
             guard !fileManager.fileExists(atPath: destination.path) else { continue }
             try fileManager.copyItem(at: file, to: destination)
             copied += 1
+        }
+        let oldExplanations = translationDirectory.appendingPathComponent("Explanations", isDirectory: true)
+        let newExplanations = directory.appendingPathComponent("Explanations", isDirectory: true)
+        let explanationFiles = translationFiles(in: oldExplanations)
+        if !explanationFiles.isEmpty {
+            try fileManager.createDirectory(at: newExplanations, withIntermediateDirectories: true)
+            for file in explanationFiles {
+                let destination = newExplanations.appendingPathComponent(file.lastPathComponent)
+                guard !fileManager.fileExists(atPath: destination.path) else { continue }
+                try fileManager.copyItem(at: file, to: destination)
+            }
         }
         translationDirectory = directory
         archiveIndex = nil

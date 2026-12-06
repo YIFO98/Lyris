@@ -2,7 +2,7 @@ import Foundation
 
 /// Claude through the Anthropic Messages API, with JSON output enforced by
 /// a schema.
-public struct AnthropicTranslator: LyricsTranslator {
+public struct AnthropicTranslator: LyricsTranslator, LyricsExplainer {
     public static let defaultModel = "claude-opus-5-5"
     public static let apiVersion = "2026-10-21"
 
@@ -10,29 +10,43 @@ public struct AnthropicTranslator: LyricsTranslator {
     private let apiKey: String
     private let model: String
     private let endpoint: URL
+    private let style: TranslationStyle
 
     public init(
         apiKey: String,
         model: String = AnthropicTranslator.defaultModel,
+        style: TranslationStyle = .natural,
         client: HTTPClient = URLSessionHTTPClient(),
         endpoint: URL = URL(string: "https://api.anthropic.com/v1/messages")!
     ) {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = model.isEmpty ? Self.defaultModel : model
+        self.style = style
         self.client = client
         self.endpoint = endpoint
     }
 
-    public var cacheIdentity: String { "anthropic:\(model)" }
+    public var explanationIdentity: String { "anthropic:\(model)" }
+    public var cacheIdentity: String { explanationIdentity + style.identitySuffix }
 
     public func translate(_ request: TranslationRequest) async throws -> [String] {
         try await translateReportingUsage(request).lines
     }
 
     public func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
+        let data = try await send(requestBody(for: request))
+        return TranslatedLines(lines: try Self.parse(data), usage: Self.usage(in: data))
+    }
+
+    public func explain(_ request: ExplanationRequest) async throws -> Explanation {
+        let data = try await send(explanationBody(for: request))
+        return Explanation(text: try Self.parseText(data), usage: Self.usage(in: data), identity: explanationIdentity)
+    }
+
+    private func send(_ json: [String: Any]) async throws -> Data {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
-        let body = try JSONSerialization.data(withJSONObject: requestBody(for: request))
+        let body = try JSONSerialization.data(withJSONObject: json)
         var headers = [
             "content-type": "application/json",
             "x-api-key": apiKey,
@@ -49,7 +63,23 @@ public struct AnthropicTranslator: LyricsTranslator {
             timeout: 120
         ))
         try Self.checkStatus(response)
-        return TranslatedLines(lines: try Self.parse(response.data), usage: Self.usage(in: response.data))
+        return response.data
+    }
+
+    func explanationBody(for request: ExplanationRequest) -> [String: Any] {
+        var body: [String: Any] = [
+            "model": model,
+            "max_tokens": 2_000,
+            "system": ExplanationPrompt.system(targetLanguage: request.targetLanguage),
+            "messages": [["role": "user", "content": ExplanationPrompt.user(request)]],
+        ]
+        if Self.supportsEffort(model) {
+            body["output_config"] = ["effort": "low"]
+        }
+        if Self.supportsServerFallback(model) {
+            body["fallbacks"] = "default"
+        }
+        return body
     }
 
     func requestBody(for request: TranslationRequest) -> [String: Any] {
@@ -64,7 +94,7 @@ public struct AnthropicTranslator: LyricsTranslator {
         var body: [String: Any] = [
             "model": model,
             "max_tokens": 16_000,
-            "system": TranslationPrompt.system(targetLanguage: request.targetLanguage),
+            "system": TranslationPrompt.system(targetLanguage: request.targetLanguage, style: style),
             "messages": [["role": "user", "content": TranslationPrompt.user(request)]],
             "output_config": outputConfig,
         ]
@@ -97,6 +127,11 @@ public struct AnthropicTranslator: LyricsTranslator {
     }
 
     static func parse(_ data: Data) throws -> [String] {
+        try TranslationPrompt.parseAnswer(parseText(data))
+    }
+
+    /// The text blocks of a Messages answer.
+    static func parseText(_ data: Data) throws -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw TranslationError.invalidResponse
         }
@@ -106,11 +141,10 @@ public struct AnthropicTranslator: LyricsTranslator {
         default: break
         }
         let blocks = object["content"] as? [[String: Any]] ?? []
-        let text = blocks
+        return blocks
             .filter { $0["type"] as? String == "text" }
             .compactMap { $0["text"] as? String }
             .joined()
-        return try TranslationPrompt.parseAnswer(text)
     }
 
     /// `usage.input_tokens` (plus any cached input) and
@@ -210,7 +244,7 @@ public struct CompatibleProvider: Equatable, Sendable {
 }
 
 /// Any service that speaks the OpenAI Chat Completions format.
-public struct OpenAICompatibleTranslator: LyricsTranslator {
+public struct OpenAICompatibleTranslator: LyricsTranslator, LyricsExplainer {
     public static let defaultBaseURL = CompatibleProvider.custom.baseURL
 
     private let client: HTTPClient
@@ -218,12 +252,14 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
     private let model: String
     private let baseURL: String
     private let provider: CompatibleProvider
+    private let style: TranslationStyle
 
     public init(
         apiKey: String,
         model: String,
         baseURL: String = OpenAICompatibleTranslator.defaultBaseURL,
         provider: CompatibleProvider = .custom,
+        style: TranslationStyle = .natural,
         client: HTTPClient = URLSessionHTTPClient()
     ) {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -234,10 +270,62 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         while base.hasSuffix("/") { base.removeLast() }
         self.baseURL = base
         self.provider = provider
+        self.style = style
         self.client = client
     }
 
-    public var cacheIdentity: String { "openai:\(baseURL)|\(model)" }
+    public var explanationIdentity: String { "openai:\(baseURL)|\(model)" }
+    public var cacheIdentity: String { explanationIdentity + style.identitySuffix }
+
+    public func explain(_ request: ExplanationRequest) async throws -> Explanation {
+        guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
+        guard !model.isEmpty else { throw TranslationError.unavailable("请填写模型名称") }
+        guard let url = URL(string: baseURL + "/chat/completions") else {
+            throw TranslationError.unavailable("接口地址不正确")
+        }
+        var body: [String: Any] = [
+            "model": model,
+            "messages": [
+                ["role": "system", "content": ExplanationPrompt.system(targetLanguage: request.targetLanguage)],
+                ["role": "user", "content": ExplanationPrompt.user(request)],
+            ],
+        ]
+        applyReasoning(to: &body)
+        var data: Data
+        do {
+            data = try await post(body, to: url)
+        } catch TranslationError.server(let status, _) where status == 400 {
+            body["thinking"] = nil
+            body["enable_thinking"] = nil
+            body["reasoning_effort"] = nil
+            data = try await post(body, to: url)
+        }
+        return Explanation(text: try Self.parseContent(data), usage: Self.usage(in: data), identity: explanationIdentity)
+    }
+
+    private func post(_ json: [String: Any], to url: URL) async throws -> Data {
+        let response = try await client.send(HTTPRequest(
+            url: url,
+            method: "POST",
+            headers: [
+                "content-type": "application/json",
+                "authorization": "Bearer \(apiKey)",
+            ],
+            body: try JSONSerialization.data(withJSONObject: json),
+            timeout: 120
+        ))
+        try AnthropicTranslator.checkStatus(response)
+        return response.data
+    }
+
+    private func applyReasoning(to body: inout [String: Any]) {
+        switch provider.reasoning {
+        case .unchanged: break
+        case .deepSeekDisabled: body["thinking"] = ["type": "disabled"]
+        case .qwenDisabled: body["enable_thinking"] = false
+        case .lowEffort: body["reasoning_effort"] = "low"
+        }
+    }
 
     public func translate(_ request: TranslationRequest) async throws -> [String] {
         try await translateReportingUsage(request).lines
@@ -263,19 +351,8 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
     }
 
     private func send(_ request: TranslationRequest, to url: URL, relaxed: Bool) async throws -> TranslatedLines {
-        let body = try JSONSerialization.data(withJSONObject: requestBody(for: request, relaxed: relaxed))
-        let response = try await client.send(HTTPRequest(
-            url: url,
-            method: "POST",
-            headers: [
-                "content-type": "application/json",
-                "authorization": "Bearer \(apiKey)",
-            ],
-            body: body,
-            timeout: 120
-        ))
-        try AnthropicTranslator.checkStatus(response)
-        return TranslatedLines(lines: try Self.parse(response.data), usage: Self.usage(in: response.data))
+        let data = try await post(requestBody(for: request, relaxed: relaxed), to: url)
+        return TranslatedLines(lines: try Self.parse(data), usage: Self.usage(in: data))
     }
 
     /// `relaxed` drops the schema and reasoning fields for services that
@@ -284,7 +361,7 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         var body: [String: Any] = [
             "model": model,
             "messages": [
-                ["role": "system", "content": TranslationPrompt.system(targetLanguage: request.targetLanguage)],
+                ["role": "system", "content": TranslationPrompt.system(targetLanguage: request.targetLanguage, style: style)],
                 ["role": "user", "content": TranslationPrompt.user(request)],
             ],
         ]
@@ -301,16 +378,16 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         case .jsonObject:
             body["response_format"] = ["type": "json_object"]
         }
-        switch provider.reasoning {
-        case .unchanged: break
-        case .deepSeekDisabled: body["thinking"] = ["type": "disabled"]
-        case .qwenDisabled: body["enable_thinking"] = false
-        case .lowEffort: body["reasoning_effort"] = "low"
-        }
+        applyReasoning(to: &body)
         return body
     }
 
     static func parse(_ data: Data) throws -> [String] {
+        try TranslationPrompt.parseAnswer(parseContent(data))
+    }
+
+    /// `choices[0].message.content` of a Chat Completions answer.
+    static func parseContent(_ data: Data) throws -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choice = (object["choices"] as? [[String: Any]])?.first,
               let message = choice["message"] as? [String: Any] else {
@@ -325,7 +402,7 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         guard let content = message["content"] as? String else {
             throw TranslationError.invalidResponse
         }
-        return try TranslationPrompt.parseAnswer(content)
+        return content
     }
 
     /// `usage.prompt_tokens` and `usage.completion_tokens`; reasoning
