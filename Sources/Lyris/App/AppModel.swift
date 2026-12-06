@@ -21,7 +21,7 @@ struct LyricMoment: Equatable {
 final class AppModel {
     static let shared = AppModel()
 
-    let preferences = Preferences()
+    let preferences: Preferences
     let player = PlayerController()
     let displays = DisplayMonitor()
     let lyrics: LyricsController
@@ -41,9 +41,12 @@ final class AppModel {
     }
 
     private init() {
+        let preferences = Preferences()
+        self.preferences = preferences
         lyrics = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
-            userAgent: "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)"
+            userAgent: "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)",
+            preferences: preferences
         )
     }
 

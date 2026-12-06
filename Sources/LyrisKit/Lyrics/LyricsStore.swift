@@ -17,6 +17,7 @@ public actor LyricsStore {
 
     private let cacheDirectory: URL
     private let manualDirectory: URL
+    private let translationDirectory: URL
     private let fileManager = FileManager.default
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -32,6 +33,7 @@ public actor LyricsStore {
     public init(rootDirectory: URL) {
         cacheDirectory = rootDirectory.appendingPathComponent("Cache", isDirectory: true)
         manualDirectory = rootDirectory.appendingPathComponent("Manual", isDirectory: true)
+        translationDirectory = rootDirectory.appendingPathComponent("Translations", isDirectory: true)
     }
 
     // MARK: Provider cache
@@ -63,15 +65,7 @@ public actor LyricsStore {
 
     /// Bytes used by the provider cache.
     public func cacheSize() -> Int {
-        guard let enumerator = fileManager.enumerator(
-            at: cacheDirectory,
-            includingPropertiesForKeys: [.fileSizeKey]
-        ) else { return 0 }
-        var total = 0
-        for case let url as URL in enumerator {
-            total += (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        }
-        return total
+        directorySize(cacheDirectory)
     }
 
     // MARK: Manual lyrics
@@ -93,7 +87,48 @@ public actor LyricsStore {
         try? fileManager.removeItem(at: manualURL(for: key))
     }
 
+    // MARK: Translations
+
+    /// Translations stay when the lyrics cache is cleared: an API engine
+    /// would have to be paid again to rebuild them.
+    public func translations(for key: String, fingerprint: String) -> [String: String]? {
+        guard let data = try? Data(contentsOf: translationURL(for: key)),
+              let record = try? decoder.decode(TranslationRecord.self, from: data),
+              record.key == key, record.fingerprint == fingerprint else { return nil }
+        return record.translations
+    }
+
+    public func storeTranslations(_ translations: [String: String], for key: String, fingerprint: String, now: Date = Date()) {
+        let record = TranslationRecord(key: key, fingerprint: fingerprint, storedAt: now, translations: translations)
+        write(try? encoder.encode(record), to: translationURL(for: key))
+    }
+
+    public func clearTranslations() {
+        try? fileManager.removeItem(at: translationDirectory)
+    }
+
+    /// Bytes used by stored translations.
+    public func translationsSize() -> Int {
+        directorySize(translationDirectory)
+    }
+
     // MARK: Files
+
+    private func directorySize(_ directory: URL) -> Int {
+        guard let enumerator = fileManager.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.fileSizeKey]
+        ) else { return 0 }
+        var total = 0
+        for case let url as URL in enumerator {
+            total += (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
+        return total
+    }
+
+    private func translationURL(for key: String) -> URL {
+        translationDirectory.appendingPathComponent(Self.fileName(for: key) + ".json")
+    }
 
     private func write(_ data: Data?, to url: URL) {
         guard let data else { return }
@@ -122,6 +157,13 @@ public actor LyricsStore {
         }
         let hex = String(hash, radix: 16)
         return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
+    }
+
+    private struct TranslationRecord: Codable {
+        var key: String
+        var fingerprint: String
+        var storedAt: Date
+        var translations: [String: String]
     }
 
     private struct CacheRecord: Codable {

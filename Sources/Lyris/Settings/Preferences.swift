@@ -16,6 +16,22 @@ enum IslandTrigger: String, CaseIterable, Identifiable {
     }
 }
 
+enum TranslationEngine: String, CaseIterable, Identifiable {
+    case system
+    case claude
+    case openAI
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: "系统翻译（免费）"
+        case .claude: "Claude API"
+        case .openAI: "OpenAI 兼容 API"
+        }
+    }
+}
+
 extension PresentationStyle: Identifiable {
     public var id: Self { self }
 
@@ -89,6 +105,27 @@ final class Preferences {
         didSet { defaults.set(lyricOffset, forKey: Keys.lyricOffset) }
     }
 
+    /// Translate lyrics that are not in Chinese as soon as they load.
+    var translationEnabled: Bool {
+        didSet { defaults.set(translationEnabled, forKey: Keys.translationEnabled) }
+    }
+
+    var translationEngine: TranslationEngine {
+        didSet { defaults.set(translationEngine.rawValue, forKey: Keys.translationEngine) }
+    }
+
+    var claudeModel: String {
+        didSet { defaults.set(claudeModel, forKey: Keys.claudeModel) }
+    }
+
+    var openAIBaseURL: String {
+        didSet { defaults.set(openAIBaseURL, forKey: Keys.openAIBaseURL) }
+    }
+
+    var openAIModel: String {
+        didSet { defaults.set(openAIModel, forKey: Keys.openAIModel) }
+    }
+
     /// Written while the user drags the floating lyrics. Not observed, so a
     /// drag never feeds back into a re-layout.
     @ObservationIgnored
@@ -117,6 +154,12 @@ final class Preferences {
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         floatingPlacement = Self.load(FloatingPlacement.self, from: defaults, key: Keys.floatingPlacement)
+        translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
+        translationEngine = defaults.string(forKey: Keys.translationEngine)
+            .flatMap(TranslationEngine.init(rawValue:)) ?? .system
+        claudeModel = defaults.string(forKey: Keys.claudeModel) ?? AnthropicTranslator.defaultModel
+        openAIBaseURL = defaults.string(forKey: Keys.openAIBaseURL) ?? OpenAICompatibleTranslator.defaultBaseURL
+        openAIModel = defaults.string(forKey: Keys.openAIModel) ?? ""
     }
 
     private func save<T: Encodable>(_ value: T, forKey key: String) {
@@ -140,5 +183,10 @@ final class Preferences {
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
         static let floatingPlacement = "v2.floatingPlacement"
+        static let translationEnabled = "v2.translation.enabled"
+        static let translationEngine = "v2.translation.engine"
+        static let claudeModel = "v2.translation.claudeModel"
+        static let openAIBaseURL = "v2.translation.openAIBaseURL"
+        static let openAIModel = "v2.translation.openAIModel"
     }
 }

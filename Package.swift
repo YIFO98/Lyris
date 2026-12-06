@@ -16,7 +16,12 @@ var products: [Product] = [
 targets.append(
     .executableTarget(
         name: "Lyris",
-        dependencies: ["LyrisKit"]
+        dependencies: ["LyrisKit"],
+        linkerSettings: [
+            // Translation ships with macOS 15; weak-link it so Lyris still
+            // launches on macOS 14, where translation is unavailable.
+            .unsafeFlags(["-Xlinker", "-weak_framework", "-Xlinker", "Translation"]),
+        ]
     )
 )
 products.append(.executable(name: "Lyris", targets: ["Lyris"]))

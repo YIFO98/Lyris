@@ -12,9 +12,7 @@ private final class StubHTTPClient: HTTPClient, @unchecked Sendable {
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         let path = request.url.path
-        lock.lock()
-        requestedPaths.append(path)
-        lock.unlock()
+        lock.withLock { requestedPaths.append(path) }
         XCTAssertEqual(request.headers["User-Agent"], "LyrisTests")
         return routes[path] ?? HTTPResponse(status: 404, data: Data())
     }

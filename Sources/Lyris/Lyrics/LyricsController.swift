@@ -15,8 +15,24 @@ final class LyricsController {
         case failed(String)
     }
 
+    enum TranslationStatus: Equatable {
+        case idle
+        /// The lyrics already carry a second language.
+        case builtIn
+        /// The lyrics are in Chinese already.
+        case notNeeded
+        case translating
+        case translated(engine: String)
+        case failed(String)
+    }
+
+    static let targetLanguage = "zh-Hans"
+
     private(set) var state: State = .idle
     private(set) var track: Track?
+    private(set) var translation: TranslationStatus = .idle
+    /// Main language of the current lyrics, when detected.
+    private(set) var lyricsLanguage: String?
 
     var document: LyricsDocument? {
         if case .loaded(let document) = state { return document }
@@ -25,9 +41,14 @@ final class LyricsController {
 
     @ObservationIgnored private let service: LyricsService
     @ObservationIgnored let store: LyricsStore
+    @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var translationTask: Task<Void, Never>?
+    /// The lyrics as loaded, before translation.
+    @ObservationIgnored private var original: LyricsDocument?
 
-    init(directory: URL, userAgent: String) {
+    init(directory: URL, userAgent: String, preferences: Preferences) {
+        self.preferences = preferences
         store = LyricsStore(rootDirectory: directory)
         service = LyricsService(
             provider: LRCLIBProvider(userAgent: userAgent),
@@ -48,6 +69,10 @@ final class LyricsController {
 
     private func load(refresh: Bool) {
         task?.cancel()
+        translationTask?.cancel()
+        original = nil
+        translation = .idle
+        lyricsLanguage = nil
         guard let track else {
             state = .idle
             return
@@ -59,8 +84,12 @@ final class LyricsController {
                 let result = try await service.lyrics(for: track, refresh: refresh)
                 guard !Task.isCancelled, self.track == track else { return }
                 switch result {
-                case .found(let document): state = .loaded(document)
-                case .notFound: state = .notFound
+                case .found(let document):
+                    state = .loaded(document)
+                    original = document
+                    translate(document, for: track, refresh: false)
+                case .notFound:
+                    state = .notFound
                 }
             } catch is CancellationError {
                 return
@@ -69,6 +98,118 @@ final class LyricsController {
                 state = .failed(Self.message(for: error))
             }
         }
+    }
+
+    // MARK: Translation
+
+    /// Translates the current lyrics again, skipping the stored result.
+    func retranslate() {
+        guard let track, let original else { return }
+        state = .loaded(original)
+        translate(original, for: track, refresh: true)
+    }
+
+    /// Applies changed translation settings to the current lyrics.
+    func translationSettingsChanged() {
+        guard let track, let original else { return }
+        if case .translated = translation { return }
+        translate(original, for: track, refresh: false)
+    }
+
+    private func translate(_ document: LyricsDocument, for track: Track, refresh: Bool) {
+        translationTask?.cancel()
+        if document.hasTranslation {
+            translation = .builtIn
+            return
+        }
+        guard preferences.translationEnabled, TranslationPlanner.needsTranslation(document) else {
+            translation = .idle
+            return
+        }
+        let language = LanguageDetector.dominantLanguage(of: TranslationPlanner.sample(of: document))
+        lyricsLanguage = language
+        if let language, language.hasPrefix("zh") {
+            translation = .notNeeded
+            return
+        }
+        let engines = translators(sourceLanguage: language ?? "en")
+        let store = store
+        translation = .translating
+        translationTask = Task {
+            var lastError: Error?
+            var primaryFailure: String?
+            for (index, (name, translator)) in engines.enumerated() {
+                do {
+                    let service = TranslationService(translator: translator, store: store)
+                    let translated = try await service.translate(
+                        document,
+                        for: track,
+                        targetLanguage: Self.targetLanguage,
+                        refresh: refresh
+                    )
+                    guard !Task.isCancelled, self.track == track, self.original == document else { return }
+                    state = .loaded(translated)
+                    if let primaryFailure {
+                        translation = .translated(engine: "\(name)（\(primaryFailure)）")
+                    } else {
+                        translation = .translated(engine: name)
+                    }
+                    return
+                } catch is CancellationError {
+                    return
+                } catch {
+                    lastError = error
+                    if index == 0, engines.count > 1 {
+                        primaryFailure = "\(name)没成功：\(Self.translationMessage(for: error))"
+                    }
+                }
+            }
+            guard !Task.isCancelled, self.track == track else { return }
+            translation = .failed(Self.translationMessage(for: lastError))
+        }
+    }
+
+    /// The chosen engine first; system translation as the fallback.
+    private func translators(sourceLanguage: String) -> [(String, LyricsTranslator)] {
+        let system: (String, LyricsTranslator) = ("系统翻译", SystemTranslator(sourceLanguage: sourceLanguage))
+        let fallback = SystemTranslator.isSupported ? [system] : []
+        switch preferences.translationEngine {
+        case .system:
+            return [system]
+        case .claude:
+            guard let key = KeychainStore.read(.claude) else { return [system] }
+            let claude = AnthropicTranslator(apiKey: key, model: preferences.claudeModel)
+            return [("Claude", claude)] + fallback
+        case .openAI:
+            guard let key = KeychainStore.read(.openAI) else { return [system] }
+            let openAI = OpenAICompatibleTranslator(
+                apiKey: key,
+                model: preferences.openAIModel,
+                baseURL: preferences.openAIBaseURL
+            )
+            return [("OpenAI 兼容接口", openAI)] + fallback
+        }
+    }
+
+    private static func translationMessage(for error: Error?) -> String {
+        guard let error else { return "翻译失败" }
+        if let translationError = error as? TranslationError {
+            switch translationError {
+            case .missingAPIKey: return "还没有填 API Key"
+            case .unauthorized: return "API Key 无效或没有权限"
+            case .rateLimited: return "翻译接口请求太频繁，稍后再试"
+            case .server(let status, let message): return "翻译接口出错（\(status)）：\(message)"
+            case .refused: return "模型拒绝翻译这首歌"
+            case .truncated: return "译文太长被截断了"
+            case .invalidResponse: return "翻译接口返回了看不懂的内容"
+            case .countMismatch: return "译文行数对不上，已放弃这次翻译"
+            case .unavailable(let reason): return reason
+            }
+        }
+        if (error as? URLError)?.code == .notConnectedToInternet {
+            return "没有网络连接"
+        }
+        return error.localizedDescription
     }
 
     // MARK: Imported lyrics

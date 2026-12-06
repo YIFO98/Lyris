@@ -190,6 +190,10 @@ private struct LyricsToolbar: View {
                 if preferences.lyricOffset != 0 {
                     Text("时间校准：\(OffsetFormatter.string(preferences.lyricOffset))")
                 }
+                if let status = LyricsToolbarStatus.text(lyrics.translation) {
+                    Text(status)
+                        .lineLimit(2)
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -206,6 +210,9 @@ private struct LyricsToolbar: View {
                     Button("删除导入的歌词") { lyrics.removeImportedLyrics() }
                 }
                 Divider()
+                Button("重新翻译") { lyrics.retranslate() }
+                    .disabled(lyrics.document == nil)
+                Divider()
                 Button("歌词提前 0.5 秒") { preferences.lyricOffset -= 0.5 }
                 Button("歌词推后 0.5 秒") { preferences.lyricOffset += 0.5 }
                 Button("时间校准归零") { preferences.lyricOffset = 0 }
@@ -219,6 +226,18 @@ private struct LyricsToolbar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("歌词选项")
+        }
+    }
+}
+
+enum LyricsToolbarStatus {
+    static func text(_ status: LyricsController.TranslationStatus) -> String? {
+        switch status {
+        case .idle, .notNeeded: nil
+        case .builtIn: "翻译：歌词自带"
+        case .translating: "正在翻译…"
+        case .translated(let engine): "翻译：\(engine)"
+        case .failed(let message): "翻译失败：\(message)"
         }
     }
 }
