@@ -1,0 +1,82 @@
+import Foundation
+
+/// A song as reported by the player.
+public struct Track: Equatable, Hashable, Sendable, Codable {
+    /// Stable identity for the current item: the Spotify URI when the player
+    /// reports one, otherwise a fingerprint of the metadata.
+    public var id: String
+    public var title: String
+    public var artist: String
+    public var album: String
+    /// Length in seconds.
+    public var duration: TimeInterval
+    public var artworkURL: URL?
+
+    public init(
+        id: String,
+        title: String,
+        artist: String,
+        album: String,
+        duration: TimeInterval,
+        artworkURL: URL? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.artworkURL = artworkURL
+    }
+
+    /// Key used for lyric lookups and the lyric cache. Two plays of the same
+    /// recording share a key even when the player URI differs (for example
+    /// a single and the album version with identical metadata).
+    public var lyricsKey: String {
+        [
+            TextNormalizer.matchKey(title),
+            TextNormalizer.matchKey(artist),
+            String(Int(duration.rounded())),
+        ].joined(separator: "|")
+    }
+
+    /// True for Spotify podcast episodes and ads, which never have lyrics.
+    public var isSpotifyNonMusic: Bool {
+        id.hasPrefix("spotify:episode:") || id.hasPrefix("spotify:ad:")
+    }
+}
+
+public enum PlayerState: String, Equatable, Sendable, Codable {
+    case playing
+    case paused
+    case stopped
+}
+
+/// One reading of the player, taken at `capturedAt` (monotonic seconds).
+public struct PlayerSnapshot: Equatable, Sendable {
+    public var track: Track?
+    public var state: PlayerState
+    /// Playback position in seconds when the snapshot was captured.
+    public var position: TimeInterval
+    /// 0...100, when the player reports it.
+    public var volume: Int?
+    public var isShuffling: Bool?
+    public var isRepeating: Bool?
+
+    public init(
+        track: Track?,
+        state: PlayerState,
+        position: TimeInterval,
+        volume: Int? = nil,
+        isShuffling: Bool? = nil,
+        isRepeating: Bool? = nil
+    ) {
+        self.track = track
+        self.state = state
+        self.position = position
+        self.volume = volume
+        self.isShuffling = isShuffling
+        self.isRepeating = isRepeating
+    }
+
+    public static let stopped = PlayerSnapshot(track: nil, state: .stopped, position: 0)
+}

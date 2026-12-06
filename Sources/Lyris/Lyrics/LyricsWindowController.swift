@@ -1,0 +1,421 @@
+import AppKit
+import LyrisKit
+import SwiftUI
+
+/// The full lyrics window. Lyris has no Dock icon until this window opens.
+@MainActor
+final class LyricsWindowController: NSWindowController, NSWindowDelegate {
+    private static let autosaveName = "LyrisLyricsWindow"
+
+    init(model: AppModel) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 920, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Lyris"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 680, height: 460)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.collectionBehavior = [.fullScreenPrimary]
+
+        let hostingView = NSHostingView(rootView: LyricsWindowView(model: model))
+        hostingView.sizingOptions = [.minSize]
+        window.contentView = hostingView
+
+        super.init(window: window)
+        window.delegate = self
+        if !window.setFrameUsingName(Self.autosaveName) {
+            window.setContentSize(NSSize(width: 920, height: 600))
+            window.center()
+        }
+        window.setFrameAutosaveName(Self.autosaveName)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func show() {
+        guard let window else { return }
+        if !window.isVisible {
+            moveOntoVisibleScreenIfNeeded(window)
+        }
+        NSApp.setActivationPolicy(.regular)
+        showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The saved frame can belong to a display that is no longer connected.
+    /// Then the window opens centered on the display under the pointer.
+    private func moveOntoVisibleScreenIfNeeded(_ window: NSWindow) {
+        let frame = window.frame
+        let isVisible = NSScreen.screens.contains { screen in
+            let overlap = screen.visibleFrame.intersection(frame)
+            return !overlap.isNull && overlap.width >= 120 && overlap.height >= 80
+        }
+        guard !isVisible else { return }
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return }
+        let size = NSSize(
+            width: min(frame.width, visible.width - 40),
+            height: min(frame.height, visible.height - 40)
+        )
+        window.setFrame(
+            NSRect(
+                x: visible.midX - size.width / 2,
+                y: visible.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            ),
+            display: false
+        )
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+// MARK: - Window content
+
+struct LyricsWindowView: View {
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            NowPlayingColumn(model: model)
+                .frame(width: 300)
+                .padding(.leading, 28)
+                .padding(.trailing, 12)
+            LyricsColumn(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 24)
+        .frame(minWidth: 680, minHeight: 460)
+        .background {
+            ArtworkBackdrop(artwork: model.player.artwork)
+                .ignoresSafeArea()
+        }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Blurred cover art behind the whole window.
+private struct ArtworkBackdrop: View {
+    let artwork: Artwork?
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: artwork?.tint ?? NSColor(white: 0.12, alpha: 1))
+            if let artwork {
+                Image(nsImage: artwork.image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .blur(radius: 70, opaque: true)
+                    .saturation(1.3)
+                    .opacity(0.9)
+            }
+            LinearGradient(
+                colors: [.black.opacity(0.35), .black.opacity(0.6)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .clipped()
+        .animation(.easeInOut(duration: 0.6), value: artwork?.image)
+    }
+}
+
+// MARK: - Now playing
+
+private struct NowPlayingColumn: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Spacer(minLength: 0)
+            ArtworkView(artwork: model.player.artwork, size: 260, cornerRadius: 14)
+                .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.player.track?.title ?? "没有在播放")
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(2)
+                Text(model.player.track?.artist ?? "在 Spotify 里播放一首歌")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let album = model.player.track?.album, !album.isEmpty {
+                    Text(album)
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 260, alignment: .leading)
+            if model.player.track != nil {
+                PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .white)
+                    .frame(width: 260)
+                TransportControls(player: model.player, size: 22, spacing: 40)
+                    .frame(width: 260)
+            }
+            Spacer(minLength: 0)
+            LyricsToolbar(model: model)
+                .frame(width: 260, alignment: .leading)
+        }
+        .frame(maxHeight: .infinity)
+    }
+}
+
+/// Source line and the lyrics actions menu.
+private struct LyricsToolbar: View {
+    let model: AppModel
+
+    var body: some View {
+        let lyrics = model.lyrics
+        let preferences = model.preferences
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let source = lyrics.document?.source {
+                    Text("歌词来源：\(source)")
+                }
+                if preferences.lyricOffset != 0 {
+                    Text("时间校准：\(OffsetFormatter.string(preferences.lyricOffset))")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                Button("重新搜索歌词") { lyrics.retry() }
+                    .disabled(lyrics.track == nil)
+                Divider()
+                Button("导入 LRC 文件…") { lyrics.importLRC() }
+                    .disabled(lyrics.track == nil)
+                Button("导出 LRC 文件…") { lyrics.exportLRC() }
+                    .disabled(lyrics.document == nil)
+                if lyrics.isShowingImportedLyrics {
+                    Button("删除导入的歌词") { lyrics.removeImportedLyrics() }
+                }
+                Divider()
+                Button("歌词提前 0.5 秒") { preferences.lyricOffset -= 0.5 }
+                Button("歌词推后 0.5 秒") { preferences.lyricOffset += 0.5 }
+                Button("时间校准归零") { preferences.lyricOffset = 0 }
+                    .disabled(preferences.lyricOffset == 0)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 17))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("歌词选项")
+        }
+    }
+}
+
+enum OffsetFormatter {
+    static func string(_ offset: Double) -> String {
+        let value = String(format: "%.1f", abs(offset))
+        if offset > 0 { return "推后 \(value) 秒" }
+        if offset < 0 { return "提前 \(value) 秒" }
+        return "无"
+    }
+}
+
+// MARK: - Lyrics
+
+private struct LyricsColumn: View {
+    let model: AppModel
+
+    var body: some View {
+        let lyrics = model.lyrics
+        Group {
+            if model.player.track == nil {
+                ContentUnavailableView(
+                    "没有在播放",
+                    systemImage: "music.note",
+                    description: Text("在 Spotify 里播放一首歌，歌词会显示在这里。")
+                )
+            } else {
+                switch lyrics.state {
+                case .idle, .loading:
+                    ProgressView("正在找歌词…")
+                        .controlSize(.large)
+                case .notFound:
+                    ContentUnavailableView {
+                        Label("没有找到歌词", systemImage: "text.magnifyingglass")
+                    } description: {
+                        Text("LRCLIB 里还没有这首歌。可以导入自己的 LRC 文件，以后播放会自动使用。")
+                    } actions: {
+                        Button("导入 LRC 文件…") { lyrics.importLRC() }
+                        Button("重新搜索") { lyrics.retry() }
+                    }
+                case .failed(let message):
+                    ContentUnavailableView {
+                        Label("歌词加载失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("重试") { lyrics.retry() }
+                    }
+                case .loaded(let document):
+                    switch document.kind {
+                    case .synced:
+                        SyncedLyricsList(model: model, document: document)
+                    case .unsynced:
+                        PlainLyricsList(document: document, showsTranslation: model.preferences.showsTranslation)
+                    case .instrumental:
+                        ContentUnavailableView(
+                            "纯音乐",
+                            systemImage: "music.note",
+                            description: Text("这首歌没有歌词，请欣赏。")
+                        )
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Synced lyrics that follow playback. Clicking a line seeks to it.
+private struct SyncedLyricsList: View {
+    let model: AppModel
+    let document: LyricsDocument
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                    let active = document.activeLineIndex(at: model.lyricPosition())
+                    VStack(alignment: .leading, spacing: 22) {
+                        ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                            SyncedLyricRow(
+                                line: line,
+                                distance: active.map { abs(index - $0) },
+                                showsTranslation: model.preferences.showsTranslation
+                            ) {
+                                model.seek(to: line)
+                            }
+                            .id(line.id)
+                        }
+                    }
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 220)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onChange(of: active, initial: true) { _, newValue in
+                        guard let newValue else { return }
+                        withAnimation(.spring(response: 0.55, dampingFraction: 0.88)) {
+                            proxy.scrollTo(document.lines[newValue].id, anchor: UnitPoint(x: 0, y: 0.38))
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.12),
+                        .init(color: .black, location: 0.85),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+    }
+}
+
+private struct SyncedLyricRow: View {
+    let line: LyricLine
+    /// Lines away from the active line, or nil before the first line.
+    let distance: Int?
+    let showsTranslation: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovering = false
+
+    private var isActive: Bool { distance == 0 }
+
+    private var opacity: Double {
+        guard let distance else { return 0.4 }
+        switch distance {
+        case 0: return 1
+        case 1: return 0.5
+        default: return 0.32
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(line.isInterlude ? "♪" : line.text)
+                .font(.system(size: 28, weight: .bold))
+            if showsTranslation, let translation = line.translation, !translation.isEmpty {
+                Text(translation)
+                    .font(.system(size: 18, weight: .medium))
+                    .opacity(0.8)
+            }
+        }
+        .foregroundStyle(.white.opacity(isHovering && !isActive ? max(opacity, 0.7) : opacity))
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .scaleEffect(isActive ? 1 : 0.97, anchor: .leading)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(.white.opacity(isHovering ? 0.07 : 0))
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .onTapGesture(perform: onSelect)
+        .help("从这一句开始播放")
+        .animation(.easeOut(duration: 0.3), value: distance)
+        .animation(.easeOut(duration: 0.15), value: isHovering)
+    }
+}
+
+/// Lyrics without timestamps: plain, selectable text.
+private struct PlainLyricsList: View {
+    let document: LyricsDocument
+    let showsTranslation: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("这份歌词没有时间轴，不会跟着播放滚动。", systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 8)
+                ForEach(document.lines) { line in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(line.text)
+                            .font(.system(size: 20, weight: .semibold))
+                        if showsTranslation, let translation = line.translation, !translation.isEmpty {
+                            Text(translation)
+                                .font(.system(size: 15))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .textSelection(.enabled)
+            .padding(36)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.never)
+    }
+}

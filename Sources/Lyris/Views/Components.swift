@@ -1,0 +1,278 @@
+import AppKit
+import LyrisKit
+import SwiftUI
+
+// MARK: Artwork
+
+struct ArtworkView: View {
+    let artwork: Artwork?
+    let size: CGFloat
+    var cornerRadius: CGFloat = 8
+
+    var body: some View {
+        ZStack {
+            if let artwork {
+                Image(nsImage: artwork.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle()
+                    .fill(.quaternary)
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.38, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Transport
+
+struct TransportControls: View {
+    let player: PlayerController
+    var size: CGFloat = 15
+    var spacing: CGFloat = 18
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            Button(action: player.previousTrack) {
+                Label("上一首", systemImage: "backward.fill")
+            }
+            Button(action: player.togglePlayPause) {
+                Label(
+                    player.isPlaying ? "暂停" : "播放",
+                    systemImage: player.isPlaying ? "pause.fill" : "play.fill"
+                )
+                .font(.system(size: size * 1.35, weight: .semibold))
+                .frame(width: size * 1.6)
+                .contentTransition(.symbolEffect(.replace))
+            }
+            Button(action: player.nextTrack) {
+                Label("下一首", systemImage: "forward.fill")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .font(.system(size: size, weight: .semibold))
+        .buttonStyle(.plain)
+        .disabled(player.track == nil)
+    }
+}
+
+// MARK: Progress
+
+/// Elapsed / total time with a draggable bar. Updates only while visible.
+struct PlaybackProgress: View {
+    let player: PlayerController
+    var interactive = true
+    var showsTimes = true
+    var tint: Color = .primary
+
+    @State private var dragValue: Double?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: player.isPlaying ? 0.25 : 1)) { _ in
+            let duration = max(player.track?.duration ?? 0, 1)
+            let position = dragValue ?? player.position()
+            VStack(spacing: 4) {
+                if interactive {
+                    Slider(
+                        value: Binding(
+                            get: { position },
+                            set: { dragValue = $0 }
+                        ),
+                        in: 0...duration,
+                        onEditingChanged: { editing in
+                            if !editing, let value = dragValue {
+                                player.seek(to: value)
+                                dragValue = nil
+                            }
+                        }
+                    )
+                    .controlSize(.mini)
+                    .tint(tint)
+                    .accessibilityLabel("播放进度")
+                } else {
+                    ProgressBar(fraction: position / duration, tint: tint)
+                }
+                if showsTimes {
+                    HStack {
+                        Text(TimeFormatter.string(position))
+                        Spacer()
+                        Text("-" + TimeFormatter.string(max(0, duration - position)))
+                    }
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+struct ProgressBar: View {
+    let fraction: Double
+    var tint: Color = .primary
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(tint.opacity(0.2))
+                Capsule()
+                    .fill(tint.opacity(0.85))
+                    .frame(width: max(3, proxy.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: 3)
+        .accessibilityElement()
+        .accessibilityLabel("播放进度")
+        .accessibilityValue("\(Int(min(max(fraction, 0), 1) * 100))%")
+    }
+}
+
+enum TimeFormatter {
+    static func string(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds).rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+// MARK: Equalizer
+
+/// A small "now playing" mark. Animates only while playing.
+struct EqualizerBars: View {
+    let isPlaying: Bool
+    var color: Color = .white
+    var barCount = 4
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 15, paused: !isPlaying)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<barCount, id: \.self) { index in
+                    let phase = time * (5.2 + Double(index) * 1.3) + Double(index) * 1.7
+                    let level = isPlaying ? 0.35 + 0.65 * abs(sin(phase)) : 0.3
+                    Capsule()
+                        .fill(color)
+                        .frame(width: 2.5, height: 4 + 10 * level)
+                }
+            }
+            .frame(height: 14)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Glass
+
+extension View {
+    /// Liquid Glass on macOS 26 and later, system material before that.
+    @ViewBuilder
+    func lyrisGlass(cornerRadius: CGFloat) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            materialBackground(cornerRadius: cornerRadius)
+        }
+        #else
+        materialBackground(cornerRadius: cornerRadius)
+        #endif
+    }
+
+    private func materialBackground(cornerRadius: CGFloat) -> some View {
+        background(
+            .regularMaterial,
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+        )
+    }
+}
+
+// MARK: Island shape
+
+/// The island outline. With `earRadius > 0` the top corners curve outward
+/// into the screen edge, the way the hardware notch meets the display.
+struct IslandShape: Shape {
+    var earRadius: CGFloat
+    var bottomRadius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(earRadius, bottomRadius) }
+        set {
+            earRadius = newValue.first
+            bottomRadius = newValue.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let ear = min(earRadius, rect.width / 4)
+        let bottom = min(bottomRadius, (rect.width - ear * 2) / 2, rect.height - ear)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
+            control: CGPoint(x: rect.minX + ear, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - bottom))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + ear + bottom, y: rect.maxY),
+            control: CGPoint(x: rect.minX + ear, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - ear - bottom, y: rect.maxY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - bottom),
+            control: CGPoint(x: rect.maxX - ear, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control: CGPoint(x: rect.maxX - ear, y: rect.minY)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: Lyric text
+
+/// One lyric line with an optional translation underneath.
+struct LyricText: View {
+    let line: LyricLine?
+    let showsTranslation: Bool
+    var font: Font = .system(size: 15, weight: .semibold)
+    var translationFont: Font = .system(size: 12, weight: .medium)
+    var alignment: HorizontalAlignment = .center
+    var placeholder: String = ""
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(displayText)
+                .font(font)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if showsTranslation, let translation = line?.translation, !translation.isEmpty {
+                Text(translation)
+                    .font(translationFont)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .id(line?.id ?? -1)
+        .transition(.asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 6)),
+            removal: .opacity.combined(with: .offset(y: -6))
+        ))
+    }
+
+    private var displayText: String {
+        guard let line else { return placeholder }
+        return line.isInterlude ? "♪" : line.text
+    }
+}

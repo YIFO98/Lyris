@@ -1,38 +1,29 @@
-# Lyris macOS Instructions
+# Lyris 协作规则
 
-## Current phase
+## 产品
 
-- macOS is the only supported product platform. Maintain the native SwiftUI/AppKit target; do not add Windows targets, platform adapters, installers, or cross-platform shell scaffolding. Windows references in competitive research are historical evidence only.
-- The former MeloFloat overlay, Top Island, menu-bar lyrics, settings shell, brand assets, release packages, and demo-video projects were retired on 2026-08-17.
-- Do not restore or incrementally restyle the deleted SwiftUI/AppKit presentation shell.
-- The user approved the new product name `Lyris` and the design drop delivered on 2026-08-17.
-- The approved visual truth consists of eight `image-gen-*.png` images from the `Lyris` design drop. The durable state mapping is recorded in `docs/design/lyris-design-contract.md`.
-- The dark rounded-square acid-green ribbon icon is the production App icon. Do not restore the former MeloFloat waveform mark.
-- `image-gen-5` defines the expanded top-player state, `image-gen-6` the main lyrics window, `image-gen-7` the menu-bar popover, and `image-gen-8` component tokens and states.
-- The top surface follows Atoll's behavioral hierarchy without copying GPL code: compact state is a 32pt black glance wing attached to the left of the physical camera housing, with stacked song title and selected current lyric; hover/click expands one flat top-attached card and pointer exit collapses it. Do not restore the separate menu-bar lyric implementation or the old center-neck/lower-capsule contour.
-- The current Lyris shell is a product implementation candidate, not a final release.
+- 只做 macOS。原生 SwiftUI + AppKit，SwiftPM 工程，不加 Xcode 工程、Windows 或跨平台壳。
+- 2.0 于 2026-12 从零重写，1.x 代码已删除。不要恢复旧代码或旧的荧光绿设计约定；新的视觉方向、图标和品牌改动先经小夫同意。
+- 只用公开 API。屏幕几何（刘海、安全区、可见区域）一律在运行时从 `NSScreen` 读取，不写死机型尺寸。
+- 播放信息只走本机 Spotify 自动化（Apple Events）。新增网络服务、账号授权或付费 API 前先问小夫。
 
-## Preserve as authoritative core
+## 结构
 
-- Spotify PKCE, profile-scoped Keychain credentials, token refresh, polling, and liked-song semantics.
-- Local Spotify playback, Web playback, Hybrid playback arbitration, monotonic playback clock, and stale-result isolation.
-- LRCLIB lookup, typed lyric pipeline state, matching, LRC import/export, manual lyrics, cancellation, retry, and project-local cache.
-- Translation endpoint validation, language decision, context-aware translation, user overrides, usage estimates, and secret redaction.
-- `LyrisData/Lyrics`, user configuration, and Keychain data are user-owned; do not delete them during source or UI cleanup.
+- `Sources/LyrisKit`：与界面无关的核心，只依赖 Foundation，必须能在 Linux 上编译和测试。新逻辑优先放这里并配测试。
+- `Sources/Lyris`：macOS 应用层，只做系统桥接、状态编排和视图。
+- 选屏和摆放规则在 `LyrisKit/Display/DisplayLayout.swift`；改多屏行为先改这里的测试。
 
-## Rebuild rules
+## 数据
 
-- Native SwiftUI/AppKit remains the implementation technology. Do not reintroduce the deleted MeloFloat view or panel files.
-- Separate playback/lyrics/translation state from macOS window and view code. A future shell consumes core state through a small, testable interface.
-- Treat Atoll and Lyricify evidence as behavioral reference only. Atoll is GPL-3.0; do not copy its source, shapes, media adapters, or event coordinator.
-- Use public macOS APIs and runtime `NSScreen` geometry for notch and multi-display behavior.
-- New branding or visual deviations beyond the approved Lyris design drop require explicit user approval.
-- Real Spotify artwork always wins in production. The synthetic `Northbound` artwork is QA-only and must never replace a real cover.
-- Keep development output under `apple/Lyris/.build/`; never use `/private/tmp` for project artifacts.
-- Never commit API keys, Client IDs, refresh tokens, cookies, personal lyrics, artwork caches, account screenshots, or private browsing data.
+- 用户数据在 `~/Library/Application Support/Lyris/`。导入的歌词（`Lyrics/Manual/`）和用户设置属于用户，清理代码或缓存时不得删除。
+- 仓库里旧的 `LyrisData/`（1.x 留下的本地数据）已被忽略，不要删除或提交。
+- 不得提交 API Key、Client ID、令牌、Cookie、个人歌词、封面缓存或账号截图。
 
-## Verification
+## 验证
 
-- Run focused tests first, then `swift test` after core changes.
-- The Lyris QA app must build with `scripts/build-qa-app.sh` before handoff.
-- No commit, push, PR, release, or deployment without explicit user authorization.
+- 改核心后跑 `swift test`。改应用层后至少要通过 CI 的 macOS 编译；能在真机上看效果时说明测了哪些屏幕组合。
+- 没测过的就写没测过，不编造结果。
+
+## Git
+
+- 提交、推送、开 PR、发布都需要小夫授权；默认在功能分支上工作，用草稿 PR 交付。

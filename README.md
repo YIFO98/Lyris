@@ -1,52 +1,75 @@
 # Lyris
 
-Lyris is a native macOS Spotify and synchronized-lyrics companion. The repository, Swift package, executable, application bundle, and project-local data directory all use the **Lyris** identity.
+常驻菜单栏的 Spotify 歌词，原生 macOS 应用（SwiftUI + AppKit）。
 
-macOS is the sole supported platform. The app uses SwiftUI/AppKit, Spotify Apple Events, and macOS Keychain. `apple/Lyris` is the only application and build target.
+- **灵动岛**：在带刘海的屏幕上贴着摄像头两侧显示封面和当前歌词，悬停或点击展开播放控制。
+- **悬浮歌词**：其他屏幕上是一条可拖动的歌词条，位置按显示器分别记住，可以锁定成鼠标穿透。
+- **歌词窗口**：模糊封面做背景的整页歌词，跟着播放滚动，点任意一句跳过去。
+- **多显示器**：自动选屏（刘海屏 → 内建屏 → 有菜单栏的屏），也可以指定某一台；显示器插拔或重新排列后按同一规则重新摆放。
 
-[Download Lyris v1.0.0](https://github.com/Yifo98/Lyris/releases/tag/v1.0.0) · Apple Silicon · macOS 13+
+> 2.0 是从零重写的版本。1.x 的 Spotify 网页授权、AI 翻译、喜欢的歌曲等功能这一版先不做，见下面的「路线」。
 
-## Screenshots
+## 系统要求
 
-### Mac Dynamic Island
+- macOS 14 或更新
+- Spotify 桌面版
+- 编译需要 Xcode 16 以上，或对应版本的 Command Line Tools（Swift 6）
 
-![Lyris Mac Dynamic Island](docs/assets/screenshots/lyris-dynamic-island.png)
+## 安装和运行
 
-### Desktop lyrics
+最简单：双击仓库根目录的 `启动 Lyris.command`，它会编译、装到「应用程序」并打开。
 
-![Lyris desktop lyrics](docs/assets/screenshots/lyris-desktop-lyrics.png)
-
-### Display and interaction settings
-
-![Lyris settings](docs/assets/screenshots/lyris-settings.png)
-
-## Preserved core
-
-- Spotify PKCE and profile-scoped Keychain credentials
-- Local, Web, and Hybrid playback coordination
-- Monotonic playback clock and stale-result protection
-- LRCLIB lyrics, matching, LRC import/export, retries, cancellation, and local cache
-- Translation, language detection, user overrides, usage estimates, and secret redaction
-
-The retired MeloFloat overlay and brand are no longer part of the running application. Lyris uses a clean SwiftUI/AppKit shell with a persistent top player, a full lyrics window, and a menu-bar popover.
-
-## Current executable
-
-`apple/Lyris` is the native Swift package and builds `Lyris.app`.
-
-For normal local use, double-click `启动 Lyris.command` in the repository root. SwiftPM checks the incremental build using the macOS 13 deployment target in `Package.swift`; the installed OS version is not used as a deployment target. Packaging compares content hashes and retains an unchanged signed app before opening Lyris.
+或者在终端里：
 
 ```bash
-cd apple/Lyris
-swift test
-sh Tests/Integration/LauncherSmokeTests.sh
-./scripts/build-qa-app.sh
-open .build/qa/Lyris.app
+scripts/build-app.sh --install
 ```
 
-## Data and privacy
+第一次运行时 macOS 会问「Lyris 想要控制 Spotify」，点「好」。点错了可以到「系统设置 › 隐私与安全性 › 自动化」里打开。
 
-Project-local non-secret data remains in `LyrisData/`. API keys and Spotify refresh tokens remain in macOS Keychain. Cleanup must not delete user-authored lyrics, configuration, or credentials.
+钥匙串里有 Apple Development 证书时脚本会自动用它签名，这样重新编译后不用再授权一次；没有证书就用临时签名，每次重新编译后可能要再允许一次。
 
-Behavioral research remains under `docs/competitive-research/`. Reference projects are evidence, not source-code donors.
-The approved design contract is in `docs/design/lyris-design-contract.md`.
+## 工作方式
+
+- 播放信息：通过 macOS 自动化（AppleScript）读取本机 Spotify，不需要登录 Spotify 账号，也不调用 Spotify 网页 API。
+- 歌词：先用你导入的 LRC，再查本地缓存，最后查 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
+- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存。
+
+## 代码结构
+
+```
+Package.swift
+Sources/
+  LyrisKit/          与界面无关的核心，Linux 上也能编译和测试
+    Playback/        曲目模型、播放时钟、Spotify 脚本输出解析
+    Lyrics/          LRC 解析、匹配打分、LRCLIB、缓存、歌词服务
+    Display/         选屏规则、灵动岛和悬浮歌词的几何计算
+  Lyris/             macOS 应用
+    App/             入口、AppModel
+    Playback/        Spotify 桥接、播放控制、封面
+    Lyrics/          歌词加载、歌词窗口
+    Overlay/         显示器监听、浮层面板和摆放
+    Views/           灵动岛、悬浮歌词、菜单栏弹窗、通用组件
+    Settings/        偏好设置、登录启动、设置窗口
+Tests/LyrisKitTests/ 核心测试
+Packaging/           Info.plist、权限声明、图标
+scripts/build-app.sh 打包 Lyris.app
+```
+
+## 开发
+
+```bash
+swift test                      # 核心测试
+swift build                     # 编译（macOS 上包含应用）
+scripts/build-app.sh            # 打包到 .build/Lyris.app
+```
+
+每次推送到 main 或提交 PR，GitHub Actions 会在 Linux 上跑核心测试，并在 macOS 26 上编译、测试、打包，打好的 `Lyris.zip` 可以在该次运行的 Artifacts 里下载。
+
+## 路线
+
+- [x] 2.0：多屏、菜单栏、灵动岛、悬浮歌词、歌词窗口、LRC 导入导出、时间校准
+- [ ] 每首歌单独的时间校准
+- [ ] 歌词翻译
+- [ ] 新图标和视觉定稿
+- [ ] 签名公证的正式发布包
