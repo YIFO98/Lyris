@@ -5,9 +5,10 @@
 - **灵动岛**：在带刘海的屏幕上贴着摄像头两侧显示封面和当前歌词，悬停或点击展开播放控制。
 - **悬浮歌词**：其他屏幕上是一条可拖动的歌词条，位置按显示器分别记住，可以锁定成鼠标穿透。
 - **歌词窗口**：模糊封面做背景的整页歌词，跟着播放滚动，点任意一句跳过去。
+- **自动翻译**：外语歌词一加载就整首翻成简体中文，译文跟原句共用时间轴。可选 macOS 26 自带的离线翻译（免费），或填自己的 Claude / OpenAI 兼容 API Key；翻过的歌存在本地。
 - **多显示器**：自动选屏（刘海屏 → 内建屏 → 有菜单栏的屏），也可以指定某一台；显示器插拔或重新排列后按同一规则重新摆放。
 
-> 2.0 是从零重写的版本。1.x 的 Spotify 网页授权、AI 翻译、喜欢的歌曲等功能这一版先不做，见下面的「路线」。
+> 2.0 是从零重写的版本。1.x 的 Spotify 网页授权、喜欢的歌曲等功能这一版先不做，见下面的「路线」。
 
 ## 系统要求
 
@@ -33,7 +34,8 @@ scripts/build-app.sh --install
 
 - 播放信息：通过 macOS 自动化（AppleScript）读取本机 Spotify，不需要登录 Spotify 账号，也不调用 Spotify 网页 API。
 - 歌词：先用你导入的 LRC，再查本地缓存，最后查 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
-- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存。
+- 翻译：只翻歌词里不重复的句子，整首一次发出，结果按原句挂回时间轴，所以不会和原文错开。中文歌和自带双语的歌词不翻。API Key 存在钥匙串里。
+- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译结果。
 
 ## 代码结构
 
@@ -43,11 +45,13 @@ Sources/
   LyrisKit/          与界面无关的核心，Linux 上也能编译和测试
     Playback/        曲目模型、播放时钟、Spotify 脚本输出解析
     Lyrics/          LRC 解析、匹配打分、LRCLIB、缓存、歌词服务
+    Translation/     翻译规划、翻译缓存、Claude 和 OpenAI 兼容接口
     Display/         选屏规则、灵动岛和悬浮歌词的几何计算
   Lyris/             macOS 应用
     App/             入口、AppModel
     Playback/        Spotify 桥接、播放控制、封面
     Lyrics/          歌词加载、歌词窗口
+    Translation/     系统翻译、钥匙串
     Overlay/         显示器监听、浮层面板和摆放
     Views/           灵动岛、悬浮歌词、菜单栏弹窗、通用组件
     Settings/        偏好设置、登录启动、设置窗口
@@ -68,8 +72,8 @@ scripts/build-app.sh            # 打包到 .build/Lyris.app
 
 ## 路线
 
-- [x] 2.0：多屏、菜单栏、灵动岛、悬浮歌词、歌词窗口、LRC 导入导出、时间校准
+- [x] 2.0：多屏、菜单栏、灵动岛、悬浮歌词、歌词窗口、LRC 导入导出、时间校准、自动翻译
 - [ ] 每首歌单独的时间校准
-- [ ] 歌词翻译
+- [ ] macOS 15 上的系统翻译
 - [ ] 新图标和视觉定稿
 - [ ] 签名公证的正式发布包
