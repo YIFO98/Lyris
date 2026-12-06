@@ -11,43 +11,30 @@ final class IslandState {
     var isHovering = false
     /// Display the island is on. Drives notch geometry in the view.
     var display: DisplayDescriptor?
-
-    var hasNotch: Bool { display?.notch != nil }
 }
 
-/// Shared with `FloatingLyricsView`.
+/// Shared with the card and the desktop lyrics.
 @MainActor
 @Observable
-final class FloatingState {
+final class HoverState {
     var isHovering = false
 }
 
-/// Places the island or the floating lyrics on the right display and keeps
-/// them there when displays, Spaces or settings change.
+/// Shows the chosen style on every connected display and keeps each one in
+/// place when displays, Spaces or settings change.
 ///
-/// The panel is created once. Display changes only move it; the SwiftUI
-/// content is rebuilt only when switching between island and floating.
+/// Each display gets its own panel. Display changes only move panels; the
+/// SwiftUI content of a panel is rebuilt only when its style changes.
 @MainActor
-final class OverlayController: NSObject, NSWindowDelegate {
+final class OverlayController {
     private unowned let model: AppModel
-    private let panel = OverlayPanel()
-    private let island = IslandState()
-    private let floating = FloatingState()
-    private var mode: ResolvedPresentation = .hidden
-    private var display: DisplayDescriptor?
-    private var isApplyingLayout = false
+    private var overlays: [UInt32: DisplayOverlay] = [:]
     private var mouseMonitors: [Any] = []
-    private var hoverTask: Task<Void, Never>?
 
     init(model: AppModel) {
         self.model = model
-        super.init()
-        panel.delegate = self
         trackChanges { [weak self] in self?.layout() }
-        trackChanges { [weak self] in self?.applyIslandExpansion() }
     }
-
-    // MARK: Layout
 
     /// For changes that observation does not see, such as a reset placement.
     func relayout() {
@@ -58,87 +45,41 @@ final class OverlayController: NSObject, NSWindowDelegate {
         let preferences = model.preferences
         let displays = model.displays.displays
         let hasTrack = model.player.track != nil
-        let preferred = DisplayResolver.display(for: preferences.displayPreference, among: displays)
-        let presentation = DisplayResolver.presentation(for: preferences.presentationStyle, on: preferred)
+        // Read here so observation re-runs layout when they change.
+        _ = preferences.appearance
+        _ = preferences.desktopLyricsWidth
+        _ = preferences.desktopLyricsLocked
+        _ = preferences.islandSize
+        _ = preferences.showsOverFullScreenApps
 
-        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        if preferences.showsOverFullScreenApps {
-            behavior.insert(.fullScreenAuxiliary)
-        }
-        panel.collectionBehavior = behavior
-
-        guard hasTrack, presentation != .hidden, let preferred else {
-            hide()
-            return
-        }
-
-        let previousMode = mode
-        setContent(for: presentation)
-        isApplyingLayout = true
-        defer { isApplyingLayout = false }
-
-        switch presentation {
-        case .island:
-            if display != preferred {
-                display = preferred
-                island.display = preferred
+        var wanted: [UInt32: (DisplayDescriptor, OverlayStyle)] = [:]
+        if hasTrack {
+            for display in displays {
+                let style = DisplayStyleResolver.style(
+                    for: display,
+                    among: displays,
+                    rules: preferences.displayRules,
+                    defaultStyle: preferences.defaultStyle
+                )
+                if style != .hidden { wanted[display.id] = (display, style) }
             }
-            panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
-            panel.hasShadow = false
-            panel.isMovable = false
-            panel.isMovableByWindowBackground = false
-            // The pointer monitor owns this flag while the island shows.
-            if previousMode != .island { panel.ignoresMouseEvents = true }
-            panel.setFrame(IslandLayout.panelFrame(on: preferred), display: true)
+        }
+
+        for (id, overlay) in overlays where wanted[id] == nil {
+            overlay.close()
+            overlays[id] = nil
+        }
+        for (id, entry) in wanted {
+            let overlay = overlays[id] ?? DisplayOverlay(model: model)
+            overlays[id] = overlay
+            overlay.show(entry.1, on: entry.0, among: displays)
+        }
+
+        if overlays.values.contains(where: { $0.style == .island }) {
             installMouseMonitors()
-        case .floating:
-            let frame = FloatingLayout.frame(
-                for: preferences.floatingPlacement,
-                displays: displays,
-                fallback: preferred,
-                preferredWidth: CGFloat(preferences.floatingWidth)
-            )
-            display = DisplayResolver.display(containing: frame, among: displays) ?? preferred
-            panel.level = .floating
-            panel.hasShadow = true
-            panel.isMovable = !preferences.floatingClickThrough
-            panel.isMovableByWindowBackground = !preferences.floatingClickThrough
-            panel.ignoresMouseEvents = preferences.floatingClickThrough
-            panel.setFrame(frame, display: true)
+        } else {
             removeMouseMonitors()
-        case .hidden:
-            break
         }
-        panel.orderFrontRegardless()
-        panel.invalidateShadow()
-    }
-
-    private func setContent(for presentation: ResolvedPresentation) {
-        guard presentation != mode else { return }
-        mode = presentation
-        let root: AnyView
-        switch presentation {
-        case .island:
-            root = AnyView(IslandView(model: model, state: island))
-        case .floating:
-            root = AnyView(FloatingLyricsView(model: model, state: floating))
-        case .hidden:
-            return
-        }
-        let hostingView = OverlayHostingView(rootView: root)
-        hostingView.onHoverChange = { [weak self] inside in
-            guard let self, self.mode == .floating else { return }
-            self.floating.isHovering = inside
-        }
-        panel.contentView = hostingView
-    }
-
-    private func hide() {
-        removeMouseMonitors()
-        island.isExpanded = false
-        island.isHovering = false
-        floating.isHovering = false
-        panel.orderOut(nil)
     }
 
     // MARK: Island hover
@@ -166,14 +107,146 @@ final class OverlayController: NSObject, NSWindowDelegate {
             NSEvent.removeMonitor(monitor)
         }
         mouseMonitors.removeAll()
-        hoverTask?.cancel()
     }
 
     private func pointerMoved() {
-        guard mode == .island, let display else { return }
-        let area = IslandLayout.islandRect(on: display, expanded: island.isExpanded)
+        let location = NSEvent.mouseLocation
+        for overlay in overlays.values where overlay.style == .island {
+            overlay.pointerMoved(to: location)
+        }
+    }
+}
+
+/// One display's panel.
+@MainActor
+final class DisplayOverlay: NSObject, NSWindowDelegate {
+    private unowned let model: AppModel
+    private let panel = OverlayPanel()
+    private let island = IslandState()
+    private let hover = HoverState()
+    private(set) var style: OverlayStyle?
+    private var display: DisplayDescriptor?
+    private var isApplyingLayout = false
+    private var hoverTask: Task<Void, Never>?
+
+    init(model: AppModel) {
+        self.model = model
+        super.init()
+        panel.delegate = self
+        // Registered outside the controller's layout pass, so expanding the
+        // island never triggers a full re-layout.
+        Task { @MainActor [weak self] in
+            trackChanges { [weak self] in self?.applyIslandExpansion() }
+        }
+    }
+
+    func show(_ newStyle: OverlayStyle, on newDisplay: DisplayDescriptor, among displays: [DisplayDescriptor]) {
+        let preferences = model.preferences
+        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        if preferences.showsOverFullScreenApps {
+            behavior.insert(.fullScreenAuxiliary)
+        }
+        panel.collectionBehavior = behavior
+
+        let previousStyle = style
+        display = newDisplay
+        setContent(for: newStyle)
+        isApplyingLayout = true
+        defer { isApplyingLayout = false }
+
+        switch newStyle {
+        case .island:
+            if island.display != newDisplay { island.display = newDisplay }
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+            panel.hasShadow = false
+            panel.isMovable = false
+            panel.isMovableByWindowBackground = false
+            // The pointer monitor owns this flag while the island shows.
+            if previousStyle != .island { panel.ignoresMouseEvents = true }
+            panel.setFrame(IslandLayout.panelFrame(on: newDisplay, metrics: preferences.islandSize.metrics), display: true)
+        case .card, .desktopLyrics:
+            let locked = newStyle == .desktopLyrics && preferences.desktopLyricsLocked
+            let placement = FloatingLayout.placement(
+                for: newStyle,
+                on: newDisplay,
+                among: displays,
+                in: preferences.placements
+            )
+            let frame = FloatingLayout.frame(
+                size: size(for: newStyle),
+                placement: placement,
+                on: newDisplay,
+                defaultCenter: FloatingLayout.defaultCenter(for: newStyle)
+            )
+            panel.level = .floating
+            panel.hasShadow = newStyle == .card || preferences.appearance.background != .none
+            panel.isMovable = !locked
+            panel.isMovableByWindowBackground = !locked
+            panel.ignoresMouseEvents = locked
+            if locked { hover.isHovering = false }
+            panel.setFrame(frame, display: true)
+        case .hidden:
+            close()
+            return
+        }
+        panel.orderFrontRegardless()
+        panel.invalidateShadow()
+    }
+
+    func close() {
+        hoverTask?.cancel()
+        island.isExpanded = false
+        island.isHovering = false
+        hover.isHovering = false
+        panel.orderOut(nil)
+    }
+
+    private func size(for style: OverlayStyle) -> CGSize {
+        switch style {
+        case .card:
+            return CardLayout.size
+        default:
+            let appearance = model.preferences.appearance
+            return CGSize(width: model.preferences.desktopLyricsWidth, height: appearance.desktopHeight)
+        }
+    }
+
+    private func setContent(for newStyle: OverlayStyle) {
+        guard newStyle != style else { return }
+        style = newStyle
+        let root: AnyView
+        switch newStyle {
+        case .island:
+            root = AnyView(IslandView(model: model, state: island))
+        case .card:
+            root = AnyView(CardView(model: model, hover: hover, onHide: { [weak self] in self?.hideOnThisDisplay() }))
+        case .desktopLyrics:
+            root = AnyView(DesktopLyricsView(model: model, hover: hover, onHide: { [weak self] in self?.hideOnThisDisplay() }))
+        case .hidden:
+            return
+        }
+        let hostingView = OverlayHostingView(rootView: root)
+        hostingView.onHoverChange = { [weak self] inside in
+            guard let self, self.style != .island else { return }
+            self.hover.isHovering = inside
+        }
+        panel.contentView = hostingView
+    }
+
+    /// The close button on a card or the desktop lyrics.
+    private func hideOnThisDisplay() {
+        guard let display else { return }
+        model.setStyle(.hidden, for: display)
+    }
+
+    // MARK: Island hover
+
+    func pointerMoved(to location: NSPoint) {
+        guard style == .island, let display else { return }
+        let metrics = model.preferences.islandSize.metrics
+        let area = IslandLayout.islandRect(on: display, metrics: metrics, expanded: island.isExpanded)
             .insetBy(dx: -4, dy: -4)
-        let inside = area.contains(NSEvent.mouseLocation)
+        let inside = area.contains(location)
         // Clicks pass through the transparent parts of the panel.
         if panel.ignoresMouseEvents == inside {
             panel.ignoresMouseEvents = !inside
@@ -201,24 +274,19 @@ final class OverlayController: NSObject, NSWindowDelegate {
     /// state flips so a click-expanded island stays open under the cursor.
     private func applyIslandExpansion() {
         _ = island.isExpanded
-        Task { [weak self] in self?.pointerMoved() }
+        Task { [weak self] in self?.pointerMoved(to: NSEvent.mouseLocation) }
     }
 
     // MARK: NSWindowDelegate
 
     func windowDidMove(_ notification: Notification) {
-        rememberFloatingPlacement()
+        rememberPlacement()
     }
 
-    func windowDidResize(_ notification: Notification) {
-        rememberFloatingPlacement()
-    }
-
-    private func rememberFloatingPlacement() {
-        guard mode == .floating, !isApplyingLayout,
-              let display = DisplayResolver.display(containing: panel.frame, among: model.displays.displays)
-        else { return }
-        self.display = display
-        model.preferences.floatingPlacement = FloatingLayout.placement(for: panel.frame, on: display)
+    private func rememberPlacement() {
+        guard let style, style == .card || style == .desktopLyrics, !isApplyingLayout, let display else { return }
+        let displays = model.displays.displays
+        let placement = FloatingLayout.placement(for: panel.frame, style: style, on: display)
+        model.preferences.placements = FloatingLayout.storing(placement, among: displays, in: model.preferences.placements)
     }
 }

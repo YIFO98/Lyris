@@ -77,32 +77,53 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
     }
 }
 
-extension PresentationStyle: Identifiable {
+enum IslandSize: String, CaseIterable, Identifiable {
+    case standard
+    case large
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .standard: "标准"
+        case .large: "大字"
+        }
+    }
+
+    var metrics: IslandMetrics {
+        switch self {
+        case .standard: .standard
+        case .large: .large
+        }
+    }
+}
+
+extension OverlayStyle: Identifiable {
     public var id: Self { self }
 
     var title: String {
         switch self {
-        case .automatic: "自动"
         case .island: "灵动岛"
-        case .floating: "悬浮歌词"
+        case .card: "小卡片"
+        case .desktopLyrics: "桌面歌词"
         case .hidden: "不显示"
         }
     }
 
     var detail: String {
         switch self {
-        case .automatic: "有刘海的屏幕用灵动岛，其他屏幕用悬浮歌词"
-        case .island: "贴在屏幕顶部，悬停或点击展开"
-        case .floating: "可拖动的歌词条，位置按显示器记住"
-        case .hidden: "只保留菜单栏图标"
+        case .island: "挂在屏幕顶部正中，悬停或点击展开；没有刘海的屏幕也一样"
+        case .card: "角落里的小卡片，封面、歌词和翻译都在，可以拖动"
+        case .desktopLyrics: "大号歌词条，玻璃、透明度、字号都能调"
+        case .hidden: "这块屏幕不显示"
         }
     }
 
     var symbol: String {
         switch self {
-        case .automatic: "sparkles"
         case .island: "capsule.tophalf.filled"
-        case .floating: "text.bubble"
+        case .card: "rectangle.inset.topright.filled"
+        case .desktopLyrics: "text.bubble"
         case .hidden: "eye.slash"
         }
     }
@@ -115,12 +136,14 @@ extension PresentationStyle: Identifiable {
 final class Preferences {
     private let defaults: UserDefaults
 
-    var presentationStyle: PresentationStyle {
-        didSet { defaults.set(presentationStyle.rawValue, forKey: Keys.presentationStyle) }
+    /// Style for displays the user has not set one for.
+    var defaultStyle: OverlayStyle {
+        didSet { defaults.set(defaultStyle.rawValue, forKey: Keys.defaultStyle) }
     }
 
-    var displayPreference: DisplayPreference {
-        didSet { save(displayPreference, forKey: Keys.displayPreference) }
+    /// Styles the user picked for individual displays.
+    var displayRules: [DisplayStyleRule] {
+        didSet { save(displayRules, forKey: Keys.displayRules) }
     }
 
     var showsOverFullScreenApps: Bool {
@@ -131,13 +154,22 @@ final class Preferences {
         didSet { defaults.set(islandTrigger.rawValue, forKey: Keys.islandTrigger) }
     }
 
-    /// Floating lyrics ignore the mouse so they never block clicks.
-    var floatingClickThrough: Bool {
-        didSet { defaults.set(floatingClickThrough, forKey: Keys.floatingClickThrough) }
+    var islandSize: IslandSize {
+        didSet { defaults.set(islandSize.rawValue, forKey: Keys.islandSize) }
     }
 
-    var floatingWidth: Double {
-        didSet { defaults.set(floatingWidth, forKey: Keys.floatingWidth) }
+    /// Desktop lyrics ignore the mouse so they never block clicks.
+    var desktopLyricsLocked: Bool {
+        didSet { defaults.set(desktopLyricsLocked, forKey: Keys.desktopLyricsLocked) }
+    }
+
+    var desktopLyricsWidth: Double {
+        didSet { defaults.set(desktopLyricsWidth, forKey: Keys.desktopLyricsWidth) }
+    }
+
+    /// Look of the desktop lyrics; the card shares its background settings.
+    var appearance: LyricsAppearance {
+        didSet { save(appearance, forKey: Keys.appearance) }
     }
 
     /// Show the translation line when the lyrics carry one.
@@ -150,9 +182,14 @@ final class Preferences {
         didSet { defaults.set(lyricOffset, forKey: Keys.lyricOffset) }
     }
 
-    /// Translate lyrics that are not in Chinese as soon as they load.
+    /// Translate lyrics in other languages as soon as they load.
     var translationEnabled: Bool {
         didSet { defaults.set(translationEnabled, forKey: Keys.translationEnabled) }
+    }
+
+    /// Language code lyrics are translated into.
+    var translationTarget: String {
+        didSet { defaults.set(translationTarget, forKey: Keys.translationTarget) }
     }
 
     var translationEngine: TranslationEngine {
@@ -170,6 +207,16 @@ final class Preferences {
         didSet { defaults.set(translationBaseURLs, forKey: Keys.translationBaseURLs) }
     }
 
+    /// Models found by the last connection test, per engine.
+    var translationModelLists: [String: [String]] {
+        didSet { defaults.set(translationModelLists, forKey: Keys.translationModelLists) }
+    }
+
+    /// Client ID of the user's own Spotify app. Not a secret with PKCE.
+    var spotifyClientID: String {
+        didSet { defaults.set(spotifyClientID, forKey: Keys.spotifyClientID) }
+    }
+
     func model(for engine: TranslationEngine) -> String {
         let value = translationModels[engine.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return value.isEmpty ? engine.defaultModel : value
@@ -180,39 +227,49 @@ final class Preferences {
         return value.isEmpty ? (engine.compatibleProvider?.baseURL ?? "") : value
     }
 
-    /// Written while the user drags the floating lyrics. Not observed, so a
-    /// drag never feeds back into a re-layout.
+    /// Written while the user drags a card or the desktop lyrics. Not
+    /// observed, so a drag never feeds back into a re-layout.
     @ObservationIgnored
-    var floatingPlacement: FloatingPlacement? {
-        didSet {
-            if let floatingPlacement {
-                save(floatingPlacement, forKey: Keys.floatingPlacement)
-            } else {
-                defaults.removeObject(forKey: Keys.floatingPlacement)
-            }
-        }
+    var placements: [OverlayPlacement] {
+        didSet { save(placements, forKey: Keys.placements) }
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        presentationStyle = defaults.string(forKey: Keys.presentationStyle)
-            .flatMap(PresentationStyle.init(rawValue:)) ?? .automatic
-        displayPreference = Self.load(DisplayPreference.self, from: defaults, key: Keys.displayPreference)
-            ?? .automatic
+        defaultStyle = defaults.string(forKey: Keys.defaultStyle)
+            .flatMap(OverlayStyle.init(rawValue:)) ?? Self.migratedDefaultStyle(defaults)
+        displayRules = Self.load([DisplayStyleRule].self, from: defaults, key: Keys.displayRules) ?? []
         showsOverFullScreenApps = defaults.bool(forKey: Keys.showsOverFullScreenApps)
         islandTrigger = defaults.string(forKey: Keys.islandTrigger)
             .flatMap(IslandTrigger.init(rawValue:)) ?? .hover
-        floatingClickThrough = defaults.bool(forKey: Keys.floatingClickThrough)
-        floatingWidth = defaults.object(forKey: Keys.floatingWidth) as? Double
-            ?? Double(FloatingLayout.defaultWidth)
+        islandSize = defaults.string(forKey: Keys.islandSize)
+            .flatMap(IslandSize.init(rawValue:)) ?? .standard
+        desktopLyricsLocked = defaults.object(forKey: Keys.desktopLyricsLocked) as? Bool
+            ?? defaults.bool(forKey: Keys.legacyClickThrough)
+        desktopLyricsWidth = defaults.object(forKey: Keys.desktopLyricsWidth) as? Double
+            ?? defaults.object(forKey: Keys.legacyFloatingWidth) as? Double
+            ?? LyricsAppearance.defaultWidth
+        appearance = Self.load(LyricsAppearance.self, from: defaults, key: Keys.appearance) ?? LyricsAppearance()
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
-        floatingPlacement = Self.load(FloatingPlacement.self, from: defaults, key: Keys.floatingPlacement)
+        placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
+        translationTarget = defaults.string(forKey: Keys.translationTarget) ?? TranslationTarget.defaultCode
         translationEngine = defaults.string(forKey: Keys.translationEngine)
             .flatMap(TranslationEngine.init(rawValue:)) ?? .system
         translationModels = defaults.dictionary(forKey: Keys.translationModels) as? [String: String] ?? [:]
         translationBaseURLs = defaults.dictionary(forKey: Keys.translationBaseURLs) as? [String: String] ?? [:]
+        translationModelLists = defaults.dictionary(forKey: Keys.translationModelLists) as? [String: [String]] ?? [:]
+        spotifyClientID = defaults.string(forKey: Keys.spotifyClientID) ?? ""
+    }
+
+    /// Carries over the single style from the first 2.0 builds.
+    private static func migratedDefaultStyle(_ defaults: UserDefaults) -> OverlayStyle {
+        switch defaults.string(forKey: Keys.legacyPresentationStyle) {
+        case "hidden": .hidden
+        case "floating": .desktopLyrics
+        default: .island
+        }
     }
 
     private func save<T: Encodable>(_ value: T, forKey key: String) {
@@ -227,18 +284,27 @@ final class Preferences {
     }
 
     private enum Keys {
-        static let presentationStyle = "v2.presentationStyle"
-        static let displayPreference = "v2.displayPreference"
+        static let defaultStyle = "v2.display.defaultStyle"
+        static let displayRules = "v2.display.rules"
+        static let placements = "v2.display.placements"
         static let showsOverFullScreenApps = "v2.showsOverFullScreenApps"
         static let islandTrigger = "v2.islandTrigger"
-        static let floatingClickThrough = "v2.floatingClickThrough"
-        static let floatingWidth = "v2.floatingWidth"
+        static let islandSize = "v2.island.size"
+        static let desktopLyricsLocked = "v2.desktopLyrics.locked"
+        static let desktopLyricsWidth = "v2.desktopLyrics.width"
+        static let appearance = "v2.desktopLyrics.appearance"
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
-        static let floatingPlacement = "v2.floatingPlacement"
         static let translationEnabled = "v2.translation.enabled"
+        static let translationTarget = "v2.translation.target"
         static let translationEngine = "v2.translation.engine"
         static let translationModels = "v2.translation.models"
         static let translationBaseURLs = "v2.translation.baseURLs"
+        static let translationModelLists = "v2.translation.modelLists"
+        static let spotifyClientID = "v2.spotify.clientID"
+        // Read once for migration from the first 2.0 builds.
+        static let legacyPresentationStyle = "v2.presentationStyle"
+        static let legacyClickThrough = "v2.floatingClickThrough"
+        static let legacyFloatingWidth = "v2.floatingWidth"
     }
 }

@@ -1,0 +1,254 @@
+import AppKit
+import CryptoKit
+import LyrisKit
+import Observation
+import Security
+
+/// Optional Spotify sign-in, used only to save songs to Liked Songs.
+///
+/// The user brings their own Client ID (a Development Mode app in the
+/// Spotify Developer Dashboard). The refresh token lives in the keychain;
+/// Spotify ends it six months after sign-in, then the user signs in again.
+/// Playback keeps coming from the local Spotify app either way.
+@MainActor
+@Observable
+final class SpotifyAccount {
+    enum State: Equatable {
+        case signedOut
+        case signingIn
+        case signedIn
+        /// Spotify ended the sign-in (six months passed or access removed).
+        case expired
+        case failed(String)
+    }
+
+    private(set) var state: State
+    /// `nil` while unknown or not applicable.
+    private(set) var isCurrentTrackSaved: Bool?
+    private(set) var isUpdatingSaved = false
+    /// Last problem with the library, shown as a tooltip.
+    private(set) var libraryMessage: String?
+    private(set) var currentURI: String?
+
+    var isSignedIn: Bool { state == .signedIn }
+
+    var canSaveCurrentTrack: Bool {
+        isSignedIn && currentURI.map(SpotifyLibrary.canSave) == true
+    }
+
+    @ObservationIgnored private let preferences: Preferences
+    @ObservationIgnored private let client = URLSessionHTTPClient()
+    @ObservationIgnored private let library = SpotifyLibrary()
+    @ObservationIgnored private var tokens: SpotifyTokens?
+    @ObservationIgnored private var refreshTask: Task<SpotifyTokens, Error>?
+    @ObservationIgnored private var signInTask: Task<Void, Never>?
+    @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var server: LoopbackServer?
+
+    init(preferences: Preferences) {
+        self.preferences = preferences
+        state = KeychainStore.read(.spotify) == nil ? .signedOut : .signedIn
+    }
+
+    private var clientID: String {
+        preferences.spotifyClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: Sign-in
+
+    func signIn() {
+        let clientID = self.clientID
+        guard !clientID.isEmpty else {
+            state = .failed("先填 Client ID")
+            return
+        }
+        cancelSignIn()
+        state = .signingIn
+        let verifier = Self.randomToken(bytes: 64)
+        let challenge = SpotifyAuth.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        let expectedState = Self.randomToken(bytes: 16)
+        let server = LoopbackServer(port: SpotifyAuth.callbackPort)
+        self.server = server
+        let client = self.client
+
+        signInTask = Task {
+            defer { server.stop() }
+            do {
+                try server.start()
+                NSWorkspace.shared.open(SpotifyAuth.authorizationURL(
+                    clientID: clientID,
+                    codeChallenge: challenge,
+                    state: expectedState
+                ))
+                let callback = try await server.waitForCallback(timeout: 300)
+                switch callback {
+                case .success(let code, let returnedState) where returnedState == expectedState:
+                    let response = try await client.send(SpotifyAuth.tokenRequest(
+                        code: code,
+                        codeVerifier: verifier,
+                        clientID: clientID
+                    ))
+                    let tokens = try SpotifyAuth.parseTokens(response.data)
+                    guard KeychainStore.save(tokens.refreshToken, for: .spotify) else {
+                        state = .failed("登录成功，但没能存进钥匙串")
+                        return
+                    }
+                    self.tokens = tokens
+                    state = .signedIn
+                    NSApp.activate(ignoringOtherApps: true)
+                    refreshSavedState()
+                case .failure(let error, _):
+                    state = .failed(error == "access_denied" ? "你在 Spotify 页面上点了取消" : "Spotify 返回：\(error)")
+                default:
+                    state = .failed("登录回传对不上，请再试一次")
+                }
+            } catch is CancellationError {
+                if state == .signingIn { state = .signedOut }
+            } catch LoopbackServer.Failure.portUnavailable {
+                state = .failed("本机端口 \(SpotifyAuth.callbackPort) 被占用，关掉占用它的程序后再试")
+            } catch LoopbackServer.Failure.timedOut {
+                state = .failed("5 分钟内没有完成登录，请再试一次")
+            } catch {
+                state = .failed(Self.message(for: error))
+            }
+        }
+    }
+
+    func cancelSignIn() {
+        signInTask?.cancel()
+        signInTask = nil
+        server?.stop()
+        server = nil
+        if state == .signingIn { state = .signedOut }
+    }
+
+    func signOut() {
+        cancelSignIn()
+        KeychainStore.save("", for: .spotify)
+        tokens = nil
+        refreshTask = nil
+        isCurrentTrackSaved = nil
+        libraryMessage = nil
+        state = .signedOut
+    }
+
+    // MARK: Library
+
+    func trackDidChange(_ track: Track?) {
+        guard track?.id != currentURI else { return }
+        currentURI = track?.id
+        isCurrentTrackSaved = nil
+        libraryMessage = nil
+        refreshSavedState()
+    }
+
+    func refreshSavedState() {
+        checkTask?.cancel()
+        guard isSignedIn, let uri = currentURI, SpotifyLibrary.canSave(uri: uri) else { return }
+        checkTask = Task {
+            do {
+                let saved = try await withAccessToken { token in
+                    try await self.library.isSaved(uri: uri, accessToken: token)
+                }
+                guard !Task.isCancelled, currentURI == uri else { return }
+                isCurrentTrackSaved = saved
+            } catch {
+                guard !Task.isCancelled, currentURI == uri else { return }
+                libraryMessage = Self.message(for: error)
+            }
+        }
+    }
+
+    func toggleCurrentTrackSaved() {
+        guard let uri = currentURI, let saved = isCurrentTrackSaved, !isUpdatingSaved else { return }
+        let target = !saved
+        isUpdatingSaved = true
+        isCurrentTrackSaved = target
+        Task {
+            defer { isUpdatingSaved = false }
+            do {
+                try await withAccessToken { token in
+                    try await self.library.setSaved(target, uri: uri, accessToken: token)
+                }
+                libraryMessage = nil
+            } catch {
+                if currentURI == uri { isCurrentTrackSaved = saved }
+                libraryMessage = Self.message(for: error)
+            }
+        }
+    }
+
+    // MARK: Tokens
+
+    /// Runs `body` with a fresh access token, refreshing once more if
+    /// Spotify rejects the token.
+    private func withAccessToken<T>(_ body: (String) async throws -> T) async throws -> T {
+        let token = try await accessToken(forceRefresh: false)
+        do {
+            return try await body(token)
+        } catch SpotifyError.unauthorized {
+            let retry = try await accessToken(forceRefresh: true)
+            return try await body(retry)
+        }
+    }
+
+    private func accessToken(forceRefresh: Bool) async throws -> String {
+        if !forceRefresh, let tokens, tokens.isFresh() { return tokens.accessToken }
+        // One refresh at a time: Spotify may rotate the refresh token, and a
+        // second request with the old one would be rejected.
+        if let refreshTask { return try await refreshTask.value.accessToken }
+        guard let refreshToken = tokens?.refreshToken ?? KeychainStore.read(.spotify) else {
+            throw SpotifyError.notSignedIn
+        }
+        let clientID = self.clientID
+        let client = self.client
+        let task = Task<SpotifyTokens, Error> {
+            let response = try await client.send(SpotifyAuth.refreshRequest(refreshToken: refreshToken, clientID: clientID))
+            return try SpotifyAuth.parseTokens(response.data, previousRefreshToken: refreshToken)
+        }
+        refreshTask = task
+        defer { refreshTask = nil }
+        do {
+            let fresh = try await task.value
+            tokens = fresh
+            if fresh.refreshToken != refreshToken {
+                KeychainStore.save(fresh.refreshToken, for: .spotify)
+            }
+            return fresh.accessToken
+        } catch SpotifyError.signInExpired {
+            tokens = nil
+            state = .expired
+            throw SpotifyError.signInExpired
+        }
+    }
+
+    // MARK: Helpers
+
+    private static func randomToken(bytes count: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: count)
+        if SecRandomCopyBytes(kSecRandomDefault, count, &bytes) != errSecSuccess {
+            bytes = (0..<count).map { _ in UInt8.random(in: .min ... .max) }
+        }
+        return SpotifyAuth.base64URL(Data(bytes))
+    }
+
+    static func message(for error: Error) -> String {
+        if let spotifyError = error as? SpotifyError {
+            switch spotifyError {
+            case .notSignedIn: return "还没有登录 Spotify"
+            case .signInExpired: return "Spotify 登录已过期，请在设置里重新登录"
+            case .denied(let reason): return "Spotify 拒绝了登录：\(reason)"
+            case .unauthorized: return "Spotify 登录失效了，请重新登录"
+            case .forbidden(let reason):
+                return "Spotify 拒绝了请求（\(reason)）。开发模式的应用要求创建者有 Premium，登录的账号也要在应用的用户名单里。"
+            case .rateLimited: return "请求太频繁，稍后再试"
+            case .server(let status, _): return "Spotify 暂时出错（\(status)）"
+            case .invalidResponse: return "Spotify 返回了看不懂的内容"
+            }
+        }
+        if (error as? URLError)?.code == .notConnectedToInternet {
+            return "没有网络连接"
+        }
+        return error.localizedDescription
+    }
+}

@@ -19,14 +19,12 @@ final class LyricsController {
         case idle
         /// The lyrics already carry a second language.
         case builtIn
-        /// The lyrics are in Chinese already.
+        /// The lyrics are already in the target language.
         case notNeeded
         case translating
         case translated(engine: String)
         case failed(String)
     }
-
-    static let targetLanguage = "zh-Hans"
 
     private(set) var state: State = .idle
     private(set) var track: Track?
@@ -100,6 +98,16 @@ final class LyricsController {
         }
     }
 
+    /// Fixed lyrics for rendering previews.
+    func showPreview(_ document: LyricsDocument, for track: Track) {
+        task?.cancel()
+        translationTask?.cancel()
+        self.track = track
+        original = document
+        state = .loaded(document)
+        translation = .translated(engine: "预览")
+    }
+
     // MARK: Translation
 
     /// Translates the current lyrics again, skipping the stored result.
@@ -116,6 +124,14 @@ final class LyricsController {
         translate(original, for: track, refresh: false)
     }
 
+    /// The target language changed: show the stored translation for the new
+    /// language, or translate again.
+    func targetLanguageChanged() {
+        guard let track, let original else { return }
+        state = .loaded(original)
+        translate(original, for: track, refresh: false)
+    }
+
     private func translate(_ document: LyricsDocument, for track: Track, refresh: Bool) {
         translationTask?.cancel()
         if document.hasTranslation {
@@ -128,7 +144,8 @@ final class LyricsController {
         }
         let language = LanguageDetector.dominantLanguage(of: TranslationPlanner.sample(of: document))
         lyricsLanguage = language
-        if let language, language.hasPrefix("zh") {
+        let target = preferences.translationTarget
+        if TranslationTarget.isSameLanguage(language, as: target) {
             translation = .notNeeded
             return
         }
@@ -144,7 +161,7 @@ final class LyricsController {
                     let translated = try await service.translate(
                         document,
                         for: track,
-                        targetLanguage: Self.targetLanguage,
+                        targetLanguage: target,
                         refresh: refresh
                     )
                     guard !Task.isCancelled, self.track == track, self.original == document else { return }
@@ -193,7 +210,7 @@ final class LyricsController {
         return [(engine.shortName, translator)] + fallback
     }
 
-    private static func translationMessage(for error: Error?) -> String {
+    static func translationMessage(for error: Error?) -> String {
         guard let error else { return "翻译失败" }
         if let translationError = error as? TranslationError {
             switch translationError {

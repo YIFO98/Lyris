@@ -53,7 +53,7 @@ struct SystemTranslator: LyricsTranslator {
             break
         case .supported:
             throw TranslationError.unavailable(
-                "还没下载「\(LanguageDetector.displayName(for: source))→简体中文」翻译语言，到 Lyris 设置 › 翻译 里下载"
+                "还没下载「\(LanguageDetector.displayName(for: source))→\(LanguageDetector.displayName(for: request.targetLanguage))」翻译语言，到 Lyris 设置 › 翻译 里下载"
             )
         case .unsupported:
             throw TranslationError.unavailable("系统翻译不支持\(LanguageDetector.displayName(for: source))")

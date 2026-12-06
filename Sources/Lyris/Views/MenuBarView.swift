@@ -132,8 +132,14 @@ private struct NowPlayingSection: View {
             }
             MenuLyricPreview(model: model)
             PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .accentColor)
-            TransportControls(player: model.player, size: 16, spacing: 30)
-                .frame(maxWidth: .infinity)
+            ZStack {
+                TransportControls(player: model.player, size: 16, spacing: 30)
+                HStack {
+                    Spacer()
+                    LikeButton(model: model, size: 15)
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -202,23 +208,65 @@ private struct PresentationControls: View {
 
     var body: some View {
         @Bindable var preferences = model.preferences
+        let displays = model.displays.displays
         VStack(alignment: .leading, spacing: 8) {
-            Text("屏幕上显示")
+            Text(displays.count > 1 ? "每块屏幕上显示" : "屏幕上显示")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Picker("屏幕上显示", selection: $preferences.presentationStyle) {
-                ForEach(PresentationStyle.allCases) { style in
-                    Text(style.title).tag(style)
+            if displays.count > 1 {
+                ForEach(displays, id: \.id) { display in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(display.name)
+                                .lineLimit(1)
+                            Text(DisplayLabel.tags(for: display))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 8)
+                        Picker(display.name, selection: styleBinding(for: display)) {
+                            ForEach(OverlayStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    .font(.callout)
                 }
+            } else {
+                Picker("屏幕上显示", selection: everywhereBinding) {
+                    ForEach(OverlayStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if preferences.floatingClickThrough, preferences.presentationStyle != .island {
-                Toggle("锁定悬浮歌词（鼠标穿透）", isOn: $preferences.floatingClickThrough)
+            if preferences.desktopLyricsLocked {
+                Toggle("锁定桌面歌词（鼠标穿透）", isOn: $preferences.desktopLyricsLocked)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.callout)
             }
+        }
+    }
+
+    private func styleBinding(for display: DisplayDescriptor) -> Binding<OverlayStyle> {
+        Binding {
+            model.style(for: display)
+        } set: { style in
+            model.setStyle(style, for: display)
+        }
+    }
+
+    /// With one display, the picker sets the default so a display plugged
+    /// in later gets the same style.
+    private var everywhereBinding: Binding<OverlayStyle> {
+        Binding {
+            model.displays.displays.first.map { model.style(for: $0) } ?? model.preferences.defaultStyle
+        } set: { style in
+            model.setStyleEverywhere(style)
         }
     }
 }

@@ -1,0 +1,126 @@
+import AppKit
+import LyrisKit
+import SwiftUI
+
+/// Renders the overlays with sample data to PNG files, so CI can show how
+/// a change looks without Spotify or a real display. Runs only when
+/// `LYRIS_RENDER_PREVIEWS` names an output folder, then quits.
+///
+/// Glass and materials do not render off screen; their backgrounds come
+/// out flat. Layout, type sizes and text fitting are accurate.
+@MainActor
+enum PreviewRenderer {
+    static var outputFolder: URL? {
+        guard let path = ProcessInfo.processInfo.environment["LYRIS_RENDER_PREVIEWS"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    static func render(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = AppModel.shared
+        let track = Track(id: "spotify:track:preview", title: "Morning Light", artist: "Lyris Preview", album: "Sample", duration: 200)
+        let document = LyricsDocument(kind: .synced, lines: [
+            LyricLine(id: 0, time: 1, text: "Morning light is coming through", translation: "晨光正照进来"),
+            LyricLine(id: 1, time: 6, text: "And every word I never said is finally singing back to me tonight", translation: "那些没说出口的话，今晚终于一句句唱回给我听"),
+            LyricLine(id: 2, time: 14, text: "Hold on", translation: "坚持住"),
+        ], source: "Preview")
+        model.player.showPreview(track: track, position: 7, artwork: sampleArtwork())
+        model.lyrics.showPreview(document, for: track)
+
+        let notched = DisplayDescriptor(
+            id: 1, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950), notch: CGSize(width: 185, height: 32),
+            isBuiltIn: true, hasMenuBar: true
+        )
+        let external = DisplayDescriptor(
+            id: 2, name: "External", frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1055), notch: nil,
+            isBuiltIn: false, hasMenuBar: false
+        )
+
+        for size in IslandSize.allCases {
+            for (name, display) in [("notch", notched), ("external", external)] {
+                for expanded in [false, true] where !(expanded && size == .large && name == "external") {
+                    model.preferences.islandSize = size
+                    let state = IslandState()
+                    state.display = display
+                    state.isExpanded = expanded
+                    let frame = IslandLayout.panelFrame(on: display, metrics: size.metrics)
+                    let view = IslandView(model: model, state: state)
+                        .frame(width: frame.width, height: frame.height)
+                        .background(menuBarBackdrop(height: IslandLayout.notchSize(on: display).height))
+                    write(view, size: frame.size, to: folder.appendingPathComponent("island-\(name)-\(size.rawValue)-\(expanded ? "expanded" : "compact").png"))
+                }
+            }
+        }
+        model.preferences.islandSize = .standard
+
+        for hovering in [false, true] {
+            let hover = HoverState()
+            hover.isHovering = hovering
+            let view = CardView(model: model, hover: hover)
+                .frame(width: CardLayout.size.width, height: CardLayout.size.height)
+                .background(wallpaper)
+            write(view, size: CardLayout.size, to: folder.appendingPathComponent("card\(hovering ? "-hover" : "").png"))
+        }
+
+        let saved = model.preferences.appearance
+        var variants: [(String, LyricsAppearance)] = []
+        for background in LyricsAppearance.Background.allCases {
+            var appearance = LyricsAppearance()
+            appearance.background = background
+            variants.append(("desktop-\(background.rawValue)", appearance))
+        }
+        var big = LyricsAppearance()
+        big.fontSize = 44
+        big.karaoke = true
+        big.alignment = .leading
+        variants.append(("desktop-large-karaoke", big))
+        for (name, appearance) in variants {
+            model.preferences.appearance = appearance
+            let size = CGSize(width: LyricsAppearance.defaultWidth, height: appearance.desktopHeight)
+            let view = DesktopLyricsView(model: model, hover: HoverState())
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            write(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+        model.preferences.appearance = saved
+    }
+
+    private static func write<V: View>(_ view: V, size: CGSize, to url: URL) {
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        renderer.scale = 2
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            FileHandle.standardError.write(Data("could not render \(url.lastPathComponent)\n".utf8))
+            return
+        }
+        try? png.write(to: url)
+        print("rendered \(url.lastPathComponent)")
+    }
+
+    private static var wallpaper: some View {
+        LinearGradient(
+            colors: [Color(red: 0.96, green: 0.58, blue: 0.36), Color(red: 0.42, green: 0.36, blue: 0.86)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private static func menuBarBackdrop(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Color(white: 0.92).frame(height: height)
+            Color(red: 0.55, green: 0.62, blue: 0.72)
+        }
+    }
+
+    private static func sampleArtwork() -> Artwork {
+        let image = NSImage(size: NSSize(width: 120, height: 120), flipped: false) { rect in
+            NSGradient(colors: [.systemPink, .systemOrange])?.draw(in: rect, angle: 45)
+            return true
+        }
+        return Artwork(image: image, tint: .systemPink)
+    }
+}

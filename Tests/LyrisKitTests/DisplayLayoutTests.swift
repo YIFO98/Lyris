@@ -27,86 +27,127 @@ final class DisplayLayoutTests: XCTestCase {
         hasMenuBar: false
     )
 
-    func testAutomaticPrefersNotchedDisplay() {
-        let chosen = DisplayResolver.display(for: .automatic, among: [external, builtIn])
-        XCTAssertEqual(chosen?.id, 1)
+    private var displays: [DisplayDescriptor] { [external, builtIn] }
+
+    func testEveryDisplayUsesDefaultWithoutRules() {
+        for display in displays {
+            XCTAssertEqual(
+                DisplayStyleResolver.style(for: display, among: displays, rules: [], defaultStyle: .island),
+                .island
+            )
+        }
     }
 
-    func testAutomaticFallsBackToMenuBarDisplayInClamshell() {
-        let chosen = DisplayResolver.display(for: .automatic, among: [external])
-        XCTAssertEqual(chosen?.id, 2)
+    func testRuleAppliesToItsDisplayOnly() {
+        let rules = DisplayStyleResolver.setting(.desktopLyrics, for: external, among: displays, in: [])
+        XCTAssertEqual(DisplayStyleResolver.style(for: external, among: displays, rules: rules, defaultStyle: .island), .desktopLyrics)
+        XCTAssertEqual(DisplayStyleResolver.style(for: builtIn, among: displays, rules: rules, defaultStyle: .island), .island)
     }
 
-    func testSpecificDisplayByIDThenName() {
-        XCTAssertEqual(
-            DisplayResolver.display(for: .specific(id: 2, name: "LG UltraFine"), among: [external, builtIn])?.id,
-            2
-        )
+    func testRuleFollowsDisplayAfterReconnectWithNewID() {
+        let rules = DisplayStyleResolver.setting(.card, for: external, among: displays, in: [])
         var reconnected = external
         reconnected.id = 9
         XCTAssertEqual(
-            DisplayResolver.display(for: .specific(id: 2, name: "LG UltraFine"), among: [reconnected, builtIn])?.id,
-            9
+            DisplayStyleResolver.style(for: reconnected, among: [reconnected, builtIn], rules: rules, defaultStyle: .island),
+            .card
         )
-        XCTAssertEqual(
-            DisplayResolver.display(for: .specific(id: 7, name: "Gone"), among: [external, builtIn])?.id,
-            1
-        )
+    }
+
+    func testIdenticalMonitorsKeepTheirOwnStyles() {
+        var left = external
+        left.id = 3
+        var right = external
+        right.id = 4
+        right.frame.origin.x = 2560
+        let all = [left, right]
+        var rules = DisplayStyleResolver.setting(.hidden, for: left, among: all, in: [])
+        rules = DisplayStyleResolver.setting(.card, for: right, among: all, in: rules)
+        XCTAssertEqual(DisplayStyleResolver.style(for: left, among: all, rules: rules, defaultStyle: .island), .hidden)
+        XCTAssertEqual(DisplayStyleResolver.style(for: right, among: all, rules: rules, defaultStyle: .island), .card)
+        XCTAssertEqual(rules.count, 2)
+    }
+
+    func testClearingRuleReturnsToDefault() {
+        var rules = DisplayStyleResolver.setting(.card, for: external, among: displays, in: [])
+        rules = DisplayStyleResolver.setting(.hidden, for: external, among: displays, in: rules)
+        XCTAssertEqual(rules.count, 1)
+        rules = DisplayStyleResolver.setting(nil, for: external, among: displays, in: rules)
+        XCTAssertTrue(rules.isEmpty)
     }
 
     func testDisplayContainingRect() {
         let rect = CGRect(x: -400, y: 300, width: 600, height: 100)
-        XCTAssertEqual(DisplayResolver.display(containing: rect, among: [external, builtIn])?.id, 1)
-    }
-
-    func testAutomaticPresentation() {
-        XCTAssertEqual(DisplayResolver.presentation(for: .automatic, on: builtIn), .island)
-        XCTAssertEqual(DisplayResolver.presentation(for: .automatic, on: external), .floating)
-        XCTAssertEqual(DisplayResolver.presentation(for: .island, on: external), .island)
-        XCTAssertEqual(DisplayResolver.presentation(for: .floating, on: nil), .hidden)
+        XCTAssertEqual(DisplayStyleResolver.display(containing: rect, among: displays)?.id, 1)
     }
 
     func testIslandHangsFromNotchedTopEdge() {
-        let compact = IslandLayout.islandRect(on: builtIn, expanded: false)
+        let metrics = IslandMetrics.standard
+        let compact = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: false)
         XCTAssertEqual(compact.maxY, builtIn.frame.maxY)
         XCTAssertEqual(compact.midX, builtIn.frame.midX)
-        XCTAssertEqual(compact.width, 185 + IslandLayout.wingWidth * 2)
-        let panel = IslandLayout.panelFrame(on: builtIn)
-        XCTAssertEqual(panel.maxY, builtIn.frame.maxY)
-        XCTAssertTrue(panel.contains(IslandLayout.islandRect(on: builtIn, expanded: true)))
+        XCTAssertEqual(compact.width, 185 + metrics.wingWidth * 2)
+        XCTAssertEqual(compact.height, 32 + metrics.shelfHeight)
+        for metrics in [IslandMetrics.standard, .large] {
+            let panel = IslandLayout.panelFrame(on: builtIn, metrics: metrics)
+            XCTAssertEqual(panel.maxY, builtIn.frame.maxY)
+            XCTAssertTrue(panel.contains(IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: true)))
+            XCTAssertTrue(panel.contains(IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: false)))
+        }
     }
 
-    func testIslandOnExternalSitsBelowMenuBar() {
-        let compact = IslandLayout.islandRect(on: external, expanded: false)
-        XCTAssertEqual(compact.maxY, external.visibleFrame.maxY - IslandLayout.externalTopGap)
-        XCTAssertEqual(compact.size, IslandLayout.externalCompactSize)
+    func testIslandOnExternalHangsFromTopEdgeWithMenuBarHeight() {
+        let notch = IslandLayout.notchSize(on: external)
+        XCTAssertEqual(notch.height, 25)
+        XCTAssertEqual(notch.width, IslandLayout.virtualNotchWidth)
+        let compact = IslandLayout.islandRect(on: external, metrics: .standard, expanded: false)
+        XCTAssertEqual(compact.maxY, external.frame.maxY)
+        XCTAssertEqual(compact.midX, external.frame.midX)
     }
 
-    func testFloatingDefaultsToPreferredDisplay() {
-        let frame = FloatingLayout.frame(for: nil, displays: [external, builtIn], fallback: builtIn)
-        XCTAssertTrue(builtIn.visibleFrame.contains(frame))
-        XCTAssertEqual(frame.width, FloatingLayout.defaultWidth)
+    func testIslandOnDisplayWithoutMenuBarUsesFallbackHeight() {
+        var secondary = external
+        secondary.visibleFrame = CGRect(x: 0, y: 70, width: 2560, height: 1370)
+        XCTAssertEqual(IslandLayout.notchSize(on: secondary).height, IslandLayout.fallbackMenuBarHeight)
     }
 
-    func testFloatingPlacementRoundTripsAcrossDisplays() {
-        let original = CGRect(x: 1800, y: 900, width: 700, height: FloatingLayout.height)
-        let placement = FloatingLayout.placement(for: original, on: external)
-        let restored = FloatingLayout.frame(for: placement, displays: [builtIn, external], fallback: builtIn)
+    func testCardDefaultsToTopRightCorner() {
+        let size = CGSize(width: 340, height: 150)
+        let frame = FloatingLayout.frame(size: size, placement: nil, on: external, defaultCenter: FloatingLayout.cardDefaultCenter)
+        XCTAssertEqual(frame.maxX, external.visibleFrame.maxX - FloatingLayout.edgeMargin)
+        XCTAssertEqual(frame.maxY, external.visibleFrame.maxY - FloatingLayout.edgeMargin)
+        XCTAssertEqual(frame.size, size)
+    }
+
+    func testPlacementRoundTrips() {
+        let original = CGRect(x: 1800, y: 900, width: 700, height: 110)
+        let placement = FloatingLayout.placement(for: original, style: .desktopLyrics, on: external)
+        let restored = FloatingLayout.frame(size: original.size, placement: placement, on: external, defaultCenter: .zero)
         XCTAssertEqual(restored.midX, original.midX, accuracy: 1)
         XCTAssertEqual(restored.midY, original.midY, accuracy: 1)
-        XCTAssertEqual(restored.width, 700, accuracy: 0.5)
     }
 
-    func testFloatingFallsBackWhenDisplayDisconnects() {
-        let placement = FloatingLayout.placement(
-            for: CGRect(x: 1800, y: 900, width: 700, height: FloatingLayout.height),
-            on: external
-        )
-        let restored = FloatingLayout.frame(for: placement, displays: [builtIn], fallback: builtIn)
-        XCTAssertTrue(builtIn.visibleFrame.contains(restored))
+    func testPlacementsAreKeptPerStyleAndDisplay() {
+        let all = displays
+        let lyricsOnExternal = FloatingLayout.placement(for: CGRect(x: 100, y: 100, width: 600, height: 100), style: .desktopLyrics, on: external)
+        let cardOnExternal = FloatingLayout.placement(for: CGRect(x: 2000, y: 1200, width: 340, height: 150), style: .card, on: external)
+        let lyricsOnBuiltIn = FloatingLayout.placement(for: CGRect(x: -1000, y: 0, width: 600, height: 100), style: .desktopLyrics, on: builtIn)
+        var book: [OverlayPlacement] = []
+        for placement in [lyricsOnExternal, cardOnExternal, lyricsOnBuiltIn] {
+            book = FloatingLayout.storing(placement, among: all, in: book)
+        }
+        XCTAssertEqual(book.count, 3)
+        XCTAssertEqual(FloatingLayout.placement(for: .card, on: external, among: all, in: book), cardOnExternal)
+        XCTAssertEqual(FloatingLayout.placement(for: .desktopLyrics, on: builtIn, among: all, in: book), lyricsOnBuiltIn)
+        XCTAssertNil(FloatingLayout.placement(for: .card, on: builtIn, among: all, in: book))
+
+        let moved = FloatingLayout.placement(for: CGRect(x: 500, y: 500, width: 600, height: 100), style: .desktopLyrics, on: external)
+        book = FloatingLayout.storing(moved, among: all, in: book)
+        XCTAssertEqual(book.count, 3)
+        XCTAssertEqual(FloatingLayout.placement(for: .desktopLyrics, on: external, among: all, in: book), moved)
     }
 
-    func testFloatingWidthClampsToSmallDisplay() {
+    func testFrameClampsToSmallDisplay() {
         let small = DisplayDescriptor(
             id: 5,
             name: "Portrait",
@@ -116,21 +157,19 @@ final class DisplayLayoutTests: XCTestCase {
             isBuiltIn: false,
             hasMenuBar: false
         )
-        let placement = FloatingPlacement(
-            displayID: 5,
-            displayName: "Portrait",
-            relativeCenterX: 0.5,
-            relativeCenterY: 0.5,
-            width: 1200
+        let frame = FloatingLayout.frame(
+            size: CGSize(width: 1200, height: 120),
+            placement: nil,
+            on: small,
+            defaultCenter: FloatingLayout.desktopLyricsDefaultCenter
         )
-        let frame = FloatingLayout.frame(for: placement, displays: [small], fallback: small)
-        XCTAssertLessThanOrEqual(frame.width, 600 - 16)
+        XCTAssertLessThanOrEqual(frame.width, 600 - FloatingLayout.edgeMargin * 2)
         XCTAssertTrue(small.visibleFrame.contains(frame))
     }
 
-    func testPreferenceCodableRoundTrip() throws {
-        let value = DisplayPreference.specific(id: 3, name: "Studio Display")
+    func testRulesCodableRoundTrip() throws {
+        let value = [DisplayStyleRule(displayID: 3, displayName: "Studio Display", style: .card)]
         let data = try JSONEncoder().encode(value)
-        XCTAssertEqual(try JSONDecoder().decode(DisplayPreference.self, from: data), value)
+        XCTAssertEqual(try JSONDecoder().decode([DisplayStyleRule].self, from: data), value)
     }
 }

@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-/// API keys for translation, kept in the login keychain rather than in
-/// preferences or files.
+/// API keys for translation and the Spotify sign-in, kept in the login
+/// keychain rather than in preferences or files.
 enum KeychainStore {
     enum Account: String {
         case claude = "anthropic-api-key"
@@ -10,6 +10,11 @@ enum KeychainStore {
         case qwen = "qwen-api-key"
         case gemini = "gemini-api-key"
         case openAI = "openai-api-key"
+        case spotify = "spotify-refresh-token"
+
+        var label: String {
+            self == .spotify ? "Lyris Spotify 登录" : "Lyris 翻译 API Key"
+        }
     }
 
     private static let service = "com.dyifoo.lyris.translation"
@@ -35,7 +40,7 @@ enum KeychainStore {
         var attributes = baseQuery(account)
         attributes[kSecValueData as String] = Data(trimmed.utf8)
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        attributes[kSecAttrLabel as String] = "Lyris 翻译 API Key"
+        attributes[kSecAttrLabel as String] = account.label
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 

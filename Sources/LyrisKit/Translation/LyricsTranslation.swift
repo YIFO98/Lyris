@@ -145,8 +145,49 @@ public enum LanguageName {
         case "en": "English"
         case "ja": "Japanese"
         case "ko": "Korean"
+        case "fr": "French"
+        case "de": "German"
+        case "es": "Spanish"
         default: code
         }
+    }
+}
+
+/// Languages lyrics can be translated into.
+public struct TranslationTarget: Equatable, Hashable, Sendable, Identifiable {
+    public var code: String
+    /// The language's name in that language, for the picker.
+    public var nativeName: String
+
+    public var id: String { code }
+
+    public static let defaultCode = "zh-Hans"
+
+    public static let all: [TranslationTarget] = [
+        TranslationTarget(code: "zh-Hans", nativeName: "简体中文"),
+        TranslationTarget(code: "zh-Hant", nativeName: "繁體中文"),
+        TranslationTarget(code: "en", nativeName: "English"),
+        TranslationTarget(code: "ja", nativeName: "日本語"),
+        TranslationTarget(code: "ko", nativeName: "한국어"),
+        TranslationTarget(code: "fr", nativeName: "Français"),
+        TranslationTarget(code: "de", nativeName: "Deutsch"),
+        TranslationTarget(code: "es", nativeName: "Español"),
+    ]
+
+    public static func named(_ code: String) -> TranslationTarget {
+        all.first { $0.code == code } ?? TranslationTarget(code: code, nativeName: code)
+    }
+
+    /// True when lyrics detected as `detected` need no translation into
+    /// `target`. Simplified and Traditional Chinese count as the same
+    /// language: readers of one can read the other.
+    public static func isSameLanguage(_ detected: String?, as target: String) -> Bool {
+        guard let detected else { return false }
+        return baseLanguage(detected) == baseLanguage(target)
+    }
+
+    static func baseLanguage(_ code: String) -> String {
+        String(code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
     }
 }
 

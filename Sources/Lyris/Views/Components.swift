@@ -62,6 +62,34 @@ struct TransportControls: View {
     }
 }
 
+// MARK: Like
+
+/// Saves the playing song to Liked Songs. Shown only after signing in to
+/// Spotify in Settings.
+struct LikeButton: View {
+    let model: AppModel
+    var size: CGFloat = 13
+
+    var body: some View {
+        let spotify = model.spotify
+        if spotify.canSaveCurrentTrack {
+            let saved = spotify.isCurrentTrackSaved == true
+            Button {
+                spotify.toggleCurrentTrackSaved()
+            } label: {
+                Label(saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲", systemImage: saved ? "heart.fill" : "heart")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(saved ? AnyShapeStyle(Color.pink) : AnyShapeStyle(.secondary))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .disabled(spotify.isCurrentTrackSaved == nil || spotify.isUpdatingSaved)
+            .help(spotify.libraryMessage ?? (saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲"))
+        }
+    }
+}
+
 // MARK: Progress
 
 /// Elapsed / total time with a draggable bar. Updates only while visible.
@@ -162,35 +190,6 @@ struct EqualizerBars: View {
             .frame(height: 14)
         }
         .accessibilityHidden(true)
-    }
-}
-
-// MARK: Glass
-
-extension View {
-    /// Liquid Glass on macOS 26 and later, system material before that.
-    @ViewBuilder
-    func lyrisGlass(cornerRadius: CGFloat) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        } else {
-            materialBackground(cornerRadius: cornerRadius)
-        }
-        #else
-        materialBackground(cornerRadius: cornerRadius)
-        #endif
-    }
-
-    private func materialBackground(cornerRadius: CGFloat) -> some View {
-        background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
-        )
     }
 }
 

@@ -24,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Menu-bar app: no Dock icon until the lyrics window opens.
         NSApp.setActivationPolicy(.accessory)
+        if let folder = PreviewRenderer.outputFolder {
+            PreviewRenderer.render(to: folder)
+            exit(0)
+        }
         AppModel.shared.start()
     }
 

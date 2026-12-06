@@ -200,6 +200,12 @@ final class PlayerController {
         }
     }
 
+    /// Fixed playing state for rendering previews without Spotify.
+    func showPreview(track: Track, position: TimeInterval, artwork: Artwork?) {
+        update(status: .ready, snapshot: PlayerSnapshot(track: track, state: .playing, position: position))
+        self.artwork = artwork
+    }
+
     private func loadArtwork(_ url: URL?) {
         artworkTask?.cancel()
         guard let url else {

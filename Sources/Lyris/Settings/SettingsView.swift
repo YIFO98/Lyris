@@ -14,6 +14,8 @@ struct SettingsView: View {
                 .tabItem { Label("通用", systemImage: "gearshape") }
             DisplaySettings(model: model)
                 .tabItem { Label("显示", systemImage: "display.2") }
+            DesktopLyricsSettings(model: model)
+                .tabItem { Label("桌面歌词", systemImage: "text.bubble") }
             LyricsSettings(model: model)
                 .tabItem { Label("歌词", systemImage: "quote.bubble") }
             TranslationSettings(model: model)
@@ -21,7 +23,7 @@ struct SettingsView: View {
             AboutSettings()
                 .tabItem { Label("关于", systemImage: "info.circle") }
         }
-        .frame(width: 540, height: 470)
+        .frame(width: 580, height: 580)
     }
 }
 
@@ -69,8 +71,10 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Spotify")
             } footer: {
-                Text("Lyris 通过 macOS 的「自动化」权限读取本机 Spotify 正在播放的歌曲，不需要登录 Spotify 账号，也不联网读取你的账号数据。")
+                Text("歌曲和播放进度通过 macOS 的「自动化」权限从本机 Spotify 读取，不经过网络，所以歌词同步不受下面的登录影响。")
             }
+
+            SpotifyAccountSection(model: model)
         }
         .formStyle(.grouped)
         .onAppear {
@@ -100,7 +104,94 @@ private struct GeneralSettings: View {
     }
 }
 
+/// Optional sign-in for saving songs to Liked Songs.
+private struct SpotifyAccountSection: View {
+    let model: AppModel
+    @State private var showsSteps = false
+    @State private var copied = false
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        let account = model.spotify
+        let hasClientID = !preferences.spotifyClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        Section {
+            LabeledContent("状态") {
+                Text(statusText(account.state))
+                    .foregroundStyle(statusIsError(account.state) ? .red : .secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+            TextField("Client ID", text: $preferences.spotifyClientID, prompt: Text("粘贴你自己的 Client ID"))
+                .disabled(account.isSignedIn || account.state == .signingIn)
+            HStack {
+                switch account.state {
+                case .signedIn:
+                    Button("退出登录") { account.signOut() }
+                case .signingIn:
+                    Button("取消") { account.cancelSignIn() }
+                    ProgressView().controlSize(.small)
+                    Text("在浏览器里完成登录…").foregroundStyle(.secondary)
+                default:
+                    Button(account.state == .expired ? "重新登录 Spotify" : "登录 Spotify") { account.signIn() }
+                        .disabled(!hasClientID)
+                }
+                Spacer()
+                Link("开发者后台", destination: URL(string: "https://developer.spotify.com/dashboard")!)
+            }
+            DisclosureGroup("第一次用：怎么拿 Client ID", isExpanded: $showsSteps) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("1. 点右上方「开发者后台」，用你的 Spotify 账号登录。创建应用的账号需要 Premium。")
+                    Text("2. 点 Create app（创建应用），名字随便填（比如 Lyris）。Redirect URIs 填下面这一行，一字不差；如果要选用到哪些 API，勾 Web API。同意条款后保存。")
+                    HStack {
+                        Text(SpotifyAuth.redirectURI)
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                        Button(copied ? "已复制" : "复制") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(SpotifyAuth.redirectURI, forType: .string)
+                            copied = true
+                        }
+                        .controlSize(.small)
+                    }
+                    Text("3. 在应用页面找到 Client ID，复制粘贴到上面，再点「登录 Spotify」，浏览器里点同意。")
+                    Text("开发模式的应用最多给 5 个账号用，只给自己用不受影响。")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                .padding(.top, 4)
+            }
+        } header: {
+            Text("Spotify 账号（可选）")
+        } footer: {
+            Text("登录后，灵动岛、小卡片、桌面歌词会多一个 ♡，点一下就加进「喜欢的歌曲」。只申请读写歌曲收藏的权限，登录凭证存在钥匙串里。Spotify 规定登录 6 个月后要重新登录一次。")
+        }
+    }
+
+    private func statusText(_ state: SpotifyAccount.State) -> String {
+        switch state {
+        case .signedOut: "没有登录"
+        case .signingIn: "正在登录…"
+        case .signedIn: "已登录，可以收藏歌曲"
+        case .expired: "登录已过期，请重新登录"
+        case .failed(let message): message
+        }
+    }
+
+    private func statusIsError(_ state: SpotifyAccount.State) -> Bool {
+        switch state {
+        case .expired, .failed: true
+        default: false
+        }
+    }
+}
+
 // MARK: - Display
+
+/// A display's own style, or the default.
+private enum StyleChoice: Hashable {
+    case followDefault
+    case style(OverlayStyle)
+}
 
 private struct DisplaySettings: View {
     let model: AppModel
@@ -108,95 +199,102 @@ private struct DisplaySettings: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         let displays = model.displays.displays
-        let current = DisplayResolver.display(for: preferences.displayPreference, among: displays)
 
         Form {
             Section {
-                Picker("显示方式", selection: $preferences.presentationStyle) {
-                    ForEach(PresentationStyle.allCases) { style in
+                ForEach(displays, id: \.id) { display in
+                    Picker(selection: choice(for: display)) {
+                        Text("跟随默认（\(preferences.defaultStyle.title)）").tag(StyleChoice.followDefault)
+                        Divider()
+                        ForEach(OverlayStyle.allCases) { style in
+                            Label(style.title, systemImage: style.symbol).tag(StyleChoice.style(style))
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(display.name)
+                            Text(DisplayLabel.tags(for: display))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Picker("默认样式", selection: $preferences.defaultStyle) {
+                    ForEach(OverlayStyle.allCases) { style in
                         Label(style.title, systemImage: style.symbol).tag(style)
-                    }
-                }
-                Text(preferences.presentationStyle.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                Picker("显示在", selection: displaySelection) {
-                    Text("自动").tag(DisplayPreference.automatic)
-                    Divider()
-                    ForEach(displays, id: \.id) { display in
-                        Text(Self.label(for: display))
-                            .tag(DisplayPreference.specific(id: display.id, name: display.name))
-                    }
-                    if let name = disconnectedDisplayName {
-                        Text("\(name)（未连接）").tag(preferences.displayPreference)
-                    }
-                }
-                if let current {
-                    LabeledContent("现在显示在") {
-                        Text(Self.label(for: current))
                     }
                 }
                 Toggle("在全屏应用上方也显示", isOn: $preferences.showsOverFullScreenApps)
             } header: {
-                Text("显示器")
+                Text("每块屏幕（共 \(displays.count) 块）")
             } footer: {
-                Text("「自动」优先用带刘海的内建屏，其次是内建屏，再其次是有菜单栏的屏幕。指定的显示器断开后会暂时回到自动，重新接上后自动回来。")
+                Text("每块屏幕各显示一份，样式按显示器记住，拔掉再接上会自动恢复。没单独选过的屏幕用默认样式。")
             }
 
-            Section("灵动岛") {
+            Section {
+                ForEach(OverlayStyle.allCases.filter { $0 != .hidden }) { style in
+                    LabeledContent {
+                        Text(style.detail)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    } label: {
+                        Label(style.title, systemImage: style.symbol)
+                    }
+                }
+            } header: {
+                Text("三种样式")
+            }
+
+            Section {
                 Picker("展开方式", selection: $preferences.islandTrigger) {
                     ForEach(IslandTrigger.allCases) { trigger in
                         Text(trigger.title).tag(trigger)
                     }
                 }
                 .pickerStyle(.segmented)
+                Picker("大小", selection: $preferences.islandSize) {
+                    ForEach(IslandSize.allCases) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("灵动岛")
+            } footer: {
+                Text("收起时显示两行：歌词和翻译（没有翻译时是下一句），太长的句子会慢慢滚过去。没有刘海的屏幕上，灵动岛挂在菜单栏正中。")
             }
 
-            Section("悬浮歌词") {
-                Toggle("锁定位置，鼠标可以穿透", isOn: $preferences.floatingClickThrough)
-                LabeledContent("宽度") {
-                    Slider(
-                        value: $preferences.floatingWidth,
-                        in: Double(FloatingLayout.minimumWidth)...Double(FloatingLayout.maximumWidth),
-                        step: 20
-                    )
-                    .frame(width: 220)
-                }
+            Section {
                 LabeledContent("位置") {
-                    Button("放回默认位置") { model.resetFloatingPosition() }
+                    Button("放回右上角") { model.resetPlacements(for: .card) }
                 }
+            } header: {
+                Text("小卡片")
+            } footer: {
+                Text("卡片可以拖到屏幕任意位置，每块屏幕各记各的。背景跟「桌面歌词」里的背景设置一致。")
             }
         }
         .formStyle(.grouped)
     }
 
-    /// The stored preference can carry an old display ID; select the
-    /// connected display it resolves to instead.
-    private var displaySelection: Binding<DisplayPreference> {
+    private func choice(for display: DisplayDescriptor) -> Binding<StyleChoice> {
         Binding {
-            let preference = model.preferences.displayPreference
-            guard case .specific(let id, let name) = preference else { return preference }
-            let displays = model.displays.displays
-            if let match = displays.first(where: { $0.id == id }) ?? displays.first(where: { $0.name == name }) {
-                return .specific(id: match.id, name: match.name)
+            let rule = DisplayStyleResolver.rule(
+                for: display,
+                among: model.displays.displays,
+                rules: model.preferences.displayRules
+            )
+            return rule.map { StyleChoice.style($0.style) } ?? .followDefault
+        } set: { choice in
+            switch choice {
+            case .followDefault: model.setStyle(nil, for: display)
+            case .style(let style): model.setStyle(style, for: display)
             }
-            return preference
-        } set: { newValue in
-            model.preferences.displayPreference = newValue
         }
     }
+}
 
-    /// Name of the chosen display while it is disconnected.
-    private var disconnectedDisplayName: String? {
-        guard case .specific(let id, let name) = model.preferences.displayPreference else { return nil }
-        let connected = model.displays.displays.contains { $0.id == id || $0.name == name }
-        return connected ? nil : name
-    }
-
-    private static func label(for display: DisplayDescriptor) -> String {
+enum DisplayLabel {
+    static func tags(for display: DisplayDescriptor) -> String {
         var tags: [String] = []
         if display.notch != nil {
             tags.append("刘海屏")
@@ -204,9 +302,193 @@ private struct DisplaySettings: View {
             tags.append("内建")
         }
         if display.hasMenuBar { tags.append("主屏") }
-        let size = "\(Int(display.frame.width))×\(Int(display.frame.height))"
-        tags.append(size)
-        return "\(display.name)（\(tags.joined(separator: "，"))）"
+        tags.append("\(Int(display.frame.width))×\(Int(display.frame.height))")
+        return tags.joined(separator: " · ")
+    }
+}
+
+// MARK: - Desktop lyrics
+
+private struct DesktopLyricsSettings: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        let appearance = preferences.appearance
+
+        Form {
+            Section {
+                DesktopLyricsPreview(model: model)
+                    .listRowInsets(EdgeInsets())
+            } footer: {
+                Text("预览会跟着下面的设置实时变化。")
+            }
+
+            Section("背景") {
+                Picker("样式", selection: $preferences.appearance.background) {
+                    ForEach(LyricsAppearance.Background.allCases) { background in
+                        Text(background.title).tag(background)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if appearance.background == .glass && !Self.hasLiquidGlass {
+                    Text("液态玻璃需要 macOS 26，当前系统会用磨砂代替。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if appearance.background != .none {
+                    LabeledContent("不透明度") {
+                        PercentSlider(value: $preferences.appearance.backgroundOpacity, range: 0.1...1)
+                    }
+                    if appearance.background == .glass || appearance.background == .frosted {
+                        LabeledContent(appearance.background == .glass ? "玻璃" : "磨砂程度") {
+                            HStack(spacing: 8) {
+                                Text("通透").font(.caption).foregroundStyle(.secondary)
+                                Slider(value: $preferences.appearance.frost, in: 0...1)
+                                    .frame(width: 160)
+                                Text("磨砂").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Picker("色调", selection: $preferences.appearance.tint) {
+                        ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }
+                    if appearance.tint == .custom {
+                        ColorPicker("色调颜色", selection: colorBinding(\.tintColor), supportsOpacity: false)
+                    }
+                }
+            }
+
+            Section("文字") {
+                LabeledContent("字号") {
+                    HStack {
+                        Slider(value: $preferences.appearance.fontSize, in: LyricsAppearance.fontSizeRange, step: 1)
+                            .frame(width: 200)
+                        Text("\(Int(appearance.fontSize)) pt")
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
+                Picker("颜色", selection: $preferences.appearance.textColor) {
+                    ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                if appearance.textColor == .custom {
+                    ColorPicker("文字颜色", selection: colorBinding(\.customTextColor), supportsOpacity: false)
+                }
+                Picker("第二行", selection: $preferences.appearance.secondLine) {
+                    ForEach(LyricsAppearance.SecondLine.allCases) { line in
+                        Text(line.title).tag(line)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("对齐", selection: $preferences.appearance.alignment) {
+                    ForEach(LyricsAppearance.Alignment.allCases) { alignment in
+                        Text(alignment.title).tag(alignment)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Toggle("文字阴影", isOn: $preferences.appearance.shadow)
+                Toggle("唱到哪亮到哪（卡拉 OK 效果）", isOn: $preferences.appearance.karaoke)
+                Toggle("显示封面", isOn: $preferences.appearance.showsArtwork)
+            }
+
+            Section {
+                LabeledContent("宽度") {
+                    Slider(value: $preferences.desktopLyricsWidth, in: LyricsAppearance.widthRange, step: 20)
+                        .frame(width: 220)
+                }
+                Toggle("锁定位置，鼠标可以穿透", isOn: $preferences.desktopLyricsLocked)
+                HStack {
+                    Button("放回默认位置") { model.resetPlacements(for: .desktopLyrics) }
+                    Button("恢复默认外观") { preferences.appearance = LyricsAppearance() }
+                    Spacer()
+                }
+            } header: {
+                Text("位置")
+            } footer: {
+                Text("在「显示」里把某块屏幕设成「桌面歌词」才会出现。锁定后鼠标点不到它，可以在菜单栏或这里解锁。卡拉 OK 效果按整句时长平均推进，不是逐字时间。")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private static var hasLiquidGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return true }
+        #endif
+        return false
+    }
+
+    private func colorBinding(_ keyPath: WritableKeyPath<LyricsAppearance, RGBAColor>) -> Binding<Color> {
+        Binding {
+            model.preferences.appearance[keyPath: keyPath].color
+        } set: { color in
+            model.preferences.appearance[keyPath: keyPath] = RGBAColor(color)
+        }
+    }
+}
+
+private struct PercentSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        HStack {
+            Slider(value: $value, in: range)
+                .frame(width: 200)
+            Text("\(Int((value * 100).rounded()))%")
+                .monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
+        }
+    }
+}
+
+/// The desktop lyrics over a colorful backdrop, so glass and opacity
+/// changes are visible right away.
+private struct DesktopLyricsPreview: View {
+    let model: AppModel
+
+    var body: some View {
+        let appearance = model.preferences.appearance
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.96, green: 0.58, blue: 0.36),
+                    Color(red: 0.42, green: 0.36, blue: 0.86),
+                    Color(red: 0.12, green: 0.64, blue: 0.62),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(Color.yellow.opacity(0.75))
+                .frame(width: 110, height: 110)
+                .offset(x: -150, y: -24)
+            RoundedRectangle(cornerRadius: 18)
+                .fill(Color.white.opacity(0.85))
+                .frame(width: 140, height: 60)
+                .rotationEffect(.degrees(-12))
+                .offset(x: 170, y: 30)
+            DesktopLyricsContent(
+                appearance: appearance,
+                artwork: model.player.artwork,
+                artworkColor: model.artworkColor,
+                primary: "Every line arrives right on time",
+                secondary: appearance.secondLine == .next ? "Even when the chorus comes around" : "每一句都准时出现",
+                progress: 0.45,
+                lineID: 0
+            )
+            .frame(height: appearance.desktopHeight)
+            .padding(.horizontal, 14)
+        }
+        .frame(height: max(150, appearance.desktopHeight + 44))
+        .clipped()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("桌面歌词预览")
     }
 }
 
@@ -287,6 +569,8 @@ private struct TranslationSettings: View {
 
     @State private var apiKey = ""
     @State private var keyNote: String?
+    @State private var testFailed = false
+    @State private var isTesting = false
     @State private var storedBytes: Int?
 
     var body: some View {
@@ -295,7 +579,12 @@ private struct TranslationSettings: View {
 
         Form {
             Section {
-                Toggle("把外语歌词自动翻译成简体中文", isOn: $preferences.translationEnabled)
+                Toggle("自动翻译外语歌词", isOn: $preferences.translationEnabled)
+                Picker("翻译成", selection: $preferences.translationTarget) {
+                    ForEach(TranslationTarget.all) { target in
+                        Text(target.nativeName).tag(target.code)
+                    }
+                }
                 Picker("翻译方式", selection: $preferences.translationEngine) {
                     ForEach(TranslationEngine.allCases) { engine in
                         Text(engine.title).tag(engine)
@@ -316,14 +605,47 @@ private struct TranslationSettings: View {
                         TextField("接口地址", text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
                     }
                     SecureField("API Key", text: $apiKey)
-                    TextField("模型", text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? "必填" : engine.defaultModel))
                     HStack {
-                        Button("保存 Key") { saveKey(for: engine) }
+                        Button("保存并测试") { saveKey(for: engine, thenTest: true) }
+                        Button("只测试") { test(engine) }
+                            .disabled(isTesting)
                         if let link = Self.consoleLink(for: engine) {
                             Link("去哪拿 Key", destination: link)
                         }
                         Spacer()
-                        if let keyNote { Text(keyNote).foregroundStyle(.secondary) }
+                        if isTesting { ProgressView().controlSize(.small) }
+                    }
+                    if let keyNote {
+                        Text(keyNote)
+                            .font(.callout)
+                            .foregroundStyle(testFailed ? .red : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    LabeledContent("模型") {
+                        HStack(spacing: 6) {
+                            TextField("模型", text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? "必填" : engine.defaultModel))
+                                .labelsHidden()
+                            let models = preferences.translationModelLists[engine.rawValue] ?? []
+                            Menu {
+                                ForEach(models, id: \.self) { name in
+                                    Button {
+                                        modelBinding(for: engine).wrappedValue = name
+                                    } label: {
+                                        if name == preferences.model(for: engine) {
+                                            Label(name, systemImage: "checkmark")
+                                        } else {
+                                            Text(name)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label("从列表选", systemImage: "list.bullet")
+                            }
+                            .menuStyle(.button)
+                            .fixedSize()
+                            .disabled(models.isEmpty)
+                            .help(models.isEmpty ? "先点「保存并测试」拿到可用模型" : "这个 Key 能用的 \(models.count) 个模型")
+                        }
                     }
                 } header: {
                     Text(engine.title)
@@ -353,6 +675,7 @@ private struct TranslationSettings: View {
         .onAppear { loadKey(for: engine) }
         .task { storedBytes = await model.lyrics.store.translationsSize() }
         .onChange(of: preferences.translationEnabled) { _, _ in model.lyrics.translationSettingsChanged() }
+        .onChange(of: preferences.translationTarget) { _, _ in model.lyrics.targetLanguageChanged() }
         .onChange(of: preferences.translationEngine) { _, newEngine in
             loadKey(for: newEngine)
             model.lyrics.translationSettingsChanged()
@@ -366,7 +689,10 @@ private struct TranslationSettings: View {
                 LabeledContent("状态") { Text("可用，离线翻译，不花钱") }
                 #if canImport(Translation)
                 if #available(macOS 15.0, *) {
-                    TranslationDownloadButton(sourceLanguage: model.lyrics.lyricsLanguage ?? "en")
+                    TranslationDownloadButton(
+                        sourceLanguage: model.lyrics.lyricsLanguage ?? "en",
+                        targetLanguage: model.preferences.translationTarget
+                    )
                 }
                 #endif
             } else {
@@ -398,14 +724,53 @@ private struct TranslationSettings: View {
 
     private func loadKey(for engine: TranslationEngine) {
         keyNote = nil
+        testFailed = false
         apiKey = engine.keychainAccount.flatMap(KeychainStore.read) ?? ""
     }
 
-    private func saveKey(for engine: TranslationEngine) {
+    private func saveKey(for engine: TranslationEngine, thenTest: Bool) {
         guard let account = engine.keychainAccount else { return }
         let isEmpty = apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        keyNote = KeychainStore.save(apiKey, for: account) ? (isEmpty ? "已删除" : "已保存") : "保存失败"
+        guard KeychainStore.save(apiKey, for: account) else {
+            keyNote = "保存失败"
+            testFailed = true
+            return
+        }
+        testFailed = false
+        keyNote = isEmpty ? "已删除" : "已保存"
         model.lyrics.translationSettingsChanged()
+        if thenTest, !isEmpty { test(engine) }
+    }
+
+    private func test(_ engine: TranslationEngine) {
+        isTesting = true
+        keyNote = "正在测试…"
+        testFailed = false
+        let key = apiKey
+        Task {
+            let outcome = await ConnectionTest.run(engine: engine, apiKey: key, preferences: model.preferences)
+            isTesting = false
+            guard model.preferences.translationEngine == engine else { return }
+            switch outcome {
+            case .models(let models):
+                model.preferences.translationModelLists[engine.rawValue] = models
+                testFailed = false
+                let current = model.preferences.model(for: engine)
+                if models.isEmpty {
+                    keyNote = "连通了，但列表里没有可用的文字模型，模型名请手动填写。"
+                } else if models.contains(current) {
+                    keyNote = "连通了，可选 \(models.count) 个模型。现在用的是 \(current)。"
+                } else {
+                    keyNote = "连通了，可选 \(models.count) 个模型。现在填的 \(current) 不在列表里，点「从列表选」换一个。"
+                }
+            case .translated(let sample):
+                testFailed = false
+                keyNote = "连通了，试译一句：\(sample)。这家服务不提供模型列表，模型名请手动填写。"
+            case .failed(let message):
+                testFailed = true
+                keyNote = "没连通：\(message)"
+            }
+        }
     }
 
     private static func consoleLink(for engine: TranslationEngine) -> URL? {
@@ -422,7 +787,7 @@ private struct TranslationSettings: View {
         let common = "Key 存在钥匙串里，按用量付费。出错或没网时自动改用系统翻译。接口地址和模型留空就用默认值。"
         switch engine {
         case .claude:
-            return "默认 \(AnthropicTranslator.defaultModel) 译得最好；想省钱可以改成 claude-haiku-5-5。" + common
+            return "默认 \(AnthropicTranslator.defaultModel) 译得最好；想省钱可以从列表里换成 Haiku。" + common
         case .deepSeek:
             return "默认 deepseek-flash，翻译时关掉深度思考，更快更省。" + common
         case .qwen:
@@ -442,15 +807,16 @@ private struct TranslationSettings: View {
 @available(macOS 15.0, *)
 private struct TranslationDownloadButton: View {
     let sourceLanguage: String
+    let targetLanguage: String
     @State private var configuration: TranslationSession.Configuration?
 
     var body: some View {
         LabeledContent("语言包") {
-            Button("下载\(LanguageDetector.displayName(for: sourceLanguage))→简体中文…") {
+            Button("下载\(LanguageDetector.displayName(for: sourceLanguage))→\(LanguageDetector.displayName(for: targetLanguage))…") {
                 if configuration == nil {
                     configuration = TranslationSession.Configuration(
                         source: Locale.Language(identifier: sourceLanguage),
-                        target: Locale.Language(identifier: LyricsController.targetLanguage)
+                        target: Locale.Language(identifier: targetLanguage)
                     )
                 } else {
                     configuration?.invalidate()

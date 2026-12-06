@@ -25,6 +25,7 @@ final class AppModel {
     let player = PlayerController()
     let displays = DisplayMonitor()
     let lyrics: LyricsController
+    let spotify: SpotifyAccount
 
     /// Captured from a SwiftUI scene so AppKit windows can open Settings.
     @ObservationIgnored var openSettingsAction: (() -> Void)?
@@ -48,6 +49,7 @@ final class AppModel {
             userAgent: "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)",
             preferences: preferences
         )
+        spotify = SpotifyAccount(preferences: preferences)
     }
 
     func start() {
@@ -58,6 +60,10 @@ final class AppModel {
         trackChanges { [weak self] in
             guard let self else { return }
             self.lyrics.trackDidChange(self.player.track)
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            self.spotify.trackDidChange(self.player.track)
         }
     }
 
@@ -70,10 +76,37 @@ final class AppModel {
         lyricsWindow?.show()
     }
 
-    /// Puts the floating lyrics back to the default spot on the chosen display.
-    func resetFloatingPosition() {
-        preferences.floatingPlacement = nil
+    /// Puts cards or desktop lyrics back to their default spot on every display.
+    func resetPlacements(for style: OverlayStyle) {
+        preferences.placements.removeAll { $0.style == style }
         overlay?.relayout()
+    }
+
+    // MARK: Displays
+
+    func style(for display: DisplayDescriptor) -> OverlayStyle {
+        DisplayStyleResolver.style(
+            for: display,
+            among: displays.displays,
+            rules: preferences.displayRules,
+            defaultStyle: preferences.defaultStyle
+        )
+    }
+
+    /// `nil` makes the display follow the default style again.
+    func setStyle(_ style: OverlayStyle?, for display: DisplayDescriptor) {
+        preferences.displayRules = DisplayStyleResolver.setting(
+            style,
+            for: display,
+            among: displays.displays,
+            in: preferences.displayRules
+        )
+    }
+
+    /// Same style on every display: sets the default and clears overrides.
+    func setStyleEverywhere(_ style: OverlayStyle) {
+        preferences.defaultStyle = style
+        preferences.displayRules = []
     }
 
     func openSettings() {
@@ -106,6 +139,45 @@ final class AppModel {
             next: index + 1 < lines.count ? lines[index + 1] : nil,
             progress: document.lineProgress(at: position, trackDuration: player.track?.duration ?? 0)
         )
+    }
+
+    /// Seconds the current line lasts, for scrolling long lines in time.
+    func lineDuration(_ moment: LyricMoment) -> TimeInterval {
+        guard let current = moment.current else { return 4 }
+        if let next = moment.next { return max(1, next.time - current.time) }
+        let end = player.track?.duration ?? current.time + 4
+        return max(1, end - current.time)
+    }
+
+    /// What goes under the current line: its translation when there is one
+    /// (and translations are shown), otherwise the next line.
+    func secondLine(_ moment: LyricMoment, preferTranslation: Bool = true) -> String {
+        if preferTranslation, preferences.showsTranslation,
+           let translation = moment.current?.translation, !translation.isEmpty {
+            return translation
+        }
+        if let next = moment.next, !next.isInterlude {
+            return next.text
+        }
+        return ""
+    }
+
+    /// Text for the main line when no synced line is playing.
+    func statusLine() -> String {
+        guard let track = player.track else { return "" }
+        switch lyrics.state {
+        case .loading: return "正在找歌词…"
+        case .notFound: return "\(track.title) · 没有找到歌词"
+        case .failed(let message): return message
+        case .loaded(let document) where document.kind == .instrumental: return "纯音乐 · \(track.title)"
+        case .loaded(let document) where document.kind == .unsynced: return "\(track.title) · 歌词没有时间轴"
+        default: return "\(track.title) · \(track.artist)"
+        }
+    }
+
+    /// Cover tint, brightened to read on dark backgrounds.
+    var artworkColor: Color? {
+        player.artwork.map { Color(nsColor: $0.tint).lifted() }
     }
 
     /// Seeks so that `line` starts now.

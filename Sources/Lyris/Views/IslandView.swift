@@ -2,24 +2,27 @@ import AppKit
 import LyrisKit
 import SwiftUI
 
-/// The island at the top of the screen. On a notched display it grows out
-/// of the camera housing; elsewhere it hangs just below the menu bar.
+/// The island at the top of the screen. It grows out of the camera
+/// housing; on a display without one, a black bar of menu-bar height
+/// stands in for it so the island looks the same on every screen.
 struct IslandView: View {
     let model: AppModel
     let state: IslandState
 
     private var display: DisplayDescriptor? { state.display }
-    private var notchHeight: CGFloat { display?.notch?.height ?? 0 }
+    private var metrics: IslandMetrics { model.preferences.islandSize.metrics }
+    private var notchHeight: CGFloat { display.map { IslandLayout.notchSize(on: $0).height } ?? 0 }
 
     var body: some View {
-        let compact = display.map { IslandLayout.compactSize(on: $0) } ?? .zero
-        let expanded = display.map { IslandLayout.expandedSize(on: $0) } ?? .zero
+        let metrics = metrics
+        let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics) } ?? .zero
+        let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics) } ?? .zero
         let size = state.isExpanded ? expanded : compact
-        let ear: CGFloat = state.hasNotch ? (state.isExpanded ? 14 : 8) : 0
+        let ear: CGFloat = state.isExpanded ? 14 : 8
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                outline(compactHeight: compact.height)
+                IslandShape(earRadius: ear, bottomRadius: state.isExpanded ? 28 : 16)
                     .fill(Color.black)
                     .shadow(color: .black.opacity(state.isExpanded ? 0.4 : 0), radius: 20, y: 10)
                 Group {
@@ -27,7 +30,7 @@ struct IslandView: View {
                         expandedContent
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     } else {
-                        compactContent
+                        compactContent(metrics: metrics)
                             .transition(.opacity)
                     }
                 }
@@ -39,52 +42,27 @@ struct IslandView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: state.isExpanded)
+        .animation(.spring(response: 0.42, dampingFraction: 0.8), value: model.preferences.islandSize)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
     }
 
-    private func outline(compactHeight: CGFloat) -> AnyShape {
-        if state.hasNotch {
-            return AnyShape(IslandShape(
-                earRadius: state.isExpanded ? 14 : 8,
-                bottomRadius: state.isExpanded ? 28 : 12
-            ))
-        }
-        return AnyShape(RoundedRectangle(
-            cornerRadius: state.isExpanded ? 26 : compactHeight / 2,
-            style: .continuous
-        ))
-    }
-
     // MARK: Compact
 
-    @ViewBuilder
-    private var compactContent: some View {
-        Group {
-            if state.hasNotch {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        ArtworkView(artwork: model.player.artwork, size: 20, cornerRadius: 5)
-                            .frame(width: IslandLayout.wingWidth)
-                        Spacer(minLength: 0)
-                        EqualizerBars(isPlaying: model.player.isPlaying, color: tint)
-                            .frame(width: IslandLayout.wingWidth)
-                    }
-                    .frame(height: notchHeight)
-                    CompactLyricLine(model: model)
-                        .padding(.horizontal, 14)
-                        .frame(height: IslandLayout.lyricShelfHeight)
-                        .padding(.bottom, 2)
-                }
-            } else {
-                HStack(spacing: 10) {
-                    ArtworkView(artwork: model.player.artwork, size: 22, cornerRadius: 6)
-                    CompactLyricLine(model: model)
-                    EqualizerBars(isPlaying: model.player.isPlaying, color: tint)
-                }
-                .padding(.horizontal, 7)
-                .padding(.trailing, 6)
+    private func compactContent(metrics: IslandMetrics) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ArtworkView(artwork: model.player.artwork, size: max(16, min(24, notchHeight - 8)), cornerRadius: 5)
+                    .frame(width: metrics.wingWidth)
+                Spacer(minLength: 0)
+                EqualizerBars(isPlaying: model.player.isPlaying, color: model.artworkColor ?? .white)
+                    .frame(width: metrics.wingWidth)
             }
+            .frame(height: notchHeight)
+            CompactLyricLines(model: model, metrics: metrics)
+                .padding(.horizontal, 16)
+                .frame(height: metrics.shelfHeight)
+                .padding(.bottom, 2)
         }
         .contentShape(Rectangle())
         .onTapGesture { state.isExpanded = true }
@@ -113,6 +91,7 @@ struct IslandView: View {
                 TransportControls(player: model.player, size: 14, spacing: 16)
                 Divider().frame(height: 22).overlay(Color.white.opacity(0.15))
                 HStack(spacing: 12) {
+                    LikeButton(model: model, size: 13)
                     Button {
                         model.openLyricsWindow()
                     } label: {
@@ -136,44 +115,49 @@ struct IslandView: View {
         .padding(.horizontal, 22)
         .padding(.bottom, 14)
     }
-
-    private var tint: Color {
-        model.player.artwork.map { Color(nsColor: $0.tint).lifted() } ?? .white
-    }
 }
 
-/// The current line in the compact island, or the song when there is none.
-private struct CompactLyricLine: View {
+/// Lyric and translation (or the next line) under the camera housing.
+/// Long lines scroll instead of shrinking or being cut off.
+private struct CompactLyricLines: View {
     let model: AppModel
+    let metrics: IslandMetrics
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
             let moment = model.moment()
+            let duration = model.lineDuration(moment)
             ZStack {
-                if let line = moment.current, !line.isInterlude {
-                    Text(line.text)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .id(line.id)
-                        .transition(.opacity)
-                } else {
-                    Text(fallbackText(moment))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .id("fallback")
-                        .transition(.opacity)
+                VStack(spacing: 2) {
+                    MarqueeText(
+                        text: primary(moment),
+                        font: .system(size: metrics.primaryFontSize, weight: .semibold),
+                        duration: duration
+                    )
+                    .foregroundStyle(.white.opacity(moment.current == nil ? 0.7 : 1))
+                    let secondary = moment.current == nil ? "" : model.secondLine(moment)
+                    if !secondary.isEmpty {
+                        MarqueeText(
+                            text: secondary,
+                            font: .system(size: metrics.secondaryFontSize, weight: .medium),
+                            duration: duration
+                        )
+                        .foregroundStyle(.white.opacity(0.6))
+                    }
                 }
+                .id(moment.index ?? -1)
+                .transition(.opacity)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeOut(duration: 0.25), value: moment.index)
         }
     }
 
-    private func fallbackText(_ moment: LyricMoment) -> String {
-        if moment.current?.isInterlude == true { return "♪" }
-        guard let track = model.player.track else { return "" }
-        return "\(track.title) · \(track.artist)"
+    private func primary(_ moment: LyricMoment) -> String {
+        if let line = moment.current {
+            return line.isInterlude ? "♪" : line.text
+        }
+        return model.statusLine()
     }
 }
 
@@ -184,18 +168,22 @@ private struct ExpandedLyricLines: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
             let moment = model.moment()
-            let showsTranslation = model.preferences.showsTranslation
+            let duration = model.lineDuration(moment)
             ZStack(alignment: .leading) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(primaryText(moment))
-                        .font(.system(size: 16, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(secondaryText(moment, showsTranslation: showsTranslation))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    MarqueeText(
+                        text: primaryText(moment),
+                        font: .system(size: 17, weight: .semibold),
+                        duration: duration,
+                        alignment: .leading
+                    )
+                    MarqueeText(
+                        text: model.secondLine(moment),
+                        font: .system(size: 13, weight: .medium),
+                        duration: duration,
+                        alignment: .leading
+                    )
+                    .foregroundStyle(.white.opacity(0.55))
                 }
                 .id(moment.index ?? -1)
                 .transition(.opacity.combined(with: .offset(y: 4)))
@@ -208,24 +196,7 @@ private struct ExpandedLyricLines: View {
         if let line = moment.current {
             return line.isInterlude ? "♪" : line.text
         }
-        switch model.lyrics.state {
-        case .loading: return "正在找歌词…"
-        case .notFound: return "没有找到歌词"
-        case .failed(let message): return message
-        case .loaded(let document) where document.kind == .instrumental: return "纯音乐，请欣赏"
-        case .loaded(let document) where document.kind == .unsynced: return "这份歌词没有时间轴，打开歌词窗口查看"
-        default: return model.player.track?.title ?? ""
-        }
-    }
-
-    private func secondaryText(_ moment: LyricMoment, showsTranslation: Bool) -> String {
-        if showsTranslation, let translation = moment.current?.translation, !translation.isEmpty {
-            return translation
-        }
-        if let next = moment.next, !next.isInterlude {
-            return next.text
-        }
-        return ""
+        return model.statusLine()
     }
 }
 

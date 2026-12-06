@@ -36,42 +36,88 @@ public struct DisplayDescriptor: Equatable, Sendable {
     }
 }
 
-/// Which display Lyris should use. Stored in preferences.
-public enum DisplayPreference: Equatable, Hashable, Sendable, Codable {
-    /// Notched display, else the built-in display, else the menu-bar display.
-    case automatic
-    case specific(id: UInt32, name: String)
-}
-
-/// How lyrics are shown on screen.
-public enum PresentationStyle: String, Equatable, Sendable, Codable, CaseIterable {
-    /// Island on a notched display, floating lyrics elsewhere.
-    case automatic
+/// What Lyris shows on one display.
+public enum OverlayStyle: String, Equatable, Hashable, Sendable, Codable, CaseIterable {
+    /// Grows out of the camera housing; on a display without one it hangs
+    /// from the top edge the same way.
     case island
-    case floating
+    /// A small now-playing card in a corner.
+    case card
+    /// A large lyric bar with adjustable glass.
+    case desktopLyrics
     case hidden
 }
 
-public enum ResolvedPresentation: Equatable, Sendable {
-    case island
-    case floating
-    case hidden
+/// A style the user picked for one display.
+public struct DisplayStyleRule: Equatable, Sendable, Codable {
+    public var displayID: UInt32
+    public var displayName: String
+    public var style: OverlayStyle
+
+    public init(displayID: UInt32, displayName: String, style: OverlayStyle) {
+        self.displayID = displayID
+        self.displayName = displayName
+        self.style = style
+    }
 }
 
-public enum DisplayResolver {
-    public static func display(
-        for preference: DisplayPreference,
-        among displays: [DisplayDescriptor]
-    ) -> DisplayDescriptor? {
-        if case .specific(let id, let name) = preference {
-            if let match = displays.first(where: { $0.id == id }) { return match }
-            // Display IDs can change after a reconnect; the name is stable.
-            if let match = displays.first(where: { $0.name == name }) { return match }
+/// Finds the entry saved for a display. Display IDs can change after a
+/// reconnect, so an entry whose ID is no longer connected is matched by
+/// name instead. Two identical monitors keep their own entries as long as
+/// their IDs are stable.
+public enum DisplayMatcher {
+    public static func index<Entry>(
+        for display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        in entries: [Entry],
+        id: (Entry) -> UInt32,
+        name: (Entry) -> String
+    ) -> Int? {
+        if let exact = entries.firstIndex(where: { id($0) == display.id }) {
+            return exact
         }
-        return displays.first(where: { $0.notch != nil })
-            ?? displays.first(where: \.isBuiltIn)
-            ?? displays.first(where: \.hasMenuBar)
-            ?? displays.first
+        let connected = Set(displays.map(\.id))
+        return entries.firstIndex { entry in
+            !connected.contains(id(entry)) && name(entry) == display.name
+        }
+    }
+}
+
+public enum DisplayStyleResolver {
+    public static func style(
+        for display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        rules: [DisplayStyleRule],
+        defaultStyle: OverlayStyle
+    ) -> OverlayStyle {
+        rule(for: display, among: displays, rules: rules)?.style ?? defaultStyle
+    }
+
+    public static func rule(
+        for display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        rules: [DisplayStyleRule]
+    ) -> DisplayStyleRule? {
+        DisplayMatcher.index(for: display, among: displays, in: rules, id: \.displayID, name: \.displayName)
+            .map { rules[$0] }
+    }
+
+    /// `rules` with `display` set to `style`. `nil` makes the display follow
+    /// the default again.
+    public static func setting(
+        _ style: OverlayStyle?,
+        for display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        in rules: [DisplayStyleRule]
+    ) -> [DisplayStyleRule] {
+        var rules = rules
+        if let index = DisplayMatcher.index(for: display, among: displays, in: rules, id: \.displayID, name: \.displayName) {
+            rules.remove(at: index)
+        }
+        if let style {
+            rules.append(DisplayStyleRule(displayID: display.id, displayName: display.name, style: style))
+        }
+        return rules
     }
 
     /// The display that shows most of `rect`.
@@ -90,19 +136,27 @@ public enum DisplayResolver {
         }
         return best?.display
     }
+}
 
-    public static func presentation(
-        for style: PresentationStyle,
-        on display: DisplayDescriptor?
-    ) -> ResolvedPresentation {
-        guard let display else { return .hidden }
-        switch style {
-        case .automatic: return display.notch != nil ? .island : .floating
-        case .island: return .island
-        case .floating: return .floating
-        case .hidden: return .hidden
-        }
+/// Island size. The compact island shows two lines (lyric and translation)
+/// under the camera housing; `large` uses bigger type and a wider body.
+public struct IslandMetrics: Equatable, Sendable {
+    /// Width added on each side of the camera housing.
+    public var wingWidth: CGFloat
+    /// Height of the two-line lyric area under the camera housing.
+    public var shelfHeight: CGFloat
+    public var primaryFontSize: CGFloat
+    public var secondaryFontSize: CGFloat
+
+    public init(wingWidth: CGFloat, shelfHeight: CGFloat, primaryFontSize: CGFloat, secondaryFontSize: CGFloat) {
+        self.wingWidth = wingWidth
+        self.shelfHeight = shelfHeight
+        self.primaryFontSize = primaryFontSize
+        self.secondaryFontSize = secondaryFontSize
     }
+
+    public static let standard = IslandMetrics(wingWidth: 72, shelfHeight: 46, primaryFontSize: 14, secondaryFontSize: 11.5)
+    public static let large = IslandMetrics(wingWidth: 110, shelfHeight: 56, primaryFontSize: 17, secondaryFontSize: 13.5)
 }
 
 /// Geometry of the island at the top of a display.
@@ -111,48 +165,53 @@ public enum DisplayResolver {
 /// while it morphs; the SwiftUI content animates inside it. Hover and click
 /// handling use `islandRect`, the area actually drawn.
 public enum IslandLayout {
-    /// Width added on each side of the camera housing in the compact state.
-    /// Kept narrow: the wings cover menu-bar space next to the notch.
-    public static let wingWidth: CGFloat = 44
-    /// Height of the lyric line shown under the camera housing.
-    public static let lyricShelfHeight: CGFloat = 26
-    /// Compact island on a display without a camera housing.
-    public static let externalCompactSize = CGSize(width: 360, height: 34)
-    /// Gap between the menu bar and an island on a display without a notch.
-    public static let externalTopGap: CGFloat = 6
-    public static let expandedWidth: CGFloat = 540
+    /// Width of the black top bar on a display without a camera housing.
+    public static let virtualNotchWidth: CGFloat = 180
+    /// Menu bar height used when a display shows no menu bar.
+    public static let fallbackMenuBarHeight: CGFloat = 24
+    public static let expandedWidth: CGFloat = 560
     /// Height of the expanded content below the camera housing.
-    public static let expandedBodyHeight: CGFloat = 164
+    public static let expandedBodyHeight: CGFloat = 168
     /// Transparent room around the expanded island for its shadow.
     public static let shadowMargin: CGFloat = 28
 
-    public static func compactSize(on display: DisplayDescriptor) -> CGSize {
-        guard let notch = display.notch else { return externalCompactSize }
+    /// The camera housing, or a stand-in of menu-bar height on displays
+    /// without one, so the island looks the same everywhere.
+    public static func notchSize(on display: DisplayDescriptor) -> CGSize {
+        if let notch = display.notch { return notch }
+        let menuBar = display.frame.maxY - display.visibleFrame.maxY
         return CGSize(
-            width: notch.width + wingWidth * 2,
-            height: notch.height + lyricShelfHeight
+            width: virtualNotchWidth,
+            height: menuBar >= 18 ? menuBar : fallbackMenuBarHeight
         )
     }
 
-    public static func expandedSize(on display: DisplayDescriptor) -> CGSize {
-        let notch = display.notch ?? .zero
+    public static func compactSize(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGSize {
+        let notch = notchSize(on: display)
         return CGSize(
-            width: max(expandedWidth, notch.width + wingWidth * 2 + 40),
+            width: notch.width + metrics.wingWidth * 2,
+            height: notch.height + metrics.shelfHeight
+        )
+    }
+
+    public static func expandedSize(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGSize {
+        let notch = notchSize(on: display)
+        return CGSize(
+            width: max(expandedWidth, compactSize(on: display, metrics: metrics).width + 40),
             height: notch.height + expandedBodyHeight
         )
     }
 
     /// Top edge the island hangs from.
     public static func topEdge(on display: DisplayDescriptor) -> CGFloat {
-        display.notch != nil
-            ? display.frame.maxY
-            : display.visibleFrame.maxY - externalTopGap
+        display.frame.maxY
     }
 
-    public static func panelFrame(on display: DisplayDescriptor) -> CGRect {
-        let expanded = expandedSize(on: display)
-        let width = expanded.width + shadowMargin * 2
-        let height = expanded.height + shadowMargin
+    public static func panelFrame(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGRect {
+        let expanded = expandedSize(on: display, metrics: metrics)
+        let compact = compactSize(on: display, metrics: metrics)
+        let width = max(expanded.width, compact.width) + shadowMargin * 2
+        let height = max(expanded.height, compact.height) + shadowMargin
         return CGRect(
             x: (display.frame.midX - width / 2).rounded(),
             y: (topEdge(on: display) - height).rounded(),
@@ -162,8 +221,8 @@ public enum IslandLayout {
     }
 
     /// Screen area covered by the island in the given state.
-    public static func islandRect(on display: DisplayDescriptor, expanded: Bool) -> CGRect {
-        let size = expanded ? expandedSize(on: display) : compactSize(on: display)
+    public static func islandRect(on display: DisplayDescriptor, metrics: IslandMetrics, expanded: Bool) -> CGRect {
+        let size = expanded ? expandedSize(on: display, metrics: metrics) : compactSize(on: display, metrics: metrics)
         return CGRect(
             x: display.frame.midX - size.width / 2,
             y: topEdge(on: display) - size.height,
@@ -173,89 +232,102 @@ public enum IslandLayout {
     }
 }
 
-/// Where the user left the floating lyrics, per display.
-public struct FloatingPlacement: Equatable, Sendable, Codable {
+/// Where the user left a card or the desktop lyrics on one display.
+public struct OverlayPlacement: Equatable, Sendable, Codable {
+    public var style: OverlayStyle
     public var displayID: UInt32
     public var displayName: String
     /// Panel center relative to the display's visible frame, 0...1, so the
     /// position survives resolution and Dock changes.
     public var relativeCenterX: Double
     public var relativeCenterY: Double
-    public var width: Double
 
-    public init(
-        displayID: UInt32,
-        displayName: String,
-        relativeCenterX: Double,
-        relativeCenterY: Double,
-        width: Double
-    ) {
+    public init(style: OverlayStyle, displayID: UInt32, displayName: String, relativeCenterX: Double, relativeCenterY: Double) {
+        self.style = style
         self.displayID = displayID
         self.displayName = displayName
         self.relativeCenterX = relativeCenterX
         self.relativeCenterY = relativeCenterY
-        self.width = width
     }
 }
 
 public enum FloatingLayout {
-    public static let height: CGFloat = 108
-    public static let defaultWidth: CGFloat = 660
-    public static let minimumWidth: CGFloat = 400
-    public static let maximumWidth: CGFloat = 1_400
-    /// Default spot: centered, a little above the Dock.
-    public static let defaultRelativeCenterY: Double = 0.14
-    static let edgeMargin: CGFloat = 8
+    /// Default spot for the desktop lyrics: centered, a little above the Dock.
+    public static let desktopLyricsDefaultCenter = CGPoint(x: 0.5, y: 0.14)
+    /// Default spot for the card: top-right corner, below the menu bar.
+    public static let cardDefaultCenter = CGPoint(x: 1, y: 1)
+    public static let edgeMargin: CGFloat = 12
 
-    /// Frame for the floating lyrics. Uses the saved placement when its
-    /// display is still connected, otherwise the default spot on `fallback`.
+    public static func defaultCenter(for style: OverlayStyle) -> CGPoint {
+        style == .card ? cardDefaultCenter : desktopLyricsDefaultCenter
+    }
+
+    /// Frame of `size` on `display`, at the saved placement or the default
+    /// spot, kept fully inside the visible frame.
     public static func frame(
-        for placement: FloatingPlacement?,
-        displays: [DisplayDescriptor],
-        fallback: DisplayDescriptor,
-        preferredWidth: CGFloat? = nil
+        size: CGSize,
+        placement: OverlayPlacement?,
+        on display: DisplayDescriptor,
+        defaultCenter: CGPoint
     ) -> CGRect {
-        var display = fallback
-        var width = preferredWidth ?? defaultWidth
-        var relativeX = 0.5
-        var relativeY = defaultRelativeCenterY
-        if let placement,
-           let saved = displays.first(where: { $0.id == placement.displayID })
-                ?? displays.first(where: { $0.name == placement.displayName }) {
-            display = saved
-            width = preferredWidth ?? CGFloat(placement.width)
-            relativeX = placement.relativeCenterX
-            relativeY = placement.relativeCenterY
-        }
         let visible = display.visibleFrame
-        let clampedWidth = min(
-            max(width, minimumWidth),
-            min(maximumWidth, visible.width - edgeMargin * 2)
-        )
-        let centerX = visible.minX + CGFloat(min(max(relativeX, 0), 1)) * visible.width
-        let centerY = visible.minY + CGFloat(min(max(relativeY, 0), 1)) * visible.height
-        var rect = CGRect(
-            x: centerX - clampedWidth / 2,
-            y: centerY - height / 2,
-            width: clampedWidth,
-            height: height
-        )
+        let width = min(size.width, visible.width - edgeMargin * 2)
+        let height = min(size.height, visible.height - edgeMargin * 2)
+        let relativeX = placement?.relativeCenterX ?? Double(defaultCenter.x)
+        let relativeY = placement?.relativeCenterY ?? Double(defaultCenter.y)
+        let centerX = visible.minX + CGFloat(clamp(relativeX)) * visible.width
+        let centerY = visible.minY + CGFloat(clamp(relativeY)) * visible.height
+        var rect = CGRect(x: centerX - width / 2, y: centerY - height / 2, width: width, height: height)
         rect.origin.x = min(max(rect.minX, visible.minX + edgeMargin), visible.maxX - edgeMargin - rect.width)
         rect.origin.y = min(max(rect.minY, visible.minY + edgeMargin), visible.maxY - edgeMargin - rect.height)
         return rect.integral
     }
 
     /// Placement that reproduces `frame` on `display`.
-    public static func placement(for frame: CGRect, on display: DisplayDescriptor) -> FloatingPlacement {
+    public static func placement(for frame: CGRect, style: OverlayStyle, on display: DisplayDescriptor) -> OverlayPlacement {
         let visible = display.visibleFrame
         let relativeX = visible.width > 0 ? Double((frame.midX - visible.minX) / visible.width) : 0.5
-        let relativeY = visible.height > 0 ? Double((frame.midY - visible.minY) / visible.height) : defaultRelativeCenterY
-        return FloatingPlacement(
+        let relativeY = visible.height > 0 ? Double((frame.midY - visible.minY) / visible.height) : 0.5
+        return OverlayPlacement(
+            style: style,
             displayID: display.id,
             displayName: display.name,
-            relativeCenterX: min(max(relativeX, 0), 1),
-            relativeCenterY: min(max(relativeY, 0), 1),
-            width: Double(frame.width)
+            relativeCenterX: clamp(relativeX),
+            relativeCenterY: clamp(relativeY)
         )
+    }
+
+    public static func placement(
+        for style: OverlayStyle,
+        on display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        in placements: [OverlayPlacement]
+    ) -> OverlayPlacement? {
+        let candidates = placements.filter { $0.style == style }
+        return DisplayMatcher.index(for: display, among: displays, in: candidates, id: \.displayID, name: \.displayName)
+            .map { candidates[$0] }
+    }
+
+    /// `placements` with the entry for the same style and display replaced.
+    public static func storing(
+        _ placement: OverlayPlacement,
+        among displays: [DisplayDescriptor],
+        in placements: [OverlayPlacement]
+    ) -> [OverlayPlacement] {
+        var others = placements.filter { $0.style != placement.style }
+        var same = placements.filter { $0.style == placement.style }
+        if let display = displays.first(where: { $0.id == placement.displayID }),
+           let index = DisplayMatcher.index(for: display, among: displays, in: same, id: \.displayID, name: \.displayName) {
+            same.remove(at: index)
+        } else {
+            same.removeAll { $0.displayID == placement.displayID }
+        }
+        same.append(placement)
+        others.append(contentsOf: same)
+        return others
+    }
+
+    private static func clamp(_ value: Double) -> Double {
+        min(max(value, 0), 1)
     }
 }

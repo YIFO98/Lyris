@@ -164,8 +164,14 @@ private struct NowPlayingColumn: View {
             if model.player.track != nil {
                 PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .white)
                     .frame(width: 260)
-                TransportControls(player: model.player, size: 22, spacing: 40)
-                    .frame(width: 260)
+                ZStack {
+                    TransportControls(player: model.player, size: 22, spacing: 40)
+                    HStack {
+                        Spacer()
+                        LikeButton(model: model, size: 17)
+                    }
+                }
+                .frame(width: 260)
             }
             Spacer(minLength: 0)
             LyricsToolbar(model: model)
