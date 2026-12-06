@@ -6,6 +6,9 @@ import Security
 enum KeychainStore {
     enum Account: String {
         case claude = "anthropic-api-key"
+        case deepSeek = "deepseek-api-key"
+        case qwen = "qwen-api-key"
+        case gemini = "gemini-api-key"
         case openAI = "openai-api-key"
     }
 

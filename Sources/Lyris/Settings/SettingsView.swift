@@ -285,13 +285,13 @@ private struct LyricsSettings: View {
 private struct TranslationSettings: View {
     let model: AppModel
 
-    @State private var claudeKey = ""
-    @State private var openAIKey = ""
+    @State private var apiKey = ""
     @State private var keyNote: String?
     @State private var storedBytes: Int?
 
     var body: some View {
         @Bindable var preferences = model.preferences
+        let engine = preferences.translationEngine
 
         Form {
             Section {
@@ -308,38 +308,27 @@ private struct TranslationSettings: View {
                 Text("一拿到歌词就整首一起翻，译文挂在原句的时间上，跟着歌词一起走。中文歌和自带翻译的歌词不再翻。翻过的歌存在本地，再听不重复翻。")
             }
 
-            switch preferences.translationEngine {
-            case .system:
+            if engine == .system {
                 systemSection
-            case .claude:
+            } else {
                 Section {
-                    SecureField("API Key", text: $claudeKey, prompt: Text("sk-ant-…"))
-                    TextField("模型", text: $preferences.claudeModel, prompt: Text(AnthropicTranslator.defaultModel))
+                    if engine.compatibleProvider != nil {
+                        TextField("接口地址", text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
+                    }
+                    SecureField("API Key", text: $apiKey)
+                    TextField("模型", text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? "必填" : engine.defaultModel))
                     HStack {
-                        Button("保存 Key") { save(claudeKey, for: .claude) }
-                        Link("打开 Claude Console", destination: URL(string: "https://platform.claude.com/")!)
+                        Button("保存 Key") { saveKey(for: engine) }
+                        if let link = Self.consoleLink(for: engine) {
+                            Link("去哪拿 Key", destination: link)
+                        }
                         Spacer()
                         if let keyNote { Text(keyNote).foregroundStyle(.secondary) }
                     }
                 } header: {
-                    Text("Claude")
+                    Text(engine.title)
                 } footer: {
-                    Text("Key 存在钥匙串里，按用量付费。默认模型 \(AnthropicTranslator.defaultModel) 译得最好；想省钱可以改成 claude-haiku-5-5。出错或没网时自动改用系统翻译。")
-                }
-            case .openAI:
-                Section {
-                    TextField("接口地址", text: $preferences.openAIBaseURL, prompt: Text(OpenAICompatibleTranslator.defaultBaseURL))
-                    SecureField("API Key", text: $openAIKey)
-                    TextField("模型", text: $preferences.openAIModel, prompt: Text("必填，填服务商给的模型名"))
-                    HStack {
-                        Button("保存 Key") { save(openAIKey, for: .openAI) }
-                        Spacer()
-                        if let keyNote { Text(keyNote).foregroundStyle(.secondary) }
-                    }
-                } header: {
-                    Text("OpenAI 兼容接口")
-                } footer: {
-                    Text("OpenAI 或兼容它的服务都可以，填对应的接口地址。Key 存在钥匙串里，按用量付费。出错或没网时自动改用系统翻译。")
+                    Text(Self.footer(for: engine))
                 }
             }
 
@@ -361,14 +350,11 @@ private struct TranslationSettings: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            claudeKey = KeychainStore.read(.claude) ?? ""
-            openAIKey = KeychainStore.read(.openAI) ?? ""
-        }
+        .onAppear { loadKey(for: engine) }
         .task { storedBytes = await model.lyrics.store.translationsSize() }
         .onChange(of: preferences.translationEnabled) { _, _ in model.lyrics.translationSettingsChanged() }
-        .onChange(of: preferences.translationEngine) { _, _ in
-            keyNote = nil
+        .onChange(of: preferences.translationEngine) { _, newEngine in
+            loadKey(for: newEngine)
             model.lyrics.translationSettingsChanged()
         }
     }
@@ -384,7 +370,7 @@ private struct TranslationSettings: View {
                 }
                 #endif
             } else {
-                Text("系统翻译需要 macOS 26 或更新版本。当前系统可以改用 Claude 或 OpenAI 兼容 API。")
+                Text("系统翻译需要 macOS 26 或更新版本。当前系统可以改用上面任意一种 API。")
                     .foregroundStyle(.secondary)
             }
         } header: {
@@ -394,11 +380,60 @@ private struct TranslationSettings: View {
         }
     }
 
-    private func save(_ key: String, for account: KeychainStore.Account) {
-        keyNote = KeychainStore.save(key, for: account)
-            ? (key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "已删除" : "已保存")
-            : "保存失败"
+    private func modelBinding(for engine: TranslationEngine) -> Binding<String> {
+        Binding {
+            model.preferences.translationModels[engine.rawValue] ?? ""
+        } set: { value in
+            model.preferences.translationModels[engine.rawValue] = value
+        }
+    }
+
+    private func baseURLBinding(for engine: TranslationEngine) -> Binding<String> {
+        Binding {
+            model.preferences.translationBaseURLs[engine.rawValue] ?? ""
+        } set: { value in
+            model.preferences.translationBaseURLs[engine.rawValue] = value
+        }
+    }
+
+    private func loadKey(for engine: TranslationEngine) {
+        keyNote = nil
+        apiKey = engine.keychainAccount.flatMap(KeychainStore.read) ?? ""
+    }
+
+    private func saveKey(for engine: TranslationEngine) {
+        guard let account = engine.keychainAccount else { return }
+        let isEmpty = apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        keyNote = KeychainStore.save(apiKey, for: account) ? (isEmpty ? "已删除" : "已保存") : "保存失败"
         model.lyrics.translationSettingsChanged()
+    }
+
+    private static func consoleLink(for engine: TranslationEngine) -> URL? {
+        switch engine {
+        case .claude: URL(string: "https://platform.claude.com/")
+        case .deepSeek: URL(string: "https://platform.deepseek.com/api_keys")
+        case .qwen: URL(string: "https://www.alibabacloud.com/help/en/model-studio/get-api-key")
+        case .gemini: URL(string: "https://aistudio.google.com/apikey")
+        case .system, .openAI: nil
+        }
+    }
+
+    private static func footer(for engine: TranslationEngine) -> String {
+        let common = "Key 存在钥匙串里，按用量付费。出错或没网时自动改用系统翻译。接口地址和模型留空就用默认值。"
+        switch engine {
+        case .claude:
+            return "默认 \(AnthropicTranslator.defaultModel) 译得最好；想省钱可以改成 claude-haiku-5-5。" + common
+        case .deepSeek:
+            return "默认 deepseek-flash，翻译时关掉深度思考，更快更省。" + common
+        case .qwen:
+            return "默认地址是国际站（新加坡）。中国站的 Key 请把地址改成 \(CompatibleProvider.qwenChinaBaseURL)。默认模型 qwen-plus，翻译时关掉思考。" + common
+        case .gemini:
+            return "用 Google AI Studio 的 Key。默认 gemini-3.8-flash，思考强度设为低。" + common
+        case .openAI:
+            return "OpenAI 或任何兼容它的服务，填对应的接口地址和模型名。" + common
+        case .system:
+            return ""
+        }
     }
 }
 

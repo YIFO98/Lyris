@@ -190,3 +190,72 @@ private func assertThrows(
         XCTAssertEqual(error as? TranslationError, expected, file: file, line: line)
     }
 }
+
+private final class SequenceHTTPClient: HTTPClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var responses: [HTTPResponse]
+    private var _bodies: [[String: Any]] = []
+
+    init(_ responses: [(Int, String)]) {
+        self.responses = responses.map { HTTPResponse(status: $0.0, data: Data($0.1.utf8)) }
+    }
+
+    var bodies: [[String: Any]] { lock.withLock { _bodies } }
+
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let body = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        return lock.withLock {
+            _bodies.append(body)
+            return responses.isEmpty ? HTTPResponse(status: 500, data: Data()) : responses.removeFirst()
+        }
+    }
+}
+
+final class CompatibleProviderTests: XCTestCase {
+    private let request = TranslationRequest(lines: ["Hello"], title: "S", artist: "A", targetLanguage: "zh-Hans")
+    private let answer = #"{"choices":[{"finish_reason":"stop","message":{"content":"{\"translations\":[\"你好\"]}"}}]}"#
+
+    func testPresetsSetJSONModeAndTurnReasoningDown() throws {
+        let deepSeek = OpenAICompatibleTranslator(apiKey: "k", model: "", provider: .deepSeek)
+            .requestBody(for: request)
+        XCTAssertEqual(deepSeek["model"] as? String, "deepseek-flash")
+        XCTAssertEqual((deepSeek["response_format"] as? [String: Any])?["type"] as? String, "json_object")
+        XCTAssertEqual((deepSeek["thinking"] as? [String: Any])?["type"] as? String, "disabled")
+
+        let qwen = OpenAICompatibleTranslator(apiKey: "k", model: "", provider: .qwen).requestBody(for: request)
+        XCTAssertEqual(qwen["enable_thinking"] as? Bool, false)
+
+        let gemini = OpenAICompatibleTranslator(apiKey: "k", model: "", provider: .gemini).requestBody(for: request)
+        XCTAssertEqual(gemini["model"] as? String, "gemini-3.8-flash")
+        XCTAssertEqual((gemini["response_format"] as? [String: Any])?["type"] as? String, "json_schema")
+        XCTAssertEqual(gemini["reasoning_effort"] as? String, "low")
+    }
+
+    func testPresetBaseURLIsUsedWhenFieldIsEmpty() async throws {
+        let client = RecordingHTTPClient(json: answer)
+        _ = try await OpenAICompatibleTranslator(apiKey: "k", model: "", baseURL: "", provider: .gemini, client: client)
+            .translate(request)
+        XCTAssertEqual(
+            client.requests.first?.url.absoluteString,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        )
+    }
+
+    func testBadRequestRetriesWithPlainJSON() async throws {
+        let client = SequenceHTTPClient([(400, #"{"error":{"message":"unknown field"}}"#), (200, answer)])
+        let result = try await OpenAICompatibleTranslator(apiKey: "k", model: "", provider: .gemini, client: client)
+            .translate(request)
+        XCTAssertEqual(result, ["你好"])
+        XCTAssertEqual(client.bodies.count, 2)
+        XCTAssertNil(client.bodies[1]["reasoning_effort"])
+        XCTAssertEqual((client.bodies[1]["response_format"] as? [String: Any])?["type"] as? String, "json_object")
+    }
+
+    func testBlankContentIsRetriedOnce() async throws {
+        let blank = #"{"choices":[{"finish_reason":"stop","message":{"content":"  "}}]}"#
+        let client = SequenceHTTPClient([(200, blank), (200, answer)])
+        let result = try await OpenAICompatibleTranslator(apiKey: "k", model: "", provider: .deepSeek, client: client)
+            .translate(request)
+        XCTAssertEqual(result, ["你好"])
+    }
+}

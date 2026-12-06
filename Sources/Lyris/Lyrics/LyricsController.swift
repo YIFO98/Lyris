@@ -173,22 +173,24 @@ final class LyricsController {
     private func translators(sourceLanguage: String) -> [(String, LyricsTranslator)] {
         let system: (String, LyricsTranslator) = ("系统翻译", SystemTranslator(sourceLanguage: sourceLanguage))
         let fallback = SystemTranslator.isSupported ? [system] : []
-        switch preferences.translationEngine {
-        case .system:
-            return [system]
-        case .claude:
-            guard let key = KeychainStore.read(.claude) else { return [system] }
-            let claude = AnthropicTranslator(apiKey: key, model: preferences.claudeModel)
-            return [("Claude", claude)] + fallback
-        case .openAI:
-            guard let key = KeychainStore.read(.openAI) else { return [system] }
-            let openAI = OpenAICompatibleTranslator(
-                apiKey: key,
-                model: preferences.openAIModel,
-                baseURL: preferences.openAIBaseURL
-            )
-            return [("OpenAI 兼容接口", openAI)] + fallback
+        let engine = preferences.translationEngine
+        guard let account = engine.keychainAccount else { return [system] }
+        guard let key = KeychainStore.read(account) else {
+            // Say that the key is missing, then still try system translation.
+            return [(engine.shortName, MissingKeyTranslator())] + fallback
         }
+        let translator: LyricsTranslator
+        if let provider = engine.compatibleProvider {
+            translator = OpenAICompatibleTranslator(
+                apiKey: key,
+                model: preferences.model(for: engine),
+                baseURL: preferences.baseURL(for: engine),
+                provider: provider
+            )
+        } else {
+            translator = AnthropicTranslator(apiKey: key, model: preferences.model(for: engine))
+        }
+        return [(engine.shortName, translator)] + fallback
     }
 
     private static func translationMessage(for error: Error?) -> String {
@@ -300,5 +302,14 @@ final class LyricsController {
             return "没有网络连接"
         }
         return error.localizedDescription
+    }
+}
+
+/// Stands in for an API engine whose key has not been saved yet.
+private struct MissingKeyTranslator: LyricsTranslator {
+    var cacheIdentity: String { "missing-key" }
+
+    func translate(_ request: TranslationRequest) async throws -> [String] {
+        throw TranslationError.missingAPIKey
     }
 }

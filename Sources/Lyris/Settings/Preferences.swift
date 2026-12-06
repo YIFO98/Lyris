@@ -19,6 +19,9 @@ enum IslandTrigger: String, CaseIterable, Identifiable {
 enum TranslationEngine: String, CaseIterable, Identifiable {
     case system
     case claude
+    case deepSeek
+    case qwen
+    case gemini
     case openAI
 
     var id: Self { self }
@@ -26,8 +29,50 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .system: "系统翻译（免费）"
-        case .claude: "Claude API"
-        case .openAI: "OpenAI 兼容 API"
+        case .claude: "Claude"
+        case .deepSeek: "DeepSeek"
+        case .qwen: "通义千问"
+        case .gemini: "Gemini"
+        case .openAI: "其他 OpenAI 兼容接口"
+        }
+    }
+
+    /// Short name for status lines.
+    var shortName: String {
+        switch self {
+        case .system: "系统翻译"
+        case .openAI: "OpenAI 兼容接口"
+        default: title
+        }
+    }
+
+    /// Settings for engines that use the OpenAI Chat Completions format.
+    var compatibleProvider: CompatibleProvider? {
+        switch self {
+        case .system, .claude: nil
+        case .deepSeek: .deepSeek
+        case .qwen: .qwen
+        case .gemini: .gemini
+        case .openAI: .custom
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .system: ""
+        case .claude: AnthropicTranslator.defaultModel
+        default: compatibleProvider?.defaultModel ?? ""
+        }
+    }
+
+    var keychainAccount: KeychainStore.Account? {
+        switch self {
+        case .system: nil
+        case .claude: .claude
+        case .deepSeek: .deepSeek
+        case .qwen: .qwen
+        case .gemini: .gemini
+        case .openAI: .openAI
         }
     }
 }
@@ -114,16 +159,25 @@ final class Preferences {
         didSet { defaults.set(translationEngine.rawValue, forKey: Keys.translationEngine) }
     }
 
-    var claudeModel: String {
-        didSet { defaults.set(claudeModel, forKey: Keys.claudeModel) }
+    /// Model chosen per engine, keyed by `TranslationEngine.rawValue`.
+    /// Missing entries use the engine's default.
+    var translationModels: [String: String] {
+        didSet { defaults.set(translationModels, forKey: Keys.translationModels) }
     }
 
-    var openAIBaseURL: String {
-        didSet { defaults.set(openAIBaseURL, forKey: Keys.openAIBaseURL) }
+    /// API address per engine, for regions and self-hosted gateways.
+    var translationBaseURLs: [String: String] {
+        didSet { defaults.set(translationBaseURLs, forKey: Keys.translationBaseURLs) }
     }
 
-    var openAIModel: String {
-        didSet { defaults.set(openAIModel, forKey: Keys.openAIModel) }
+    func model(for engine: TranslationEngine) -> String {
+        let value = translationModels[engine.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? engine.defaultModel : value
+    }
+
+    func baseURL(for engine: TranslationEngine) -> String {
+        let value = translationBaseURLs[engine.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? (engine.compatibleProvider?.baseURL ?? "") : value
     }
 
     /// Written while the user drags the floating lyrics. Not observed, so a
@@ -157,9 +211,8 @@ final class Preferences {
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
         translationEngine = defaults.string(forKey: Keys.translationEngine)
             .flatMap(TranslationEngine.init(rawValue:)) ?? .system
-        claudeModel = defaults.string(forKey: Keys.claudeModel) ?? AnthropicTranslator.defaultModel
-        openAIBaseURL = defaults.string(forKey: Keys.openAIBaseURL) ?? OpenAICompatibleTranslator.defaultBaseURL
-        openAIModel = defaults.string(forKey: Keys.openAIModel) ?? ""
+        translationModels = defaults.dictionary(forKey: Keys.translationModels) as? [String: String] ?? [:]
+        translationBaseURLs = defaults.dictionary(forKey: Keys.translationBaseURLs) as? [String: String] ?? [:]
     }
 
     private func save<T: Encodable>(_ value: T, forKey key: String) {
@@ -185,8 +238,7 @@ final class Preferences {
         static let floatingPlacement = "v2.floatingPlacement"
         static let translationEnabled = "v2.translation.enabled"
         static let translationEngine = "v2.translation.engine"
-        static let claudeModel = "v2.translation.claudeModel"
-        static let openAIBaseURL = "v2.translation.openAIBaseURL"
-        static let openAIModel = "v2.translation.openAIModel"
+        static let translationModels = "v2.translation.models"
+        static let translationBaseURLs = "v2.translation.baseURLs"
     }
 }

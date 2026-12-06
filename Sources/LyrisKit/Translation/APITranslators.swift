@@ -116,27 +116,108 @@ public struct AnthropicTranslator: LyricsTranslator {
     }
 }
 
+/// Settings for one service that speaks the OpenAI Chat Completions
+/// format. Each service accepts a different JSON mode and turns its
+/// reasoning off in its own way.
+public struct CompatibleProvider: Equatable, Sendable {
+    public enum JSONMode: Equatable, Sendable {
+        /// `response_format: json_schema` with the answer schema.
+        case jsonSchema
+        /// `response_format: json_object`; the prompt names the shape.
+        case jsonObject
+    }
+
+    /// Request fields that keep translation fast: lyrics need no reasoning.
+    public enum Reasoning: Equatable, Sendable {
+        case unchanged
+        /// DeepSeek: `thinking: {type: disabled}`.
+        case deepSeekDisabled
+        /// Qwen on Model Studio: `enable_thinking: false`.
+        case qwenDisabled
+        /// Gemini and OpenAI: `reasoning_effort: low`.
+        case lowEffort
+    }
+
+    public var name: String
+    public var baseURL: String
+    public var defaultModel: String
+    public var jsonMode: JSONMode
+    public var reasoning: Reasoning
+
+    public init(name: String, baseURL: String, defaultModel: String, jsonMode: JSONMode, reasoning: Reasoning) {
+        self.name = name
+        self.baseURL = baseURL
+        self.defaultModel = defaultModel
+        self.jsonMode = jsonMode
+        self.reasoning = reasoning
+    }
+
+    /// https://api-docs.deepseek.com (checked 2026-12-06)
+    public static let deepSeek = CompatibleProvider(
+        name: "DeepSeek",
+        baseURL: "https://api.deepseek.com",
+        defaultModel: "deepseek-flash",
+        jsonMode: .jsonObject,
+        reasoning: .deepSeekDisabled
+    )
+
+    /// Alibaba Cloud Model Studio, international (Singapore) legacy domain,
+    /// which still works for keys from that region (checked 2026-12-06).
+    public static let qwen = CompatibleProvider(
+        name: "通义千问",
+        baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        defaultModel: "qwen-plus",
+        jsonMode: .jsonObject,
+        reasoning: .qwenDisabled
+    )
+
+    /// Mainland China (Beijing) Model Studio keys use this domain.
+    public static let qwenChinaBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    /// https://ai.google.dev/gemini-api/docs/openai (updated 2026-10-26)
+    public static let gemini = CompatibleProvider(
+        name: "Gemini",
+        baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+        defaultModel: "gemini-3.8-flash",
+        jsonMode: .jsonSchema,
+        reasoning: .lowEffort
+    )
+
+    /// Any other compatible service; the user fills in address and model.
+    public static let custom = CompatibleProvider(
+        name: "OpenAI 兼容接口",
+        baseURL: "https://api.openai.com/v1",
+        defaultModel: "",
+        jsonMode: .jsonObject,
+        reasoning: .unchanged
+    )
+}
+
 /// Any service that speaks the OpenAI Chat Completions format.
 public struct OpenAICompatibleTranslator: LyricsTranslator {
-    public static let defaultBaseURL = "https://api.openai.com/v1"
+    public static let defaultBaseURL = CompatibleProvider.custom.baseURL
 
     private let client: HTTPClient
     private let apiKey: String
     private let model: String
     private let baseURL: String
+    private let provider: CompatibleProvider
 
     public init(
         apiKey: String,
         model: String,
         baseURL: String = OpenAICompatibleTranslator.defaultBaseURL,
+        provider: CompatibleProvider = .custom,
         client: HTTPClient = URLSessionHTTPClient()
     ) {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.model = model.isEmpty ? provider.defaultModel : model
         var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty { base = Self.defaultBaseURL }
+        if base.isEmpty { base = provider.baseURL }
         while base.hasSuffix("/") { base.removeLast() }
         self.baseURL = base
+        self.provider = provider
         self.client = client
     }
 
@@ -148,7 +229,21 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         guard let url = URL(string: baseURL + "/chat/completions") else {
             throw TranslationError.unavailable("接口地址不正确")
         }
-        let body = try JSONSerialization.data(withJSONObject: requestBody(for: request))
+        do {
+            return try await send(request, to: url, relaxed: false)
+        } catch TranslationError.server(let status, _) where status == 400 {
+            // A model that rejects the schema or the reasoning switch gets
+            // a plain JSON request instead; the prompt asks for JSON too.
+            return try await send(request, to: url, relaxed: true)
+        } catch TranslationError.invalidResponse {
+            // DeepSeek documents that JSON mode can return blank content
+            // now and then; one retry usually fixes it.
+            return try await send(request, to: url, relaxed: false)
+        }
+    }
+
+    private func send(_ request: TranslationRequest, to url: URL, relaxed: Bool) async throws -> [String] {
+        let body = try JSONSerialization.data(withJSONObject: requestBody(for: request, relaxed: relaxed))
         let response = try await client.send(HTTPRequest(
             url: url,
             method: "POST",
@@ -163,15 +258,36 @@ public struct OpenAICompatibleTranslator: LyricsTranslator {
         return try Self.parse(response.data)
     }
 
-    func requestBody(for request: TranslationRequest) -> [String: Any] {
-        [
+    /// `relaxed` drops the schema and reasoning fields for services that
+    /// reject them.
+    func requestBody(for request: TranslationRequest, relaxed: Bool = false) -> [String: Any] {
+        var body: [String: Any] = [
             "model": model,
             "messages": [
                 ["role": "system", "content": TranslationPrompt.system(targetLanguage: request.targetLanguage)],
                 ["role": "user", "content": TranslationPrompt.user(request)],
             ],
-            "response_format": ["type": "json_object"],
         ]
+        if relaxed {
+            body["response_format"] = ["type": "json_object"]
+            return body
+        }
+        switch provider.jsonMode {
+        case .jsonSchema:
+            body["response_format"] = [
+                "type": "json_schema",
+                "json_schema": ["name": "lyrics_translation", "strict": true, "schema": TranslationPrompt.schema],
+            ]
+        case .jsonObject:
+            body["response_format"] = ["type": "json_object"]
+        }
+        switch provider.reasoning {
+        case .unchanged: break
+        case .deepSeekDisabled: body["thinking"] = ["type": "disabled"]
+        case .qwenDisabled: body["enable_thinking"] = false
+        case .lowEffort: body["reasoning_effort"] = "low"
+        }
+        return body
     }
 
     static func parse(_ data: Data) throws -> [String] {
