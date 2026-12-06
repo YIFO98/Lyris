@@ -225,10 +225,10 @@ struct ImmersiveNowPlaying: View {
                 .shadow(color: .black.opacity(0.45), radius: coverSize * 0.1, y: coverSize * 0.04)
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.player.track?.title ?? "没有在播放")
-                    .font(.system(size: metrics.title * 0.62, weight: .semibold))
+                    .font(.system(size: metrics.title * 0.78, weight: .semibold))
                     .lineLimit(2)
                 Text(model.player.track?.artist ?? "在 Spotify 里播放一首歌")
-                    .font(.system(size: metrics.title * 0.45))
+                    .font(.system(size: metrics.title * 0.55))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

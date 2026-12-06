@@ -421,16 +421,15 @@ struct ExplanationCard: View {
                 }
                 .font(.system(size: 14))
             case .done(let text, let source):
-                ScrollView {
-                    Text(text)
-                        .font(.system(size: 15))
-                        .lineSpacing(4)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxHeight: 150)
-                .scrollIndicators(.automatic)
+                // Two to five sentences: plain text, no scroll view, so the
+                // card is as tall as the answer.
+                Text(text)
+                    .font(.system(size: 15))
+                    .lineSpacing(4)
+                    .lineLimit(12)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(source)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
