@@ -26,6 +26,16 @@ struct SettingsView: View {
                 .tabItem { Label("关于", systemImage: "info.circle") }
         }
         .frame(width: 580, height: 580)
+        .settingsTheme(model: model)
+    }
+
+    /// Pages drawn for the CI previews, by file name.
+    static func previewPages(model: AppModel) -> [(String, AnyView)] {
+        [
+            ("general", AnyView(GeneralSettings(model: model))),
+            ("translation", AnyView(TranslationSettings(model: model))),
+            ("about", AnyView(AboutSettings())),
+        ]
     }
 }
 
@@ -81,7 +91,7 @@ private struct GeneralSettings: View {
 
             SpotifyAccountSection(model: model)
         }
-        .formStyle(.grouped)
+        .settingsPage()
         .onAppear {
             launchAtLogin = LaunchAtLogin.isEnabled
             needsApproval = LaunchAtLogin.needsApproval
@@ -425,7 +435,7 @@ private struct DisplaySettings: View {
                 )
             }
         }
-        .formStyle(.grouped)
+        .settingsPage()
     }
 
     private var cardTintBinding: Binding<Color> {
@@ -594,7 +604,7 @@ private struct DesktopLyricsSettings: View {
                 )
             }
         }
-        .formStyle(.grouped)
+        .settingsPage()
     }
 
     private static var hasLiquidGlass: Bool {
@@ -741,7 +751,7 @@ private struct LyricsSettings: View {
                 )
             }
         }
-        .formStyle(.grouped)
+        .settingsPage()
         .task { await refreshCacheSize() }
     }
 
@@ -835,7 +845,7 @@ private struct TranslationSettings: View {
             archiveSection
             usageSection
         }
-        .formStyle(.grouped)
+        .settingsPage()
         .onAppear { loadKey(for: engine) }
         .task { await refreshArchiveStats() }
         .onChange(of: preferences.translationEnabled) { _, _ in model.lyrics.translationSettingsChanged() }

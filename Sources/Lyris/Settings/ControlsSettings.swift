@@ -81,7 +81,7 @@ struct ControlsSettings: View {
                 )
             }
         }
-        .formStyle(.grouped)
+        .settingsPage()
     }
 
     /// Menu names as they read in Shortcuts on macOS 27.

@@ -96,6 +96,33 @@ final class ArchiveSafetyTests: XCTestCase {
 }
 
 final class SameFileTests: XCTestCase {
+    /// The round 5 loss: an archive file named from the lower-case key is
+    /// renamed to the real spelling when the song plays. On a Mac's disk
+    /// the two names are one file, and the translation must survive.
+    func testRenamingOnlyTheCaseKeepsTheTranslation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LyricsStore(rootDirectory: directory)
+        await store.storeTranslations(
+            ["Hello": "你好"],
+            lyricsKey: "hello|adele|295",
+            identity: "openai:https://api.deepseek.com|deepseek-flash",
+            targetLanguage: "zh-Hans",
+            fingerprint: "f"
+        )
+        let archived = await store.archivedTranslations(
+            lyricsKey: "hello|adele|295", targetLanguage: "zh-Hans", fingerprint: "f", title: "Hello", artist: "Adele"
+        )
+        XCTAssertEqual(archived.first?.translations, ["Hello": "你好"])
+        let folder = LyricsStore.defaultTranslationDirectory(in: directory)
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".json") }
+        XCTAssertEqual(files.count, 1, "the file is still there: \(files)")
+        let fresh = await LyricsStore(rootDirectory: directory).archivedTranslations(
+            lyricsKey: "hello|adele|295", targetLanguage: "zh-Hans", fingerprint: "f"
+        )
+        XCTAssertEqual(fresh.first?.translations, ["Hello": "你好"])
+    }
+
     func testTwoNamesForOneFileAreRecognized() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -105,9 +132,11 @@ final class SameFileTests: XCTestCase {
         let other = directory.appendingPathComponent("other.json")
         try Data("{}".utf8).write(to: lower)
         try Data("{}".utf8).write(to: other)
-        // A hard link stands in for a case-insensitive disk, where both
-        // spellings open the same file.
-        try FileManager.default.linkItem(at: lower, to: upper)
+        // On a case-insensitive disk (a Mac's default) both spellings
+        // already open the same file; elsewhere a hard link stands in.
+        if !FileManager.default.fileExists(atPath: upper.path) {
+            try FileManager.default.linkItem(at: lower, to: upper)
+        }
         let store = LyricsStore(rootDirectory: directory)
         let same = await store.isSameFile(lower, upper)
         let different = await store.isSameFile(lower, other)

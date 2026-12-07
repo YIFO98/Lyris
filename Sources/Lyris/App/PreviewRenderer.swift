@@ -219,6 +219,56 @@ enum PreviewRenderer {
 
         renderPopup(to: folder)
         renderBrand(to: folder)
+        renderSettings(to: folder)
+    }
+
+    /// Settings pages over the cover gradient, with nothing playing too.
+    /// Forms only draw in a real window, so these come from a hidden one
+    /// instead of ImageRenderer; the tab bar is not included.
+    static func renderSettings(to folder: URL) {
+        let model = AppModel.shared
+        let size = CGSize(width: 580, height: 540)
+        let artwork = model.player.artwork
+        for playing in [true, false] {
+            if !playing {
+                model.player.showPreview(track: model.player.track ?? Track(id: "spotify:track:none", title: "", artist: "", album: "", duration: 1), position: 0, artwork: nil)
+            }
+            for (name, page) in SettingsView.previewPages(model: model) where playing || name == "general" {
+                let view = page
+                    .frame(width: size.width, height: size.height)
+                    .scrollContentBackground(.hidden)
+                    .tint(BrandBackdrop.coral)
+                    .environment(\.colorScheme, .dark)
+                    .background(SettingsBackdrop(model: model))
+                snapshot(view, size: size, to: folder.appendingPathComponent("settings-\(name)\(playing ? "" : "-idle").png"))
+            }
+        }
+        if let track = model.player.track {
+            model.player.showPreview(track: track, position: 7, artwork: artwork)
+        }
+    }
+
+    /// Draws a view the way it shows in a window, for controls that
+    /// ImageRenderer leaves blank.
+    private static func snapshot<V: View>(_ view: V, size: CGSize, to url: URL) {
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hosting
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFront(nil)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        defer { window.orderOut(nil) }
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+            FileHandle.standardError.write(Data("could not snapshot \(url.lastPathComponent)\n".utf8))
+            return
+        }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: url)
+        print("rendered \(url.lastPathComponent)")
     }
 
     /// The app icon as macOS loads it from the bundle, at Dock, Finder and
