@@ -95,11 +95,6 @@ struct IslandView: View {
                 HStack(spacing: 12) {
                     LikeButton(model: model, size: 13)
                     PlaylistMenu(model: model, size: 13)
-                    Button {
-                        model.openLyricsWindow()
-                    } label: {
-                        Label("打开歌词窗口", systemImage: "quote.bubble")
-                    }
                     StyleSwitchMenu(current: .island, size: 13)
                     Button {
                         model.openSettings()
@@ -138,7 +133,7 @@ private struct CompactLyricLines: View {
                 VStack(spacing: 2) {
                     MarqueeText(
                         text: primary,
-                        font: .system(size: metrics.primaryFontSize, weight: .semibold),
+                        font: LyricFont.font(family: model.preferences.lyricFontName, size: metrics.primaryFontSize, weight: .semibold),
                         duration: duration,
                         sweep: model.sweep(moment)
                     )
@@ -146,7 +141,7 @@ private struct CompactLyricLines: View {
                     if !secondary.isEmpty {
                         MarqueeText(
                             text: secondary,
-                            font: .system(size: metrics.secondaryFontSize, weight: .medium),
+                            font: LyricFont.font(family: model.preferences.lyricFontName, size: metrics.secondaryFontSize, weight: .medium),
                             duration: duration
                         )
                         .foregroundStyle(.white.opacity(0.6))
@@ -179,18 +174,19 @@ private struct ExpandedLyricLines: View {
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             let duration = model.lineDuration(moment)
+            let fontName = model.preferences.lyricFontName
             ZStack(alignment: .leading) {
                 VStack(alignment: .leading, spacing: 3) {
                     MarqueeText(
                         text: primaryText(moment),
-                        font: .system(size: 17, weight: .semibold),
+                        font: LyricFont.font(family: fontName, size: 17, weight: .semibold),
                         duration: duration,
                         alignment: .leading,
                         sweep: model.sweep(moment)
                     )
                     MarqueeText(
                         text: model.secondLine(moment),
-                        font: .system(size: 13, weight: .medium),
+                        font: LyricFont.font(family: fontName, size: 13, weight: .medium),
                         duration: duration,
                         alignment: .leading
                     )

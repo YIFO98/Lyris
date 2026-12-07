@@ -2,18 +2,13 @@ import AppKit
 import LyrisKit
 import SwiftUI
 
-/// The status-item icon. It is always alive, so it also hands the SwiftUI
-/// settings action to AppKit code.
+/// The status-item icon.
 struct MenuBarLabel: View {
     let model: AppModel
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Image(nsImage: MenuBarGlyph.image)
             .accessibilityLabel("Lyris")
-            .onAppear {
-                model.openSettingsAction = { openSettings() }
-            }
     }
 }
 
@@ -40,6 +35,7 @@ struct MenuBarView: View {
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()
+        .background(PopoverFocusClearer())
     }
 
     private var footer: some View {
@@ -289,7 +285,7 @@ private struct MenuLyricPreview: View {
                     if model.preferences.showsTranslation,
                        let translation = moment.current?.translation, !translation.isEmpty {
                         Text(translation)
-                            .font(.callout)
+                            .font(LyricFont.font(family: model.preferences.lyricFontName, size: 12, weight: .regular))
                             .foregroundStyle(.secondary)
                     }
                     line(moment.next, style: .upcoming)
@@ -320,7 +316,11 @@ private struct MenuLyricPreview: View {
                 ? model.sweep(model.moment())
                 : nil
             SweepText.make(line.isInterlude ? "♪" : line.text, progress: sweep)
-                .font(style == .current ? .body.weight(.semibold) : .callout)
+                .font(LyricFont.font(
+                    family: model.preferences.lyricFontName,
+                    size: style == .current ? 13 : 12,
+                    weight: style == .current ? .semibold : .regular
+                ))
                 .foregroundStyle(style == .current ? .primary : .tertiary)
                 .id(line.id)
                 .transition(.opacity)
@@ -550,6 +550,24 @@ enum SystemSettings {
     static func openAutomation() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
             NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+/// Prevents AppKit from auto-focusing the first menu button inside the
+/// menu-bar popover (which draws a blue focus ring on the playlist icon).
+private struct PopoverFocusClearer: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in
+            view?.window?.makeFirstResponder(nil)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { [weak nsView] in
+            nsView?.window?.makeFirstResponder(nil)
         }
     }
 }

@@ -25,11 +25,13 @@ struct DesktopLyricsView: View {
                 secondary: secondary(moment, appearance: appearance),
                 sweep: model.sweep(moment),
                 lineID: moment.index ?? -1,
-                isLyric: moment.current.map { !$0.isInterlude } ?? false
+                isLyric: moment.current.map { !$0.isInterlude } ?? false,
+                trackInfo: trackInfo,
+                fontName: model.preferences.lyricFontName
             )
         }
         .background { grabArea(appearance) }
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: controlsAlignment) {
             if hover.isHovering {
                 controls
                     .transition(.opacity)
@@ -113,12 +115,6 @@ struct DesktopLyricsView: View {
                 }
                 .help(locked ? "解锁：可以拖动、点按" : "锁定：鼠标穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 都能解锁")
                 Button {
-                    model.openLyricsWindow()
-                } label: {
-                    Label("打开歌词窗口", systemImage: "quote.bubble")
-                }
-                .help("打开歌词窗口")
-                Button {
                     model.openSettings()
                 } label: {
                     Label("调整外观", systemImage: "slider.horizontal.3")
@@ -133,7 +129,17 @@ struct DesktopLyricsView: View {
         .padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
         .padding(.top, 10)
-        .padding(.trailing, 18)
+        .padding(.trailing, controlsAlignment == .top ? 0 : 18)
+    }
+
+    private var controlsAlignment: Alignment {
+        let appearance = model.preferences.appearance
+        return appearance.fitsContentWidth && appearance.alignment == .center ? .top : .topTrailing
+    }
+
+    private var trackInfo: String {
+        guard model.preferences.appearance.showsTrackInfo, let track = model.player.track else { return "" }
+        return track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
     }
 
     private func primary(_ moment: LyricMoment) -> String {
@@ -165,12 +171,14 @@ struct DesktopLyricsContent: View {
     let sweep: Double?
     let lineID: Int
     var isLyric = true
+    var trackInfo = ""
+    var fontName = ""
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let frameAlignment = Alignment(horizontal: horizontal, vertical: .center)
-        Group {
+        let content = Group {
             if appearance.showsArtwork {
                 // The cover sits right beside the text, so centered lyrics
                 // and their cover stay together instead of leaving a gap.
@@ -179,18 +187,30 @@ struct DesktopLyricsContent: View {
                     lines
                         .layoutPriority(1)
                 }
-                .frame(maxWidth: .infinity, alignment: frameAlignment)
             } else {
                 lines
-                    .frame(maxWidth: .infinity, alignment: frameAlignment)
             }
         }
-        .animation(.easeOut(duration: 0.28), value: lineID)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 15)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork))
-        .padding(8)
+
+        if appearance.fitsContentWidth {
+            content
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
+                .frame(minWidth: 320, maxHeight: .infinity)
+                .background(LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork))
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
+                .animation(.easeOut(duration: 0.25), value: lineID)
+        } else {
+            content
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
+                .animation(.easeOut(duration: 0.28), value: lineID)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 15)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork))
+                .padding(8)
+        }
     }
 
     private var horizontal: HorizontalAlignment {
@@ -199,33 +219,44 @@ struct DesktopLyricsContent: View {
 
     private var lines: some View {
         let style = appearance.textStyle(artwork: artworkColor)
-        let primaryFont = Font.system(size: appearance.primaryFontSize, weight: appearance.fontWeight.primary)
+        let primaryFont = LyricFont.font(family: fontName, size: appearance.primaryFontSize, weight: appearance.fontWeight.primary)
+        let secondaryFont = LyricFont.font(family: fontName, size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary)
         let textIsLight = appearance.textIsLight(artwork: artworkColor, colorScheme: colorScheme)
-        return ZStack {
-            VStack(alignment: horizontal, spacing: 4) {
-                SweepText.make(primary, progress: isLyric ? sweep : nil, style: style)
-                    .font(primaryFont)
+        return VStack(alignment: horizontal, spacing: 3) {
+            if appearance.showsTrackInfo, !trackInfo.isEmpty {
+                Text(trackInfo)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(style)
+                    .opacity(0.68)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.42)
-                if appearance.secondLine != .none, !secondary.isEmpty {
-                    Text(secondary)
-                        .font(.system(size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary))
-                        .foregroundStyle(style)
-                        .opacity(0.78)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
+                    .truncationMode(.tail)
             }
-            .lyricLegibility(
-                appearance.resolvedLegibility,
-                halo: textIsLight ? .black : .white,
-                strong: appearance.background == .none
-            )
-            .id(lineID)
-            .transition(.asymmetric(
-                insertion: .opacity.combined(with: .offset(y: 8)),
-                removal: .opacity.combined(with: .offset(y: -8))
-            ))
+            ZStack {
+                VStack(alignment: horizontal, spacing: 4) {
+                    SweepText.make(primary, progress: isLyric ? sweep : nil, style: style)
+                        .font(primaryFont)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.42)
+                    if appearance.secondLine != .none, !secondary.isEmpty {
+                        Text(secondary)
+                            .font(secondaryFont)
+                            .foregroundStyle(style)
+                            .opacity(0.78)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                }
+                .id(lineID)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 8)),
+                    removal: .opacity.combined(with: .offset(y: -8))
+                ))
+            }
         }
+        .lyricLegibility(
+            appearance.resolvedLegibility,
+            halo: textIsLight ? .black : .white,
+            strong: appearance.background == .none
+        )
     }
 }

@@ -39,9 +39,14 @@ public enum LyricsMatcher {
             score += difference <= 1 ? 2 : 1
         }
 
-        let wantedTitle = TextNormalizer.matchKey(track.title)
-        let foundTitle = TextNormalizer.matchKey(candidate.title)
-        if wantedTitle == foundTitle {
+        let wantedTitle = TextNormalizer.comparisonKey(track.title)
+        let foundTitle = TextNormalizer.comparisonKey(candidate.title)
+        let wantedTitleVariants = Set(TextNormalizer.titleVariants(track.title).map(TextNormalizer.comparisonKey))
+        let foundTitleVariants = Set(TextNormalizer.titleVariants(candidate.title).map(TextNormalizer.comparisonKey))
+        if wantedTitle == foundTitle
+            || wantedTitleVariants.contains(foundTitle)
+            || foundTitleVariants.contains(wantedTitle)
+            || !wantedTitleVariants.isDisjoint(with: foundTitleVariants) {
             score += 3
         } else if !wantedTitle.isEmpty, !foundTitle.isEmpty,
                   wantedTitle.contains(foundTitle) || foundTitle.contains(wantedTitle) {
@@ -50,9 +55,15 @@ public enum LyricsMatcher {
             return nil
         }
 
-        let wantedArtist = TextNormalizer.matchKey(TextNormalizer.primaryArtist(track.artist))
-        let foundArtist = TextNormalizer.matchKey(candidate.artist)
-        if wantedArtist == foundArtist {
+        let wantedArtistRaw = TextNormalizer.primaryArtist(track.artist)
+        let wantedArtist = TextNormalizer.comparisonKey(wantedArtistRaw)
+        let foundArtist = TextNormalizer.comparisonKey(candidate.artist)
+        let wantedArtistVariants = Set(TextNormalizer.artistVariants(wantedArtistRaw).map(TextNormalizer.comparisonKey))
+        let foundArtistVariants = Set(TextNormalizer.artistVariants(candidate.artist).map(TextNormalizer.comparisonKey))
+        if wantedArtist == foundArtist
+            || wantedArtistVariants.contains(foundArtist)
+            || foundArtistVariants.contains(wantedArtist)
+            || !wantedArtistVariants.isDisjoint(with: foundArtistVariants) {
             score += 2
         } else if !wantedArtist.isEmpty, !foundArtist.isEmpty,
                   wantedArtist.contains(foundArtist) || foundArtist.contains(wantedArtist) {
@@ -60,7 +71,7 @@ public enum LyricsMatcher {
         }
 
         if !track.album.isEmpty,
-           TextNormalizer.matchKey(track.album) == TextNormalizer.matchKey(candidate.album) {
+           TextNormalizer.comparisonKey(track.album) == TextNormalizer.comparisonKey(candidate.album) {
             score += 0.5
         }
         if candidate.hasSyncedLyrics {

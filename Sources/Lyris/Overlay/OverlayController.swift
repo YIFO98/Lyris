@@ -249,6 +249,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         let hostingView = OverlayHostingView(rootView: root)
         hostingView.onHoverChange = { [weak self] inside in
             guard let self, self.style != .island else { return }
+            if self.style == .desktopLyrics, self.model.preferences.desktopLyricsLocked, !self.isPeeking {
+                return
+            }
             self.hover.isHovering = inside
         }
         panel.contentView = hostingView

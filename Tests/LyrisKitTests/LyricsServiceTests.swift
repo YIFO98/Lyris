@@ -166,3 +166,211 @@ final class LyricsServiceTests: XCTestCase {
         XCTAssertEqual(LyricsStore.fileName(for: "").count, 16)
     }
 }
+
+private final class QueryStubHTTPClient: HTTPClient, @unchecked Sendable {
+    private let handler: @Sendable (URL) -> HTTPResponse
+    init(_ handler: @escaping @Sendable (URL) -> HTTPResponse) { self.handler = handler }
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse { handler(request.url) }
+}
+
+final class BilingualTitleLookupTests: XCTestCase {
+    func testStripsLatinSuffixFromCJKTitlesOnly() {
+        XCTAssertEqual(TextNormalizer.strippedLatinSuffix("別在傷口灑鹽 Bie Zai Shang Kou Sa Yan"), "別在傷口灑鹽")
+        XCTAssertEqual(TextNormalizer.strippedLatinSuffix("聽海 / Ting Hai"), "聽海")
+        XCTAssertEqual(TextNormalizer.strippedLatinSuffix("如果可以 - Red Scarf (電影主題曲)"), "如果可以")
+        XCTAssertNil(TextNormalizer.strippedLatinSuffix("ATTITUDE"))
+        XCTAssertNil(TextNormalizer.strippedLatinSuffix("Love Story"))
+        XCTAssertNil(TextNormalizer.strippedLatinSuffix("別在傷口灑鹽"))
+    }
+
+    func testMatcherScoresStrippedCJKTitleAtFullWeight() {
+        let bilingual = Track(
+            id: "spotify:track:amei",
+            title: "別在傷口灑鹽 Bie Zai Shang Kou Sa Yan",
+            artist: "張惠妹",
+            album: "BAD BOY",
+            duration: 308
+        )
+        let candidate = LyricsCandidate(
+            title: "別在傷口灑鹽",
+            artist: "Amei 張惠妹",
+            album: "",
+            duration: 309,
+            hasSyncedLyrics: true
+        )
+        let score = LyricsMatcher.score(candidate, for: bilingual)
+        XCTAssertNotNil(score)
+        XCTAssertGreaterThanOrEqual(score ?? 0, 7.0)
+    }
+
+    func testLRCLIBFallsBackToStrippedCJKTitle() async throws {
+        let bilingual = Track(
+            id: "spotify:track:amei",
+            title: "別在傷口灑鹽 Bie Zai Shang Kou Sa Yan",
+            artist: "張惠妹",
+            album: "BAD BOY",
+            duration: 308
+        )
+        let client = QueryStubHTTPClient { url in
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let trackName = items.first(where: { $0.name == "track_name" })?.value ?? ""
+            if url.path == "/api/search", trackName == "別在傷口灑鹽" {
+                let json = """
+                [{"trackName":"別在傷口灑鹽","artistName":"Amei 張惠妹","albumName":"","duration":309,"syncedLyrics":"[00:15.00]好久不見"}]
+                """
+                return HTTPResponse(status: 200, data: Data(json.utf8))
+            }
+            if url.path == "/api/search" {
+                return HTTPResponse(status: 200, data: Data("[]".utf8))
+            }
+            return HTTPResponse(status: 404, data: Data())
+        }
+        let provider = LRCLIBProvider(client: client, userAgent: "LyrisTests")
+        let result = try await provider.lyrics(for: bilingual)
+        guard case .found(let document) = result else {
+            return XCTFail("expected fallback CJK search to find lyrics")
+        }
+        XCTAssertEqual(document.lines.first?.text, "好久不見")
+    }
+
+    func testSplitsBilingualArtistNamesOnly() {
+        XCTAssertEqual(TextNormalizer.artistVariants("TANK 吕建忠"), ["TANK", "吕建忠"])
+        XCTAssertEqual(TextNormalizer.artistVariants("JOLIN蔡依林"), ["JOLIN", "蔡依林"])
+        XCTAssertEqual(TextNormalizer.artistVariants("Nicholas Teo張棟樑"), ["Nicholas Teo", "張棟樑"])
+        XCTAssertEqual(TextNormalizer.artistVariants("周杰伦 Jay Chou"), ["周杰伦", "Jay Chou"])
+        XCTAssertEqual(TextNormalizer.artistVariants("G.E.M. 邓紫棋"), ["G.E.M.", "邓紫棋"])
+        XCTAssertEqual(TextNormalizer.artistVariants("A-Lin 黄丽玲"), ["A-Lin", "黄丽玲"])
+        XCTAssertEqual(TextNormalizer.artistVariants("Taylor Swift"), [])
+        XCTAssertEqual(TextNormalizer.artistVariants("張惠妹"), [])
+        XCTAssertEqual(TextNormalizer.artistVariants("A妹"), [])
+        XCTAssertEqual(TextNormalizer.primaryArtist("林俊傑 / 金莎"), "林俊傑")
+        XCTAssertEqual(TextNormalizer.primaryArtist("林俊傑，金莎"), "林俊傑")
+    }
+
+    func testStripsChineseSubtitlesAndSplitsGluedBilingualTitles() {
+        XCTAssertEqual(TextNormalizer.primaryTitle("幾分之幾 - 電影<花甲大人轉男孩>主題曲"), "幾分之幾")
+        XCTAssertEqual(TextNormalizer.primaryTitle("如果可以 - 電影「月老」主題曲 - Live"), "如果可以")
+        XCTAssertEqual(TextNormalizer.strippedLatinSuffix("甲乙丙丁Strangers"), "甲乙丙丁")
+        XCTAssertEqual(TextNormalizer.titleVariants("甲乙丙丁Strangers"), ["甲乙丙丁", "Strangers"])
+        XCTAssertEqual(TextNormalizer.titleVariants("Red Scarf 如果可以"), ["如果可以", "Red Scarf"])
+        XCTAssertEqual(TextNormalizer.titleVariants("K歌之王"), [])
+    }
+
+    func testFallbackScriptMapIsPairedAndComparisonKeyUnifiesScripts() {
+        XCTAssertEqual(
+            TextNormalizer.fallbackTraditionalCharacters.count,
+            TextNormalizer.fallbackSimplifiedCharacters.count
+        )
+        XCTAssertEqual(
+            TextNormalizer.comparisonKey("被風吹過的夏天"),
+            TextNormalizer.comparisonKey("被风吹过的夏天")
+        )
+        XCTAssertEqual(
+            TextNormalizer.comparisonKey("林俊傑"),
+            TextNormalizer.comparisonKey("林俊杰")
+        )
+        // Storage matchKey stays script-preserving so existing archives keep their keys.
+        XCTAssertNotEqual(
+            TextNormalizer.matchKey("被風吹過的夏天"),
+            TextNormalizer.matchKey("被风吹过的夏天")
+        )
+        XCTAssertEqual(TextNormalizer.scriptVariant("被風吹過的夏天"), "被风吹过的夏天")
+        XCTAssertNil(TextNormalizer.scriptVariant("Love Story"))
+    }
+
+    func testLRCLIBUpgradesUnsyncedToSyncedViaScriptVariant() async throws {
+        let track = Track(
+            id: "spotify:track:summer-wind",
+            title: "被風吹過的夏天",
+            artist: "林俊傑",
+            album: "編號89757",
+            duration: 257
+        )
+        let client = QueryStubHTTPClient { url in
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let trackName = items.first(where: { $0.name == "track_name" })?.value ?? ""
+            if url.path == "/api/search", trackName == "被風吹過的夏天" {
+                let json = """
+                [{"trackName":"被風吹過的夏天","artistName":"林俊傑","albumName":"編號89757","duration":257,"plainLyrics":"還記得昨天"}]
+                """
+                return HTTPResponse(status: 200, data: Data(json.utf8))
+            }
+            if url.path == "/api/search", trackName == "被风吹过的夏天" {
+                let json = """
+                [{"trackName":"被风吹过的夏天","artistName":"林俊杰","albumName":"编号89757","duration":256,"syncedLyrics":"[00:15.00]还记得昨天"}]
+                """
+                return HTTPResponse(status: 200, data: Data(json.utf8))
+            }
+            return HTTPResponse(status: 404, data: Data())
+        }
+        let provider = LRCLIBProvider(client: client, userAgent: "LyrisTests")
+        let result = try await provider.lyrics(for: track)
+        guard case .found(let document) = result else {
+            return XCTFail("expected synced script-variant match")
+        }
+        XCTAssertEqual(document.kind, .synced)
+        XCTAssertEqual(document.lines.first?.text, "还记得昨天")
+    }
+
+    func testLRCLIBKeepsUnsyncedFallbackWhenNoSyncedMatchExists() async throws {
+        let track = Track(
+            id: "spotify:track:plain-only",
+            title: "被風吹過的夏天",
+            artist: "林俊傑",
+            album: "編號89757",
+            duration: 257
+        )
+        let client = QueryStubHTTPClient { url in
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let trackName = items.first(where: { $0.name == "track_name" })?.value ?? ""
+            if url.path == "/api/search", trackName == "被風吹過的夏天" {
+                let json = """
+                [{"trackName":"被風吹過的夏天","artistName":"林俊傑","albumName":"編號89757","duration":257,"plainLyrics":"還記得昨天"}]
+                """
+                return HTTPResponse(status: 200, data: Data(json.utf8))
+            }
+            if url.path == "/api/search" {
+                return HTTPResponse(status: 200, data: Data("[]".utf8))
+            }
+            return HTTPResponse(status: 404, data: Data())
+        }
+        let provider = LRCLIBProvider(client: client, userAgent: "LyrisTests")
+        let result = try await provider.lyrics(for: track)
+        guard case .found(let document) = result else {
+            return XCTFail("expected unsynced fallback")
+        }
+        XCTAssertEqual(document.kind, .unsynced)
+        XCTAssertEqual(document.lines.first?.text, "還記得昨天")
+    }
+
+    func testLRCLIBFallsBackToBilingualArtistVariant() async throws {
+        let track = Track(
+            id: "spotify:track:tank-childhood",
+            title: "Childhood",
+            artist: "TANK 吕建忠",
+            album: "Fighting !",
+            duration: 252
+        )
+        let client = QueryStubHTTPClient { url in
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let trackName = items.first(where: { $0.name == "track_name" })?.value ?? ""
+            let artistName = items.first(where: { $0.name == "artist_name" })?.value ?? ""
+            if url.path == "/api/search", trackName == "Childhood", artistName == "TANK" {
+                let json = """
+                [{"trackName":"Childhood","artistName":"Tank","albumName":"Fighting !","duration":253,"syncedLyrics":"[00:12.00]池塘邊的榕樹上"}]
+                """
+                return HTTPResponse(status: 200, data: Data(json.utf8))
+            }
+            if url.path == "/api/search" {
+                return HTTPResponse(status: 200, data: Data("[]".utf8))
+            }
+            return HTTPResponse(status: 404, data: Data())
+        }
+        let provider = LRCLIBProvider(client: client, userAgent: "LyrisTests")
+        let result = try await provider.lyrics(for: track)
+        guard case .found(let document) = result else {
+            return XCTFail("expected bilingual artist fallback to find lyrics")
+        }
+        XCTAssertEqual(document.lines.first?.text, "池塘邊的榕樹上")
+    }
+}

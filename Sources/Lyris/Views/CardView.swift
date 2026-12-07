@@ -4,7 +4,7 @@ import SwiftUI
 
 enum CardLayout {
     /// Panel size; the card itself is 6 points smaller on each side.
-    static let size = CGSize(width: 332, height: 124)
+    static let size = CGSize(width: 348, height: 134)
     static let cornerRadius: CGFloat = 20
 }
 
@@ -37,14 +37,19 @@ struct CardView: View {
                 .frame(height: 16)
                 CardLyricLines(model: model)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                PlaybackProgress(player: model.player, interactive: true, showsTimes: false, tint: appearance.background == .artwork ? .white : artwork ?? .white)
+                PlaybackProgress(
+                    player: model.player,
+                    interactive: true,
+                    showsTimes: true,
+                    tint: (appearance.background == .artwork || appearance.background == .brand) ? .white : artwork ?? .white
+                )
             }
         }
         .foregroundStyle(text)
         .padding(12)
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
         .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork, artwork: model.player.artwork))
-        .environment(\.colorScheme, appearance.background == .artwork ? .dark : colorScheme)
+        .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : colorScheme)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeOut(duration: 0.18), value: hover.isHovering)
     }
@@ -55,32 +60,27 @@ struct CardView: View {
         HStack(spacing: 6) {
             Group {
                 if let track = model.player.track {
-                    Text(track.title).fontWeight(.semibold) + Text("  ·  " + track.artist)
+                    let album = track.album.isEmpty ? "" : "  ·  " + track.album
+                    Text(track.title).fontWeight(.semibold) + Text("  ·  " + track.artist + album)
                 } else {
                     Text("Lyris")
                 }
             }
             .font(.system(size: 11))
             .lineLimit(1)
-            .opacity(0.68)
+            .opacity(0.72)
             Spacer(minLength: 0)
             LikeButton(model: model, size: 11)
         }
     }
 
     private var controls: some View {
-        HStack(spacing: 12) {
-            TransportControls(player: model.player, size: 11, spacing: 13)
-            Spacer(minLength: 0)
+        HStack(spacing: 10) {
+            TransportControls(player: model.player, size: 11, spacing: 12)
+            Spacer(minLength: 4)
             HStack(spacing: 10) {
                 LikeButton(model: model, size: 11)
                 PlaylistMenu(model: model, size: 11)
-                Button {
-                    model.openLyricsWindow()
-                } label: {
-                    Label("打开歌词窗口", systemImage: "quote.bubble")
-                }
-                .help("打开歌词窗口")
                 StyleSwitchMenu(current: .card, size: 11)
                 Button {
                     model.openSettings()
@@ -103,29 +103,29 @@ private struct CardLyricLines: View {
     var body: some View {
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
+            let fontName = model.preferences.lyricFontName
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 3) {
                     SweepText.make(primary(moment), progress: model.sweep(moment))
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(LyricFont.font(family: fontName, size: 14.5, weight: .semibold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                         .fixedSize(horizontal: false, vertical: true)
                     let secondary = moment.current == nil ? "" : model.secondLine(moment)
                     if !secondary.isEmpty {
                         Text(secondary)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(LyricFont.font(family: fontName, size: 11.5, weight: .medium))
                             .opacity(0.68)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
                 .id(moment.index ?? -1)
-                .transition(.asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 6)),
-                    removal: .opacity.combined(with: .offset(y: -6))
-                ))
+                .transition(.opacity)
             }
-            .animation(.easeOut(duration: 0.25), value: moment.index)
+            .clipped()
+            .animation(.easeOut(duration: 0.16), value: moment.index)
         }
     }
 

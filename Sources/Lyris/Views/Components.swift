@@ -123,6 +123,8 @@ struct PlaylistMenu: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .focusEffectDisabled()
+            .focusable(false)
             .fixedSize()
             .help(spotify.playlistMessage ?? "加到歌单")
             .onAppear { spotify.loadPlaylistsIfStale() }
@@ -206,15 +208,27 @@ struct StyleSwitchMenu: View {
                     }
                     .disabled(style == current)
                 }
+                Divider()
+                Button {
+                    AppModel.shared.openLyricsWindow()
+                } label: {
+                    Label("打开歌词窗口", systemImage: "quote.bubble")
+                }
+                Button {
+                    AppModel.shared.toggleImmersive()
+                } label: {
+                    Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
             } label: {
-                Label("换个样式", systemImage: "rectangle.on.rectangle")
+                Label("切换模式", systemImage: "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .focusEffectDisabled()
             .fixedSize()
-            .help("换成灵动岛、小卡片或桌面歌词")
+            .help("切换灵动岛、小卡片、桌面歌词、歌词窗口或沉浸全屏")
         }
     }
 }

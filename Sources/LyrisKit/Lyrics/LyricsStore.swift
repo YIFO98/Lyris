@@ -14,6 +14,9 @@ public actor LyricsStore {
 
     /// How long a "not found" answer is trusted before asking again.
     public static let notFoundLifetime: TimeInterval = 3 * 24 * 60 * 60
+    /// Bumped when provider lookup improves so stale "not found" or unsynced
+    /// entries re-query automatically without clearing synced lyrics or translations.
+    public static let currentLookupRevision = 3
 
     private let cacheDirectory: URL
     private let manualDirectory: URL
@@ -53,10 +56,15 @@ public actor LyricsStore {
 
     public func cachedEntry(for key: String, now: Date = Date()) -> CachedEntry? {
         guard let record = cacheRecord(for: key)?.record else { return nil }
+        let revision = record.lookupRevision ?? 1
         if let document = record.document {
+            if document.kind == .unsynced, revision < Self.currentLookupRevision {
+                return nil
+            }
             return .document(document)
         }
-        guard now.timeIntervalSince(record.storedAt) < Self.notFoundLifetime else { return nil }
+        guard revision >= Self.currentLookupRevision,
+              now.timeIntervalSince(record.storedAt) < Self.notFoundLifetime else { return nil }
         return .notFound(checkedAt: record.storedAt)
     }
 
@@ -73,7 +81,12 @@ public actor LyricsStore {
         case .found(let found): document = found
         case .notFound: document = nil
         }
-        let record = CacheRecord(key: key, storedAt: now, document: document)
+        let record = CacheRecord(
+            key: key,
+            storedAt: now,
+            document: document,
+            lookupRevision: Self.currentLookupRevision
+        )
         let name = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "json")
         let previous = cacheRecord(for: key)?.url
         let url = cacheDirectory.appendingPathComponent(name)
@@ -532,6 +545,7 @@ public actor LyricsStore {
         var key: String
         var storedAt: Date
         var document: LyricsDocument?
+        var lookupRevision: Int?
     }
 }
 
