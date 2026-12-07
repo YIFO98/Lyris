@@ -772,15 +772,21 @@ private struct TranslationSettings: View {
             loadKey(for: newEngine)
             model.lyrics.translationSettingsChanged()
         }
-        .confirmationDialog("清空全部翻译存档？", isPresented: $confirmsClear) {
-            Button("清空", role: .destructive) {
+        .confirmationDialog("把全部翻译存档移到废纸篓？", isPresented: $confirmsClear) {
+            Button("移到废纸篓", role: .destructive) {
                 Task {
-                    await model.lyrics.store.clearTranslations()
+                    let moved = await model.lyrics.store.clearTranslations()
+                    folderNote = moved.map { url in
+                        url.pathComponents.contains(".Trash")
+                            ? "存档已移到废纸篓。清错了可以在废纸篓里找到「\(url.lastPathComponent)」，选「放回原处」。"
+                            : "存档已改名为「\(url.lastPathComponent)」，放在原来的位置旁边。"
+                    }
                     await refreshArchiveStats()
                 }
             }
+            Button("取消", role: .cancel) {}
         } message: {
-            Text("用 API 翻过的歌，以后要重新付费才能再翻。")
+            Text("移走后，用 API 翻过的歌要重新付费才能再翻。清错了可以从废纸篓放回原处。")
         }
     }
 
@@ -965,7 +971,7 @@ private struct TranslationSettings: View {
             HStack {
                 Button("重新翻译当前歌曲") { model.lyrics.retranslate() }
                     .disabled(model.lyrics.document == nil)
-                Button("清空存档…", role: .destructive) { confirmsClear = true }
+                Button("移到废纸篓…", role: .destructive) { confirmsClear = true }
                 Spacer()
             }
         } header: {

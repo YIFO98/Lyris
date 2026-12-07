@@ -77,9 +77,9 @@ public actor LyricsStore {
         let name = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "json")
         let previous = cacheRecord(for: key)?.url
         let url = cacheDirectory.appendingPathComponent(name)
-        write(try? encoder.encode(record), to: url)
+        guard write(try? encoder.encode(record), to: url) else { return }
         noteWritten(name, for: key, in: cacheDirectory)
-        if let previous, previous.lastPathComponent != name {
+        if let previous, previous.lastPathComponent != name, !isSameFile(previous, url) {
             remove(previous, in: cacheDirectory)
         }
     }
@@ -120,9 +120,10 @@ public actor LyricsStore {
         try fileManager.createDirectory(at: manualDirectory, withIntermediateDirectories: true)
         let name = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "lrc")
         let previous = candidates(for: key, in: manualDirectory)
-        try Data(lrc.utf8).write(to: manualDirectory.appendingPathComponent(name), options: .atomic)
+        let destination = manualDirectory.appendingPathComponent(name)
+        try Data(lrc.utf8).write(to: destination, options: .atomic)
         noteWritten(name, for: key, in: manualDirectory)
-        for url in previous where url.lastPathComponent != name {
+        for url in previous where url.lastPathComponent != name && !isSameFile(url, destination) {
             remove(url, in: manualDirectory)
         }
     }
@@ -179,18 +180,24 @@ public actor LyricsStore {
     }
 
     /// Writes a record under its readable name and removes the file it had
-    /// before, if the name changed. Nothing else is touched.
+    /// before, if the name changed and the new file was written. Nothing
+    /// else is touched.
     private func save(_ record: TranslationRecord) {
         let name = Self.translationFileName(for: record)
         let previous = translationRecord(forKey: record.key)?.url
-        write(try? encoder.encode(record), to: translationDirectory.appendingPathComponent(name))
+        let destination = translationDirectory.appendingPathComponent(name)
+        guard write(try? encoder.encode(record), to: destination) else { return }
         noteWritten(name, for: record.key, in: translationDirectory)
         let song = record.parts.map { Self.songKey($0.lyricsKey, $0.targetLanguage) }
         if let song, archiveIndex != nil {
             archiveIndex?[song, default: []].insert(name)
         }
         if let previous, previous.lastPathComponent != name {
-            remove(previous, in: translationDirectory)
+            // On a Mac's usual disk "hello - adele" and "Hello - Adele" are
+            // one file: the write above replaced it, so it must stay.
+            if !isSameFile(previous, destination) {
+                remove(previous, in: translationDirectory)
+            }
             if let song { archiveIndex?[song]?.remove(previous.lastPathComponent) }
         }
     }
@@ -276,10 +283,30 @@ public actor LyricsStore {
         var text: String
     }
 
-    public func clearTranslations() {
-        try? fileManager.removeItem(at: translationDirectory)
-        archiveIndex = [:]
-        nameIndexes[translationDirectory] = nil
+    /// Takes the archive out of use without deleting it: it goes to the
+    /// Trash, so a mistaken clear can be put back from Finder. Where there
+    /// is no Trash, the folder is renamed aside. Returns where it went.
+    @discardableResult
+    public func clearTranslations(now: Date = Date()) -> URL? {
+        defer {
+            archiveIndex = nil
+            nameIndexes[translationDirectory] = nil
+        }
+        guard fileManager.fileExists(atPath: translationDirectory.path) else { return nil }
+        #if os(macOS)
+        var trashed: NSURL?
+        if (try? fileManager.trashItem(at: translationDirectory, resultingItemURL: &trashed)) != nil {
+            return trashed as URL?
+        }
+        #endif
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HHmmss"
+        let stamp = formatter.string(from: now)
+        let aside = translationDirectory.deletingLastPathComponent()
+            .appendingPathComponent(translationDirectory.lastPathComponent + " 已清空 " + stamp, isDirectory: true)
+        guard (try? fileManager.moveItem(at: translationDirectory, to: aside)) != nil else { return nil }
+        return aside
     }
 
     /// Bytes used by stored translations.
@@ -427,13 +454,26 @@ public actor LyricsStore {
         }
     }
 
-    private func write(_ data: Data?, to url: URL) {
-        guard let data else { return }
+    /// True when both names lead to the same file, as names differing only
+    /// in case or Unicode form do on a case-insensitive disk.
+    func isSameFile(_ a: URL, _ b: URL) -> Bool {
+        guard let first = try? fileManager.attributesOfItem(atPath: a.path),
+              let second = try? fileManager.attributesOfItem(atPath: b.path),
+              let firstNumber = first[.systemFileNumber] as? NSNumber,
+              let secondNumber = second[.systemFileNumber] as? NSNumber,
+              let firstDevice = first[.systemNumber] as? NSNumber,
+              let secondDevice = second[.systemNumber] as? NSNumber else { return false }
+        return firstNumber == secondNumber && firstDevice == secondDevice
+    }
+
+    @discardableResult
+    private func write(_ data: Data?, to url: URL) -> Bool {
+        guard let data else { return false }
         try? fileManager.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try? data.write(to: url, options: .atomic)
+        return (try? data.write(to: url, options: .atomic)) != nil
     }
 
     /// FNV-1a 64-bit: stable across launches and platforms, unlike
@@ -508,14 +548,31 @@ enum StoredFileName {
         String(hash(of: key).prefix(8))
     }
 
+    /// macOS allows 255 bytes in a file name; Chinese and Japanese take three
+    /// bytes a character, so the parts are also cut by bytes.
+    static let labelByteLimit = 150
+    static let tagsByteLimit = 60
+
     static func make(title: String?, artist: String?, tags: [String], key: String, extension ext: String) -> String {
-        let label = [clean(title, limit: 60), clean(artist, limit: 40)]
+        let label = fit([clean(title, limit: 60), clean(artist, limit: 40)]
             .filter { !$0.isEmpty }
-            .joined(separator: " - ")
+            .joined(separator: " - "), bytes: labelByteLimit)
         guard !label.isEmpty else { return hash(of: key) + "." + ext }
-        let inside = (tags.map { clean($0, limit: 30) }.filter { !$0.isEmpty } + [shortHash(of: key)])
-            .joined(separator: "·")
-        return "\(label) [\(inside)].\(ext)"
+        let tagText = fit(tags.map { clean($0, limit: 30) }.filter { !$0.isEmpty }.joined(separator: "·"), bytes: tagsByteLimit)
+        let inside = (tagText.isEmpty ? [] : [tagText]) + [shortHash(of: key)]
+        return "\(label) [\(inside.joined(separator: "·"))].\(ext)"
+    }
+
+    /// `text`, shortened with "…" to at most `bytes` bytes of UTF-8.
+    static func fit(_ text: String, bytes: Int) -> String {
+        guard text.utf8.count > bytes else { return text }
+        var value = text
+        while !value.isEmpty, value.utf8.count + "…".utf8.count > bytes {
+            value.removeLast()
+        }
+        value = value.trimmingCharacters(in: .whitespaces)
+        while value.hasSuffix("·") { value.removeLast() }
+        return value + "…"
     }
 
     /// The short hash a file name carries, or nil for other files.
