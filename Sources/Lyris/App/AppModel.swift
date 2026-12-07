@@ -39,6 +39,9 @@ final class AppModel {
     private(set) var snoozedApps: Set<String> = []
     /// Display that shows full-screen lyrics; its overlay steps aside.
     private(set) var immersiveDisplayID: UInt32?
+    /// Bumped when the volume changes from the scroll wheel or a shortcut,
+    /// so the surfaces flash the level.
+    private(set) var volumeFeedback = 0
 
     @ObservationIgnored private var overlay: OverlayController?
     @ObservationIgnored private var lyricsWindow: LyricsWindowController?
@@ -71,6 +74,10 @@ final class AppModel {
     func start() {
         guard !started else { return }
         started = true
+        trackChanges { [weak self] in
+            guard let self else { return }
+            self.player.sourcePreference = self.preferences.playerSource
+        }
         player.start()
         overlay = OverlayController(model: self)
         trackChanges { [weak self] in
@@ -133,7 +140,7 @@ final class AppModel {
         case .show: showLyricsAnyway()
         case .toggle: toggleLyricsHidden()
         case .immersive: toggleImmersive()
-        case .like: spotify.toggleCurrentTrackSaved()
+        case .like: toggleLike()
         }
     }
 
@@ -141,15 +148,87 @@ final class AppModel {
         switch action {
         case .toggleLyrics: toggleLyricsHidden()
         case .toggleLike:
-            if spotify.canSaveCurrentTrack {
-                spotify.toggleCurrentTrackSaved()
+            if canLikeCurrentTrack {
+                toggleLike()
             } else {
                 NSSound.beep()
             }
         case .earlier: preferences.lyricOffset -= 0.5
         case .later: preferences.lyricOffset += 0.5
         case .immersive: toggleImmersive()
+        case .volumeUp: adjustVolume(by: 5)
+        case .volumeDown: adjustVolume(by: -5)
         }
+    }
+
+    // MARK: Playback
+
+    /// The heart: Liked Songs on Spotify (signed in), favorite in Apple Music.
+    var canLikeCurrentTrack: Bool {
+        player.source == .appleMusic ? player.isFavorite != nil : spotify.canSaveCurrentTrack
+    }
+
+    var isCurrentTrackLiked: Bool? {
+        player.source == .appleMusic ? player.isFavorite : spotify.isCurrentTrackSaved
+    }
+
+    var isUpdatingLike: Bool {
+        player.source == .spotify && spotify.isUpdatingSaved
+    }
+
+    func toggleLike() {
+        if player.source == .appleMusic {
+            if let favorite = player.isFavorite { player.setFavorite(!favorite) }
+        } else {
+            spotify.toggleCurrentTrackSaved()
+        }
+    }
+
+    /// From the scroll wheel or a shortcut: also flashes the level.
+    func adjustVolume(by delta: Int) {
+        guard player.volume != nil else { return }
+        player.adjustVolume(by: delta)
+        volumeFeedback += 1
+    }
+
+    /// Spotify's own AppleScript knows list repeat only; one song comes
+    /// from the Web API, and is shown from there.
+    var repeatMode: RepeatMode? {
+        guard let local = player.repeatMode else { return nil }
+        if player.source == .spotify, local != .off, spotify.canControlPlayback,
+           spotify.playback?.repeatMode == .one {
+            return .one
+        }
+        return local
+    }
+
+    var canRepeatOne: Bool {
+        player.source == .appleMusic || spotify.canControlPlayback
+    }
+
+    func setRepeat(_ mode: RepeatMode) {
+        guard player.source == .spotify, spotify.canControlPlayback else {
+            player.setRepeat(mode == .one && player.source == .spotify ? .all : mode)
+            return
+        }
+        // Signed in: Spotify takes all three from the Web API; the local
+        // reading follows a moment later.
+        player.setRepeat(mode, sendToApp: false)
+        Task {
+            if !(await spotify.setRepeat(mode)) {
+                player.setRepeat(mode == .one ? .all : mode)
+            }
+        }
+    }
+
+    func cycleRepeat() {
+        setRepeat((repeatMode ?? .off).next(allowsOne: canRepeatOne))
+    }
+
+    /// Spotify Connect and playlists need the Web API (Premium); the rest
+    /// works for every account and for Apple Music.
+    var showsSpotifyPlaybackExtras: Bool {
+        player.source == .spotify && spotify.isSignedIn
     }
 
     // MARK: Windows

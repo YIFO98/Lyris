@@ -2,7 +2,8 @@ import AppKit
 import LyrisKit
 import Observation
 
-/// Reads Spotify, keeps a smooth playback clock, and sends commands.
+/// Reads Spotify or Apple Music, keeps a smooth playback clock, and sends
+/// commands to whichever app it follows.
 @MainActor
 @Observable
 final class PlayerController {
@@ -10,26 +11,59 @@ final class PlayerController {
         case starting
         case notInstalled
         case notRunning
-        /// The user has not allowed Lyris to control Spotify.
+        /// The user has not allowed Lyris to control the app.
         case needsPermission
         case ready
         case failed(String)
     }
 
-    private(set) var status: Status = .starting
+    /// The app followed now. With "自动" it moves to whichever app plays.
+    private(set) var source: PlayerSource = .spotify
+    /// The last reading of each app, for settings.
+    private(set) var sourceStatus: [PlayerSource: Status] = [:]
+    var status: Status { sourceStatus[source] ?? .starting }
+
     private(set) var track: Track?
     private(set) var clock = PlaybackClock()
     private(set) var artwork: Artwork?
+    /// 0...100 as the app reports it; nil until read.
+    private(set) var volume: Int?
+    private(set) var isShuffling: Bool?
+    private(set) var repeatMode: RepeatMode?
+    /// Apple Music's favorite flag for the playing song.
+    private(set) var isFavorite: Bool?
 
     var isPlaying: Bool { clock.isPlaying }
 
-    @ObservationIgnored private let bridge = SpotifyBridge()
+    /// Set from settings; a change re-reads at once.
+    var sourcePreference: PlayerSourcePreference = .automatic {
+        didSet {
+            guard sourcePreference != oldValue else { return }
+            readAllNext = true
+            wake()
+        }
+    }
+
     @ObservationIgnored private let artworkLoader = ArtworkLoader()
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var sleeper: Task<Void, Never>?
     @ObservationIgnored private var isPolling = false
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var tick = 0
+    @ObservationIgnored private var readAllNext = true
+    /// Last state read from each app, for the ones not read this time.
+    @ObservationIgnored private var lastStates: [PlayerSource: PlayerState] = [:]
+    /// Readings during this window do not undo a change just made here.
+    @ObservationIgnored private var holdVolumeUntil: TimeInterval = 0
+    @ObservationIgnored private var holdModesUntil: TimeInterval = 0
+    @ObservationIgnored private var holdFavoriteUntil: TimeInterval = 0
+    @ObservationIgnored private var volumeTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingVolume: Int?
+    @ObservationIgnored private var volumeBeforeMute: Int?
+    @ObservationIgnored private var exportedArtworkPath: String?
+
+    private var bridge: PlayerBridge { PlayerBridge(source: source) }
 
     /// Current position, extrapolated between readings.
     func position() -> TimeInterval {
@@ -38,26 +72,37 @@ final class PlayerController {
 
     func start() {
         guard pollTask == nil else { return }
-        // Spotify announces track and state changes; read right away
-        // instead of waiting for the next poll.
-        observers.append(
-            DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name("com.spotify.client.PlaybackStateChanged"),
+        // Both apps announce track and state changes; read right away
+        // instead of waiting for the next poll. One that starts playing
+        // while the other is followed is checked at once.
+        let distributed = DistributedNotificationCenter.default()
+        for source in PlayerSource.allCases {
+            let observer = distributed.addObserver(
+                forName: Notification.Name(source.playbackNotification),
                 object: nil,
                 queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.wake() }
-            }
-        )
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append(
-                workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                    guard app?.bundleIdentifier == SpotifyBridge.bundleIdentifier else { return }
-                    MainActor.assumeIsolated { self?.wake() }
+            ) { [weak self] note in
+                let started = PlayerSourceChooser.startedPlaying(userInfo: note.userInfo)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if started, source != self.source { self.readAllNext = true }
+                    self.wake()
                 }
-            )
+            }
+            observers.append((distributed, observer))
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        let bundleIDs = Set(PlayerSource.allCases.map(\.bundleIdentifier))
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            let observer = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let id = app?.bundleIdentifier, bundleIDs.contains(id) else { return }
+                MainActor.assumeIsolated {
+                    self?.readAllNext = true
+                    self?.wake()
+                }
+            }
+            observers.append((workspace, observer))
         }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -72,9 +117,8 @@ final class PlayerController {
         pollTask?.cancel()
         pollTask = nil
         sleeper?.cancel()
-        for observer in observers {
-            DistributedNotificationCenter.default().removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        for (center, observer) in observers {
+            center.removeObserver(observer)
         }
         observers.removeAll()
     }
@@ -97,20 +141,84 @@ final class PlayerController {
         send(.seek(position))
     }
 
-    func openSpotify() {
-        SpotifyBridge.launch()
+    /// Sets the app's own volume. Many quick changes (a scroll) send only
+    /// the latest value once the previous one is done.
+    func setVolume(_ value: Int) {
+        let clamped = min(100, max(0, value))
+        guard volume != nil else { return }
+        volume = clamped
+        if clamped > 0 { volumeBeforeMute = nil }
+        holdVolumeUntil = ProcessInfo.processInfo.systemUptime + 1.5
+        pendingVolume = clamped
+        guard volumeTask == nil else { return }
+        let bridge = self.bridge
+        volumeTask = Task {
+            while let next = pendingVolume {
+                pendingVolume = nil
+                try? await bridge.perform(.setVolume(next))
+            }
+            volumeTask = nil
+            holdVolumeUntil = ProcessInfo.processInfo.systemUptime + 0.6
+        }
+    }
+
+    func adjustVolume(by delta: Int) {
+        guard let volume else { return }
+        setVolume(VolumeStep.adjusted(volume, by: delta))
+    }
+
+    func toggleMute() {
+        guard let volume else { return }
+        let result = VolumeStep.toggledMute(volume: volume, remembered: volumeBeforeMute)
+        setVolume(result.volume)
+        volumeBeforeMute = result.remembered
+    }
+
+    func setShuffle(_ on: Bool) {
+        guard track != nil else { return }
+        isShuffling = on
+        holdModesUntil = ProcessInfo.processInfo.systemUptime + 2
+        send(.setShuffle(on))
+    }
+
+    /// Spotify's one-song repeat is set through the Web API by the caller;
+    /// here it only shows.
+    func setRepeat(_ mode: RepeatMode, sendToApp: Bool = true) {
+        guard track != nil else { return }
+        repeatMode = mode
+        holdModesUntil = ProcessInfo.processInfo.systemUptime + 2
+        if sendToApp { send(.setRepeat(mode)) }
+    }
+
+    func setFavorite(_ on: Bool) {
+        guard source == .appleMusic, isFavorite != nil else { return }
+        isFavorite = on
+        holdFavoriteUntil = ProcessInfo.processInfo.systemUptime + 2
+        send(.setFavorite(on))
+    }
+
+    /// Spotify only: plays a playlist or album in the local app.
+    func playContext(_ uri: String) {
+        guard source == .spotify else { return }
+        send(.playContext(uri))
+    }
+
+    func open(_ source: PlayerSource) {
+        PlayerBridge.launch(source)
     }
 
     func refresh() {
+        readAllNext = true
         wake()
     }
 
-    private func send(_ command: SpotifyCommand) {
+    private func send(_ command: PlayerCommand) {
+        let bridge = self.bridge
         Task {
             do {
                 try await bridge.perform(command)
-            } catch SpotifyBridgeError.notAuthorized {
-                status = .needsPermission
+            } catch PlayerBridgeError.notAuthorized {
+                sourceStatus[bridge.source] = .needsPermission
             } catch {
                 // The next reading shows the real state.
             }
@@ -140,69 +248,122 @@ final class PlayerController {
         sleeper?.cancel()
     }
 
+    private struct Reading {
+        var status: Status
+        var snapshot: PlayerSnapshot?
+        var time: TimeInterval
+    }
+
     private func poll() async {
         guard !isPolling else { return }
         isPolling = true
         defer { isPolling = false }
+        tick += 1
 
-        guard SpotifyBridge.isInstalled else {
-            update(status: .notInstalled, snapshot: .stopped)
-            return
+        // The followed app every time. With "自动", the other one too when
+        // nothing plays here, every third time while something does, and at
+        // once when it says it started playing.
+        let fixed = sourcePreference.fixedSource
+        var toRead: [PlayerSource] = [fixed ?? source]
+        if fixed == nil {
+            let readOthers = readAllNext || !(clock.isPlaying && status == .ready) || tick % 3 == 0
+            if readOthers { toRead += PlayerSource.allCases.filter { $0 != source } }
         }
-        guard SpotifyBridge.isRunning else {
-            update(status: .notRunning, snapshot: .stopped)
-            return
+        readAllNext = false
+
+        var readings: [PlayerSource: Reading] = [:]
+        for candidate in toRead {
+            let reading = await read(candidate)
+            readings[candidate] = reading
+            sourceStatus[candidate] = reading.status
+            switch reading.status {
+            case .notInstalled, .notRunning:
+                lastStates[candidate] = nil
+            case .ready:
+                lastStates[candidate] = reading.snapshot?.state ?? .stopped
+            default:
+                // Open but unreadable (no permission yet): it still counts
+                // as open, so its status can show.
+                lastStates[candidate] = .stopped
+            }
+        }
+
+        var chosen = PlayerSourceChooser.choose(preference: sourcePreference, current: source, states: lastStates)
+        if fixed == nil, readings[chosen] == nil {
+            chosen = source
+        }
+        if chosen != source {
+            source = chosen
+            volumeBeforeMute = nil
+        }
+        guard let reading = readings[source] else { return }
+        update(snapshot: reading.snapshot, at: reading.time)
+    }
+
+    private func read(_ candidate: PlayerSource) async -> Reading {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard PlayerBridge.isInstalled(candidate) else {
+            return Reading(status: .notInstalled, snapshot: .stopped, time: now)
+        }
+        guard PlayerBridge.isRunning(candidate) else {
+            return Reading(status: .notRunning, snapshot: .stopped, time: now)
         }
         let started = ProcessInfo.processInfo.systemUptime
         do {
-            let output = try await bridge.readState()
+            let output = try await PlayerBridge(source: candidate).readState()
             let finished = ProcessInfo.processInfo.systemUptime
             if output == "notrunning" {
-                update(status: .notRunning, snapshot: .stopped)
-                return
+                return Reading(status: .notRunning, snapshot: .stopped, time: finished)
             }
-            guard let snapshot = SpotifyScriptOutput.parse(output) else {
-                update(status: .failed("读不懂 Spotify 返回的播放状态"), snapshot: nil)
-                return
+            let snapshot = candidate == .spotify ? SpotifyScriptOutput.parse(output) : MusicScriptOutput.parse(output)
+            guard let snapshot else {
+                return Reading(status: .failed("读不懂 \(candidate.displayName) 返回的播放状态"), snapshot: nil, time: finished)
             }
             // The reading was taken somewhere during the script; the middle
             // is the best estimate.
-            update(status: .ready, snapshot: snapshot, at: started + (finished - started) / 2)
-        } catch SpotifyBridgeError.notAuthorized {
-            update(status: .needsPermission, snapshot: .stopped)
-        } catch SpotifyBridgeError.notRunning {
-            update(status: .notRunning, snapshot: .stopped)
-        } catch SpotifyBridgeError.scriptFailed(let message) {
-            update(status: .failed(message), snapshot: nil)
+            return Reading(status: .ready, snapshot: snapshot, time: started + (finished - started) / 2)
+        } catch PlayerBridgeError.notAuthorized {
+            return Reading(status: .needsPermission, snapshot: .stopped, time: now)
+        } catch PlayerBridgeError.notRunning {
+            return Reading(status: .notRunning, snapshot: .stopped, time: now)
+        } catch PlayerBridgeError.scriptFailed(let message) {
+            return Reading(status: .failed(message), snapshot: nil, time: now)
         } catch {
-            update(status: .failed(error.localizedDescription), snapshot: nil)
+            return Reading(status: .failed(error.localizedDescription), snapshot: nil, time: now)
         }
     }
 
-    private func update(
-        status newStatus: Status,
-        snapshot: PlayerSnapshot?,
-        at time: TimeInterval = ProcessInfo.processInfo.systemUptime
-    ) {
-        if status != newStatus { status = newStatus }
+    private func update(snapshot: PlayerSnapshot?, at time: TimeInterval) {
         guard let snapshot else { return }
 
         var newClock = clock
         newClock.apply(snapshot, at: time)
         if newClock != clock { clock = newClock }
 
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= holdVolumeUntil, volume != snapshot.volume { volume = snapshot.volume }
+        if now >= holdModesUntil {
+            if isShuffling != snapshot.isShuffling { isShuffling = snapshot.isShuffling }
+            if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
+        }
+        if now >= holdFavoriteUntil, isFavorite != snapshot.isFavorite { isFavorite = snapshot.isFavorite }
+
         if snapshot.track != track {
-            let previousArtworkURL = track?.artworkURL
+            let previous = track
             track = snapshot.track
-            if track?.artworkURL != previousArtworkURL {
+            if source == .appleMusic {
+                if track?.id != previous?.id { loadMusicArtwork() }
+            } else if track?.artworkURL != previous?.artworkURL || previous.map({ PlayerSource(trackID: $0.id) }) == .appleMusic {
                 loadArtwork(track?.artworkURL)
             }
         }
     }
 
-    /// Fixed playing state for rendering previews without Spotify.
-    func showPreview(track: Track, position: TimeInterval, artwork: Artwork?) {
-        update(status: .ready, snapshot: PlayerSnapshot(track: track, state: .playing, position: position))
+    /// Fixed playing state for rendering previews without a player.
+    func showPreview(track: Track, position: TimeInterval, artwork: Artwork?, volume: Int? = 64) {
+        sourceStatus[source] = .ready
+        update(snapshot: PlayerSnapshot(track: track, state: .playing, position: position, volume: volume, isShuffling: false, repeatMode: .off), at: ProcessInfo.processInfo.systemUptime)
+        self.volume = volume
         self.artwork = artwork
     }
 
@@ -215,6 +376,34 @@ final class PlayerController {
         artworkTask = Task {
             let loaded = await artworkLoader.artwork(for: url)
             guard !Task.isCancelled, track?.artworkURL == url else { return }
+            artwork = loaded
+        }
+    }
+
+    /// Music hands over the cover as data: written to a file in Caches and
+    /// read from there. Only the playing song's file is kept.
+    private func loadMusicArtwork() {
+        artworkTask?.cancel()
+        artwork = nil
+        guard let trackID = track?.id else { return }
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lyris/MusicArtwork", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = trackID.replacingOccurrences(of: MusicScriptOutput.idPrefix, with: "")
+            .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "cover"
+        let file = folder.appendingPathComponent(String(name.prefix(80)) + ".img")
+        let previous = exportedArtworkPath
+        let bridge = PlayerBridge(source: .appleMusic)
+        artworkTask = Task {
+            let written = await bridge.exportArtwork(to: file.path)
+            guard !Task.isCancelled, track?.id == trackID else { return }
+            if let previous, previous != file.path {
+                try? FileManager.default.removeItem(atPath: previous)
+            }
+            exportedArtworkPath = written ? file.path : nil
+            guard written else { return }
+            let loaded = await artworkLoader.artwork(for: file)
+            guard !Task.isCancelled, track?.id == trackID else { return }
             artwork = loaded
         }
     }

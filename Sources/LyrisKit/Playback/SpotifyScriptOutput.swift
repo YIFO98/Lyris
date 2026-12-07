@@ -53,7 +53,7 @@ public enum SpotifyScriptOutput {
             position: max(0, duration > 0 ? min(position, duration) : position),
             volume: fields.count > 10 ? number(fields[10]).map { Int($0.rounded()) } : nil,
             isShuffling: fields.count > 8 ? bool(fields[8]) : nil,
-            isRepeating: fields.count > 9 ? bool(fields[9]) : nil
+            repeatMode: fields.count > 9 ? bool(fields[9]).map { $0 ? .all : .off } : nil
         )
     }
 

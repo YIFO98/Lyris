@@ -192,44 +192,66 @@ private struct PlayerStatusView: View {
     let model: AppModel
 
     var body: some View {
-        switch model.player.status {
+        let player = model.player
+        let name = player.source.displayName
+        let followsBoth = model.preferences.playerSource == .automatic
+        switch player.status {
         case .starting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("正在连接 Spotify…").foregroundStyle(.secondary)
+                Text("正在连接 \(name)…").foregroundStyle(.secondary)
             }
         case .notInstalled:
             Notice(
                 symbol: "exclamationmark.triangle",
-                title: "没有找到 Spotify",
-                detail: "Lyris 读取 Spotify 桌面版的播放信息，请先安装 Spotify。"
+                title: "没有找到 \(name)",
+                detail: player.source == .spotify
+                    ? "Lyris 读取 Spotify 桌面版或「音乐」App 的播放信息。请先安装 Spotify，或在设置里改成跟着 Apple Music。"
+                    : "没有找到「音乐」App。可以在设置里改成跟着 Spotify。"
             ) {
-                Link("下载 Spotify", destination: URL(string: "https://www.spotify.com/download/mac/")!)
+                HStack {
+                    if player.source == .spotify {
+                        Link("下载 Spotify", destination: URL(string: "https://www.spotify.com/download/mac/")!)
+                    }
+                    Button("设置…") { model.openSettings() }
+                }
             }
         case .notRunning:
-            Notice(symbol: "moon.zzz", title: "Spotify 没有在运行", detail: "打开 Spotify 播放音乐，歌词会自动出现。") {
-                Button("打开 Spotify") { model.player.openSpotify() }
+            if followsBoth {
+                Notice(symbol: "moon.zzz", title: "没有在运行的播放器", detail: "打开 Spotify 或 Apple Music 播放音乐，歌词会自动出现。") {
+                    HStack {
+                        ForEach(PlayerSource.allCases, id: \.self) { source in
+                            if PlayerBridge.isInstalled(source) {
+                                Button("打开 \(source.displayName)") { player.open(source) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Notice(symbol: "moon.zzz", title: "\(name) 没有在运行", detail: "打开 \(name) 播放音乐，歌词会自动出现。") {
+                    Button("打开 \(name)") { player.open(player.source) }
+                }
             }
         case .needsPermission:
             Notice(
                 symbol: "lock.shield",
-                title: "需要允许 Lyris 控制 Spotify",
-                detail: "在「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面的 Spotify 开关。"
+                title: "需要允许 Lyris 控制 \(name)",
+                detail: "在「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面的 \(player.source == .spotify ? "Spotify" : "「音乐」") 开关。"
             ) {
                 HStack {
                     Button("打开系统设置") { SystemSettings.openAutomation() }
-                    Button("重新检查") { model.player.refresh() }
+                    Button("重新检查") { player.refresh() }
                 }
             }
         case .failed(let message):
-            Notice(symbol: "exclamationmark.triangle", title: "读取 Spotify 出错", detail: message) {
-                Button("重试") { model.player.refresh() }
+            Notice(symbol: "exclamationmark.triangle", title: "读取 \(name) 出错", detail: message) {
+                Button("重试") { player.refresh() }
             }
         case .ready:
-            if model.player.track != nil {
+            if player.track != nil {
                 NowPlayingSection(model: model)
             } else {
-                Notice(symbol: "pause.circle", title: "Spotify 没有在播放", detail: "开始播放后，这里会显示歌曲和歌词。") {
+                Notice(symbol: "pause.circle", title: "\(name) 没有在播放", detail: "开始播放后，这里会显示歌曲和歌词。") {
                     EmptyView()
                 }
             }
@@ -269,6 +291,14 @@ private struct NowPlayingSection: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            HStack(spacing: 14) {
+                ShuffleButton(model: model, size: 12)
+                RepeatButton(model: model, size: 12)
+                Spacer()
+                VolumeSlider(model: model, width: 120)
+                PlaybackMenu(model: model, size: 13)
+            }
+            .foregroundStyle(.white.opacity(0.85))
         }
     }
 }

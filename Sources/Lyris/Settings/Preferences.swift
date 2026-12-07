@@ -357,6 +357,16 @@ final class Preferences {
         didSet { defaults.set(autoHideEnabled, forKey: Keys.autoHideEnabled) }
     }
 
+    /// Which app the lyrics follow: whichever plays, Spotify, or Apple Music.
+    var playerSource: PlayerSourcePreference {
+        didSet { defaults.set(playerSource.rawValue, forKey: Keys.playerSource) }
+    }
+
+    /// Scrolling over the island, card or desktop lyrics changes the volume.
+    var scrollAdjustsVolume: Bool {
+        didSet { defaults.set(scrollAdjustsVolume, forKey: Keys.scrollAdjustsVolume) }
+    }
+
     /// Client ID of the user's own Spotify app. Not a secret with PKCE.
     var spotifyClientID: String {
         didSet { defaults.set(spotifyClientID, forKey: Keys.spotifyClientID) }
@@ -431,10 +441,21 @@ final class Preferences {
         exchangeRates = Self.load(ExchangeRates.self, from: defaults, key: Keys.exchangeRates) ?? .defaults
         translationStyle = defaults.string(forKey: Keys.translationStyle)
             .flatMap(TranslationStyle.init(rawValue:)) ?? .natural
-        hotkeys = Self.load([HotkeyAction: KeyCombo].self, from: defaults, key: Keys.hotkeys) ?? HotkeyAction.defaults
+        let storedHotkeys = Self.load([HotkeyAction: KeyCombo].self, from: defaults, key: Keys.hotkeys)
+        let knownActions = defaults.stringArray(forKey: Keys.knownHotkeyActions)
+            .map { Set($0.compactMap(HotkeyAction.init(rawValue:))) } ?? HotkeyAction.round6Actions
+        hotkeys = storedHotkeys.map { HotkeyAction.addingNewDefaults(to: $0, known: knownActions) } ?? HotkeyAction.defaults
         hotkeysEnabled = defaults.object(forKey: Keys.hotkeysEnabled) as? Bool ?? true
         watchedApps = Self.load([WatchedApp].self, from: defaults, key: Keys.watchedApps) ?? WatchedApp.defaults
         autoHideEnabled = defaults.object(forKey: Keys.autoHideEnabled) as? Bool ?? true
+        playerSource = defaults.string(forKey: Keys.playerSource)
+            .flatMap(PlayerSourcePreference.init(rawValue:)) ?? .automatic
+        scrollAdjustsVolume = defaults.object(forKey: Keys.scrollAdjustsVolume) as? Bool ?? true
+        // New shortcuts join saved ones once; later clears are respected.
+        if let storedHotkeys, storedHotkeys != hotkeys {
+            save(hotkeys, forKey: Keys.hotkeys)
+        }
+        defaults.set(HotkeyAction.allCases.map(\.rawValue), forKey: Keys.knownHotkeyActions)
     }
 
     /// Carries over the single style from the first 2.0 builds.
@@ -500,6 +521,9 @@ final class Preferences {
         static let hotkeysEnabled = "v2.hotkeys.enabled"
         static let watchedApps = "v2.autoHide.apps"
         static let autoHideEnabled = "v2.autoHide.enabled"
+        static let knownHotkeyActions = "v2.hotkeys.known"
+        static let playerSource = "v2.player.source"
+        static let scrollAdjustsVolume = "v2.volume.scroll"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

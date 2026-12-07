@@ -63,8 +63,15 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable, Identifiable 
     case earlier
     case later
     case immersive
+    case volumeUp
+    case volumeDown
 
     public var id: Self { self }
+
+    /// The actions that existed before round 7. Saved shortcuts from then
+    /// get the new actions' defaults added; a shortcut someone cleared on
+    /// purpose stays cleared.
+    public static let round6Actions: Set<HotkeyAction> = [.toggleLyrics, .toggleLike, .earlier, .later, .immersive]
 
     public var title: String {
         switch self {
@@ -73,6 +80,8 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable, Identifiable 
         case .earlier: "歌词提前 0.5 秒"
         case .later: "歌词推后 0.5 秒"
         case .immersive: "沉浸全屏 开 / 关"
+        case .volumeUp: "音量调高"
+        case .volumeDown: "音量调低"
         }
     }
 
@@ -84,7 +93,22 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable, Identifiable 
         case .earlier: KeyCombo(keyCode: 123, modifiers: KeyCombo.hyper) // ←
         case .later: KeyCombo(keyCode: 124, modifiers: KeyCombo.hyper) // →
         case .immersive: KeyCombo(keyCode: 3, modifiers: KeyCombo.hyper) // F
+        case .volumeUp: KeyCombo(keyCode: 126, modifiers: KeyCombo.hyper) // ↑
+        case .volumeDown: KeyCombo(keyCode: 125, modifiers: KeyCombo.hyper) // ↓
         }
+    }
+
+    /// Adds the default of every action not in `known`, unless its keys
+    /// are already taken by another action.
+    public static func addingNewDefaults(to bindings: [HotkeyAction: KeyCombo], known: Set<HotkeyAction>) -> [HotkeyAction: KeyCombo] {
+        var result = bindings
+        for action in allCases where !known.contains(action) && result[action] == nil {
+            let combo = action.defaultCombo
+            if conflict(for: combo, assigning: action, in: result) == nil {
+                result[action] = combo
+            }
+        }
+        return result
     }
 
     public static var defaults: [HotkeyAction: KeyCombo] {

@@ -34,6 +34,17 @@ struct ControlsSettings: View {
                 )
             }
 
+            Section {
+                Toggle("鼠标停在灵动岛、卡片、桌面歌词上时，滚动滚轮调音量", isOn: $preferences.scrollAdjustsVolume)
+            } header: {
+                Text("音量")
+            } footer: {
+                SettingsNote(
+                    "每格 5%，触控板按滑动距离算。",
+                    details: "调的是正在跟的那个 App（Spotify 或「音乐」）的音量，不是系统音量。点喇叭按钮静音，再点恢复。"
+                )
+            }
+
             AutoHideSection(model: model)
 
             Section {

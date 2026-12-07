@@ -211,7 +211,7 @@ private struct NowPlayingColumn: View {
                 Text(model.player.track?.title ?? "没有在播放")
                     .font(.title2.weight(.semibold))
                     .lineLimit(2)
-                Text(model.player.track?.artist ?? "在 Spotify 里播放一首歌")
+                Text(model.player.track?.artist ?? "在 Spotify 或 Apple Music 里播放一首歌")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -233,6 +233,14 @@ private struct NowPlayingColumn: View {
                         Spacer()
                         LikeButton(model: model, size: 17)
                     }
+                }
+                .frame(width: 260)
+                HStack(spacing: 14) {
+                    ShuffleButton(model: model, size: 13)
+                    RepeatButton(model: model, size: 13)
+                    Spacer()
+                    VolumeSlider(model: model, width: 110)
+                    PlaybackMenu(model: model, size: 14)
                 }
                 .frame(width: 260)
             }
@@ -354,7 +362,7 @@ private struct LyricsColumn: View {
                 ContentUnavailableView(
                     "没有在播放",
                     systemImage: "music.note",
-                    description: Text("在 Spotify 里播放一首歌，歌词会显示在这里。")
+                    description: Text("在 Spotify 或 Apple Music 里播放一首歌，歌词会显示在这里。")
                 )
             } else {
                 switch lyrics.state {

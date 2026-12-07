@@ -50,6 +50,11 @@ struct CardView: View {
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
         .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork, artwork: model.player.artwork))
         .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : colorScheme)
+        .overlay(alignment: .bottomTrailing) {
+            VolumeFlash(model: model)
+                .padding(.trailing, 14)
+                .padding(.bottom, 10)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeOut(duration: 0.18), value: hover.isHovering)
     }
@@ -84,9 +89,12 @@ struct CardView: View {
     private var controls: some View {
         HStack(spacing: 12) {
             TransportControls(player: model.player, size: 11, spacing: 13)
+            VolumeButton(model: model, size: 11)
+                .opacity(0.8)
             Spacer(minLength: 0)
             // Three buttons, so the small card does not feel crowded; the
             // lyrics window, full screen and settings are in the last one.
+            // Shuffle and repeat are in the menu bar and the lyrics window.
             HStack(spacing: 12) {
                 LikeButton(model: model, size: 11)
                 PlaylistMenu(model: model, size: 11)

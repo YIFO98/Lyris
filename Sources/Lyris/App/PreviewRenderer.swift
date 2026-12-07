@@ -248,6 +248,7 @@ enum PreviewRenderer {
         }
 
         renderPopup(to: folder)
+        renderRound7(to: folder)
         renderBrand(to: folder)
         renderSettings(to: folder)
         checkSettingsWindow(to: folder)
@@ -412,6 +413,65 @@ enum PreviewRenderer {
         model.preferences.desktopLyricsLocked = lockedBefore
         model.preferences.popupStyle = saved.0
         model.preferences.popupBackdrop = saved.1
+    }
+
+    /// Round 7: whole-bar opacity, the volume and playback controls, and
+    /// the menu-bar window drawn in a real window so the slider shows.
+    static func renderRound7(to folder: URL) {
+        let model = AppModel.shared
+        let savedAppearance = model.preferences.appearance
+        let lockedBefore = model.preferences.desktopLyricsLocked
+        model.preferences.desktopLyricsLocked = false
+        let size = CGSize(width: LyricsAppearance.defaultWidth, height: LyricsAppearance().desktopHeight)
+
+        // Overall opacity takes the words down with the background; under
+        // the pointer the bar comes back to full.
+        for (name, opacity, hovering) in [("desktop-opacity-50", 0.5, false), ("desktop-opacity-50-hover", 0.5, true), ("desktop-opacity-25", 0.25, false)] {
+            var appearance = LyricsAppearance()
+            appearance.background = .artwork
+            appearance.overallOpacity = opacity
+            model.preferences.appearance = appearance
+            let hover = HoverState()
+            hover.isHovering = hovering
+            let view = DesktopLyricsView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            write(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+        // Glass below 90%: the glass itself fades, the words stay.
+        for percent in [90, 50, 20] {
+            var appearance = LyricsAppearance()
+            appearance.background = .glass
+            appearance.backgroundOpacity = Double(percent) / 100
+            model.preferences.appearance = appearance
+            let view = DesktopLyricsView(model: model, hover: HoverState())
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            write(view, size: size, to: folder.appendingPathComponent("desktop-glass-\(percent).png"))
+        }
+        model.preferences.appearance = savedAppearance
+        model.preferences.desktopLyricsLocked = lockedBefore
+
+        // The level that shows after a scroll or a shortcut.
+        let flash = ZStack(alignment: .bottomTrailing) {
+            CardView(model: model, hover: HoverState())
+                .environment(\.switchOverlayStyle, { _ in })
+            VolumeFlash(model: model, pinned: true)
+                .padding(8)
+        }
+        .frame(width: CardLayout.size.width, height: CardLayout.size.height)
+        .background(wallpaper)
+        write(flash, size: CardLayout.size, to: folder.appendingPathComponent("card-volume-flash.png"))
+
+        // The menu-bar window with shuffle, repeat and the volume slider.
+        // Sliders and menus only draw in a real window.
+        let popup = MenuBarView(model: model)
+            .frame(width: 340)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 340, height: 560, alignment: .top)
+            .background(Color(white: 0.16))
+        snapshot(popup, size: CGSize(width: 340, height: 560), to: folder.appendingPathComponent("popup-controls-window.png"))
     }
 
     private static func write<V: View>(_ view: V, size: CGSize, to url: URL, scale: CGFloat = 2) {

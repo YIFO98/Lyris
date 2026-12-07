@@ -60,7 +60,14 @@ public struct PlayerSnapshot: Equatable, Sendable {
     /// 0...100, when the player reports it.
     public var volume: Int?
     public var isShuffling: Bool?
-    public var isRepeating: Bool?
+    public var repeatMode: RepeatMode?
+    /// Apple Music's favorite flag; Spotify's heart comes from the Web API.
+    public var isFavorite: Bool?
+
+    /// Spotify's AppleScript only knows on or off; "on" repeats the list.
+    public var isRepeating: Bool? {
+        repeatMode.map { $0 != .off }
+    }
 
     public init(
         track: Track?,
@@ -68,14 +75,16 @@ public struct PlayerSnapshot: Equatable, Sendable {
         position: TimeInterval,
         volume: Int? = nil,
         isShuffling: Bool? = nil,
-        isRepeating: Bool? = nil
+        repeatMode: RepeatMode? = nil,
+        isFavorite: Bool? = nil
     ) {
         self.track = track
         self.state = state
         self.position = position
         self.volume = volume
         self.isShuffling = isShuffling
-        self.isRepeating = isRepeating
+        self.repeatMode = repeatMode
+        self.isFavorite = isFavorite
     }
 
     public static let stopped = PlayerSnapshot(track: nil, state: .stopped, position: 0)

@@ -267,9 +267,19 @@ private struct GeneralSettings: View {
             }
 
             Section {
-                LabeledContent("状态") {
-                    Label(statusText, systemImage: statusSymbol)
-                        .foregroundStyle(model.player.status == .ready ? .green : .secondary)
+                Picker("跟着哪个 App", selection: Binding(
+                    get: { model.preferences.playerSource },
+                    set: { model.preferences.playerSource = $0 }
+                )) {
+                    Text("自动（哪个在放跟哪个）").tag(PlayerSourcePreference.automatic)
+                    Text("Spotify").tag(PlayerSourcePreference.spotify)
+                    Text("Apple Music").tag(PlayerSourcePreference.appleMusic)
+                }
+                ForEach(PlayerSource.allCases, id: \.self) { source in
+                    LabeledContent(source.displayName) {
+                        Label(statusText(source), systemImage: statusSymbol(source))
+                            .foregroundStyle(model.player.sourceStatus[source] == .ready ? .green : .secondary)
+                    }
                 }
                 HStack {
                     Button("打开自动化权限设置") { SystemSettings.openAutomation() }
@@ -277,11 +287,11 @@ private struct GeneralSettings: View {
                     Spacer()
                 }
             } header: {
-                Text("Spotify")
+                Text("播放来源")
             } footer: {
                 SettingsNote(
                     "播放信息走本机「自动化」权限，不经过网络。",
-                    details: "歌曲和播放进度通过 macOS 的「自动化」权限从本机 Spotify 读取，不经过网络，所以歌词同步不受下面的登录影响。"
+                    details: "歌曲和播放进度通过 macOS 的「自动化」权限从本机 Spotify 或「音乐」App 读取，不经过网络，所以歌词同步不受下面的 Spotify 登录影响。第一次读「音乐」App 时系统会问能不能让 Lyris 控制「音乐」，点「好」。选「自动」时哪个 App 开始放歌就跟哪个，两个都在放时不来回跳。"
                 )
             }
 
@@ -294,19 +304,19 @@ private struct GeneralSettings: View {
         }
     }
 
-    private var statusText: String {
-        switch model.player.status {
+    private func statusText(_ source: PlayerSource) -> String {
+        switch model.player.sourceStatus[source] ?? .starting {
         case .starting: "正在连接…"
-        case .notInstalled: "没有安装 Spotify"
-        case .notRunning: "Spotify 没有在运行"
+        case .notInstalled: "没有安装"
+        case .notRunning: "没有在运行"
         case .needsPermission: "还没有授权"
-        case .ready: "已连接"
+        case .ready: source == model.player.source ? "已连接 · 歌词跟着它" : "已连接"
         case .failed(let message): message
         }
     }
 
-    private var statusSymbol: String {
-        switch model.player.status {
+    private func statusSymbol(_ source: PlayerSource) -> String {
+        switch model.player.sourceStatus[source] ?? .starting {
         case .ready: "checkmark.circle.fill"
         case .needsPermission: "lock"
         case .failed, .notInstalled: "exclamationmark.triangle"
@@ -315,7 +325,7 @@ private struct GeneralSettings: View {
     }
 }
 
-/// Optional sign-in for saving songs to Liked Songs.
+/// Optional sign-in: Liked Songs, playlists, and Premium playback control.
 private struct SpotifyAccountSection: View {
     let model: AppModel
     @State private var showsSteps = false
@@ -357,8 +367,8 @@ private struct SpotifyAccountSection: View {
             HStack {
                 switch account.state {
                 case .signedIn:
-                    if account.playlistState == .needsSignIn {
-                        Button("重新登录，开通加到歌单") { account.signIn() }
+                    if account.playlistState == .needsSignIn || account.playbackAccess == .needsSignIn {
+                        Button("重新登录，开通新功能") { account.signIn() }
                     }
                     Button("退出登录") { account.signOut() }
                 case .signingIn:
@@ -380,8 +390,13 @@ private struct SpotifyAccountSection: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.trailing)
             }
-            if account.isSignedIn, account.playlistState == .needsSignIn {
-                Label("你是在加歌单功能之前登录的。重新登录一次、在浏览器里点同意，就能加到歌单。", systemImage: "info.circle")
+            LabeledContent("Premium 再多出") {
+                Text("单曲循环、换播放设备、看接下来播放、直接播你的歌单")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+            if account.isSignedIn, account.playlistState == .needsSignIn || account.playbackAccess == .needsSignIn {
+                Label("你是在这些功能之前登录的。重新登录一次、在浏览器里点同意，就能用加歌单和播放控制。", systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -710,6 +725,19 @@ private struct DesktopLyricsSettings: View {
                 SettingsNote("预览会跟着下面的设置实时变化。")
             }
 
+            Section {
+                LabeledContent("整体不透明度") {
+                    PercentSlider(value: $preferences.appearance.overallOpacity, range: LyricsAppearance.overallOpacityRange)
+                }
+            } header: {
+                Text("整体")
+            } footer: {
+                SettingsNote(
+                    "连字带背景一起变淡，看视频或干活时不抢眼。",
+                    details: "鼠标移到歌词上时会恢复清晰，方便点按；锁定（鼠标穿透）时一直保持变淡。下面的「不透明度」只管背景。"
+                )
+            }
+
             Section("背景") {
                 Picker("样式", selection: $preferences.appearance.background) {
                     ForEach(LyricsAppearance.Background.allCases) { background in
@@ -894,6 +922,7 @@ private struct DesktopLyricsPreview: View {
                 trackInfo: "Morning Light · Lyris",
                 fontName: model.preferences.lyricFontName
             )
+            .opacity(appearance.overallOpacity)
             .frame(height: appearance.desktopHeight)
             .padding(.horizontal, 14)
         }
@@ -1746,7 +1775,7 @@ private struct AboutSettings: View {
             Text("版本 \(AppModel.version)")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Text("常驻菜单栏的 Spotify 歌词")
+            Text("常驻菜单栏的 Spotify 和 Apple Music 歌词")
                 .font(.callout)
             VStack(spacing: 6) {
                 Link("GitHub 项目主页", destination: URL(string: "https://github.com/YIFO98/Lyris")!).settingsLink()

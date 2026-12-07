@@ -235,7 +235,7 @@ struct ImmersiveNowPlaying: View {
                 Text(model.player.track?.title ?? "没有在播放")
                     .font(.system(size: metrics.title * 0.78, weight: .semibold))
                     .lineLimit(2)
-                Text(model.player.track?.artist ?? "在 Spotify 里播放一首歌")
+                Text(model.player.track?.artist ?? "在 Spotify 或 Apple Music 里播放一首歌")
                     .font(.system(size: metrics.title * 0.55))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -261,7 +261,7 @@ private struct ImmersiveLyricsColumn: View {
         case .loaded(let document) where document.kind == .unsynced:
             ImmersivePlainLyrics(model: model, document: document, metrics: metrics, centered: centered)
         default:
-            Text(model.player.track == nil ? "在 Spotify 里播放一首歌" : model.statusLine())
+            Text(model.player.track == nil ? "在 Spotify 或 Apple Music 里播放一首歌" : model.statusLine())
                 .font(.system(size: metrics.line * 0.7, weight: .bold))
                 .foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(centered ? .center : .leading)
@@ -420,6 +420,8 @@ private struct ImmersiveControls: View {
             TransportControls(player: model.player, size: 18, spacing: 30)
             LikeButton(model: model, size: 16)
             PlaylistMenu(model: model, size: 16)
+            PlaybackMenu(model: model, size: 16)
+            VolumeButton(model: model, size: 16)
             Divider().frame(height: 20)
             Button {
                 model.preferences.showsTranslation.toggle()

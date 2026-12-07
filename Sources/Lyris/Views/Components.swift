@@ -76,20 +76,23 @@ extension View {
 
 // MARK: Like
 
-/// Saves the playing song to Liked Songs. Shown only after signing in to
-/// Spotify in Settings.
+/// The heart: Liked Songs on Spotify (after signing in), favorite in
+/// Apple Music.
 struct LikeButton: View {
     let model: AppModel
     var size: CGFloat = 13
 
     var body: some View {
-        let spotify = model.spotify
-        if spotify.canSaveCurrentTrack {
-            let saved = spotify.isCurrentTrackSaved == true
+        if model.canLikeCurrentTrack {
+            let saved = model.isCurrentTrackLiked == true
+            let music = model.player.source == .appleMusic
+            let title = music
+                ? (saved ? "取消喜爱" : "喜爱这首歌")
+                : (saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲")
             Button {
-                spotify.toggleCurrentTrackSaved()
+                model.toggleLike()
             } label: {
-                Label(saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲", systemImage: saved ? "heart.fill" : "heart")
+                Label(title, systemImage: saved ? "heart.fill" : "heart")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(saved ? AnyShapeStyle(Color.pink) : AnyShapeStyle(.secondary))
@@ -97,8 +100,285 @@ struct LikeButton: View {
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
-            .disabled(spotify.isCurrentTrackSaved == nil || spotify.isUpdatingSaved)
-            .help(spotify.libraryMessage ?? (saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲"))
+            .disabled(model.isCurrentTrackLiked == nil || model.isUpdatingLike)
+            .help((music ? nil : model.spotify.libraryMessage) ?? title)
+        }
+    }
+}
+
+// MARK: Volume, shuffle, repeat
+
+enum VolumeSymbol {
+    static func name(for volume: Int?) -> String {
+        switch volume ?? 0 {
+        case 0: "speaker.slash.fill"
+        case ..<34: "speaker.wave.1.fill"
+        case ..<67: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
+        }
+    }
+}
+
+/// A speaker icon: click to mute and back, scroll over it (or over the
+/// whole surface) to change the volume.
+struct VolumeButton: View {
+    let model: AppModel
+    var size: CGFloat = 13
+
+    var body: some View {
+        let volume = model.player.volume
+        if volume != nil {
+            Button {
+                model.player.toggleMute()
+            } label: {
+                Label(volume == 0 ? "取消静音" : "静音", systemImage: VolumeSymbol.name(for: volume))
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+                    .frame(width: size * 1.5, alignment: .leading)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .noKeyboardFocus()
+            .help("音量 \(volume ?? 0)%：点一下静音，在歌词上滚动滚轮调大小")
+        }
+    }
+}
+
+/// Speaker icon and a slider, for the menu bar popover and the lyrics
+/// window where there is room.
+struct VolumeSlider: View {
+    let model: AppModel
+    var width: CGFloat = 110
+
+    var body: some View {
+        if let volume = model.player.volume {
+            HStack(spacing: 6) {
+                VolumeButton(model: model, size: 12)
+                Slider(
+                    value: Binding(
+                        get: { Double(model.player.volume ?? volume) },
+                        set: { model.player.setVolume(Int($0.rounded())) }
+                    ),
+                    in: 0...100
+                )
+                .controlSize(.mini)
+                .frame(width: width)
+                .noKeyboardFocus()
+                .help("音量 \(volume)%")
+            }
+        }
+    }
+}
+
+struct ShuffleButton: View {
+    let model: AppModel
+    var size: CGFloat = 12
+
+    var body: some View {
+        if let on = model.player.isShuffling {
+            Button {
+                model.player.setShuffle(!on)
+            } label: {
+                Label(on ? "关闭随机播放" : "随机播放", systemImage: "shuffle")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(on ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.secondary))
+            }
+            .buttonStyle(.plain)
+            .noKeyboardFocus()
+            .help(on ? "随机播放：开" : "随机播放：关")
+        }
+    }
+}
+
+struct RepeatButton: View {
+    let model: AppModel
+    var size: CGFloat = 12
+
+    var body: some View {
+        if let mode = model.repeatMode {
+            Button {
+                model.cycleRepeat()
+            } label: {
+                Label(RepeatTitle.of(mode), systemImage: mode == .one ? "repeat.1" : "repeat")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(mode == .off ? AnyShapeStyle(.secondary) : AnyShapeStyle(BrandBackdrop.coral))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .noKeyboardFocus()
+            .help(RepeatTitle.help(mode, canRepeatOne: model.canRepeatOne))
+        }
+    }
+}
+
+enum RepeatTitle {
+    static func of(_ mode: RepeatMode) -> String {
+        switch mode {
+        case .off: "不循环"
+        case .all: "列表循环"
+        case .one: "单曲循环"
+        }
+    }
+
+    static func help(_ mode: RepeatMode, canRepeatOne: Bool) -> String {
+        let next = mode.next(allowsOne: canRepeatOne)
+        let hint = canRepeatOne ? "" : "（Spotify 单曲循环要在设置里登录）"
+        return "\(of(mode))，点一下换成\(of(next))\(hint)"
+    }
+}
+
+/// Shuffle and repeat, then for Spotify accounts: the device it plays on,
+/// what comes next, and playlists to start. Shown next to the heart.
+struct PlaybackMenu: View {
+    let model: AppModel
+    var size: CGFloat = 13
+
+    var body: some View {
+        if model.player.track != nil {
+            Menu {
+                content
+            } label: {
+                Label("播放选项", systemImage: "music.note.list")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .noKeyboardFocus()
+            .help("随机、循环、播放设备、接下来播放、播放歌单")
+            .onAppear { model.spotify.refreshPlaybackExtras() }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let player = model.player
+        if let shuffling = player.isShuffling {
+            Button {
+                player.setShuffle(!shuffling)
+            } label: {
+                if shuffling { Label("随机播放", systemImage: "checkmark") } else { Text("随机播放") }
+            }
+        }
+        if let current = model.repeatMode {
+            Menu("循环：\(RepeatTitle.of(current))") {
+                ForEach(RepeatMode.allCases, id: \.self) { mode in
+                    Button {
+                        model.setRepeat(mode)
+                    } label: {
+                        if mode == current { Label(RepeatTitle.of(mode), systemImage: "checkmark") } else { Text(RepeatTitle.of(mode)) }
+                    }
+                    .disabled(mode == .one && !model.canRepeatOne)
+                }
+            }
+        }
+        if model.showsSpotifyPlaybackExtras {
+            spotifyExtras
+        } else if player.source == .spotify {
+            Divider()
+            Text("登录 Spotify 后还能换播放设备、看接下来播放、直接放歌单")
+            Button("去设置里登录…") { model.openSettings() }
+        }
+    }
+
+    @ViewBuilder
+    private var spotifyExtras: some View {
+        let spotify = model.spotify
+        Divider()
+        if spotify.playbackAccess == .needsSignIn {
+            Text("播放控制要多一项权限")
+            Button("去设置里重新登录 Spotify…") { model.openSettings() }
+        } else {
+            Menu("播放设备") {
+                if spotify.devices.isEmpty {
+                    Text("没有找到其他设备")
+                }
+                ForEach(spotify.devices) { device in
+                    Button {
+                        spotify.transfer(to: device)
+                    } label: {
+                        Label(device.isActive ? "\(device.name)（正在播放）" : device.name, systemImage: device.isActive ? "checkmark" : device.symbol)
+                    }
+                    .disabled(device.isActive || device.isRestricted)
+                }
+                Divider()
+                Button("刷新") { spotify.refreshPlaybackExtras(force: true) }
+            }
+            Menu("接下来播放") {
+                if spotify.queue.isEmpty {
+                    Text("队列是空的")
+                }
+                ForEach(Array(spotify.queue.enumerated()), id: \.offset) { _, item in
+                    Text(item.artist.isEmpty ? item.title : "\(item.title) · \(item.artist)")
+                }
+            }
+            Menu("播放歌单") {
+                Button("喜欢的歌曲") { spotify.playLikedSongs() }
+                    .disabled(spotify.userID == nil)
+                if !spotify.allPlaylists.isEmpty { Divider() }
+                ForEach(spotify.allPlaylists) { playlist in
+                    Button(playlist.name) { spotify.play(playlist) }
+                }
+                if spotify.allPlaylists.isEmpty {
+                    Text(spotify.playlistState == .loading ? "正在读取歌单…" : "没有读到歌单")
+                }
+            }
+            if let message = spotify.playerMessage {
+                Divider()
+                Text(message)
+            }
+        }
+    }
+}
+
+/// The volume level for a moment after the scroll wheel or a shortcut
+/// changed it.
+struct VolumeFlash: View {
+    let model: AppModel
+    /// Always shown, for preview images.
+    var pinned = false
+    @State private var visible = false
+    @State private var hideTask: Task<Void, Never>?
+
+    var body: some View {
+        Group {
+            if visible || pinned, let volume = model.player.volume {
+                HStack(spacing: 6) {
+                    Image(systemName: VolumeSymbol.name(for: volume))
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 14)
+                    Capsule()
+                        .fill(.white.opacity(0.25))
+                        .frame(width: 64, height: 4)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(.white)
+                                .frame(width: 64 * CGFloat(volume) / 100, height: 4)
+                        }
+                    Text("\(volume)")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .frame(width: 22, alignment: .trailing)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.black.opacity(0.72)))
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: visible)
+        .onChange(of: model.volumeFeedback) { _, _ in
+            visible = true
+            hideTask?.cancel()
+            hideTask = Task {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                visible = false
+            }
         }
     }
 }

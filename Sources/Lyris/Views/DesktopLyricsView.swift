@@ -44,6 +44,13 @@ struct DesktopLyricsView: View {
                 trackInfo: trackInfo,
                 fontName: model.preferences.lyricFontName
             )
+            // Faded to stay out of the way; clear again under the pointer.
+            .opacity(hover.isHovering ? 1 : appearance.overallOpacity)
+            .animation(.easeOut(duration: 0.2), value: hover.isHovering)
+            .overlay(alignment: .bottom) {
+                VolumeFlash(model: model)
+                    .padding(.bottom, 2)
+            }
             .background { grabArea(appearance) }
             .overlay(alignment: .topTrailing) {
                 if hover.isHovering {
@@ -108,15 +115,19 @@ struct DesktopLyricsView: View {
     /// playlists), and the bar itself (style, lock, lyrics window, look).
     private var controls: some View {
         HStack(spacing: 0) {
-            TransportControls(player: model.player, size: 12, spacing: 16)
-                .padding(.horizontal, 14)
+            HStack(spacing: 14) {
+                TransportControls(player: model.player, size: 12, spacing: 16)
+                VolumeButton(model: model, size: 12)
+            }
+            .padding(.horizontal, 14)
             Divider().frame(height: 16)
-            // Only signed in to Spotify; without it the group and its
-            // divider would leave an empty gap.
-            if model.spotify.canSaveCurrentTrack {
+            // The heart and playlists show only when they work (signed in
+            // to Spotify, or Apple Music); the play options always.
+            if model.player.track != nil {
                 HStack(spacing: 14) {
                     LikeButton(model: model, size: 13)
                     PlaylistMenu(model: model, size: 12)
+                    PlaybackMenu(model: model, size: 12)
                 }
                 .padding(.horizontal, 14)
                 Divider().frame(height: 16)

@@ -36,6 +36,9 @@ final class OverlayPanel: NSPanel {
 /// background, and accepts the first click without activating the app.
 final class OverlayHostingView: NSHostingView<AnyView> {
     var onHoverChange: ((Bool) -> Void)?
+    /// Scroll amount in volume points, positive when the wheel or the
+    /// fingers move up. Returns false to let the scroll pass on.
+    var onScroll: ((CGFloat) -> Bool)?
     private var trackingArea: NSTrackingArea?
 
     required init(rootView: AnyView) {
@@ -71,5 +74,16 @@ final class OverlayHostingView: NSHostingView<AnyView> {
     override func mouseExited(with event: NSEvent) {
         onHoverChange?(false)
         super.mouseExited(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        var delta = event.scrollingDeltaY
+        // Natural scrolling flips the sign; undo it so "up" is always up.
+        if event.isDirectionInvertedFromDevice { delta = -delta }
+        // A trackpad reports points, a mouse wheel lines.
+        let amount = event.hasPreciseScrollingDeltas ? delta / 8 : delta * 5
+        if onScroll?(amount) != true {
+            super.scrollWheel(with: event)
+        }
     }
 }

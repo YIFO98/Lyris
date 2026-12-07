@@ -5,7 +5,7 @@
 - 只做 macOS。原生 SwiftUI + AppKit，SwiftPM 工程，不加 Xcode 工程、Windows 或跨平台壳。
 - 2.0 于 2026-12 从零重写，1.x 代码已删除。不要恢复旧代码或旧的荧光绿设计约定；新的视觉方向、图标和品牌改动先经小夫同意。
 - 只用公开 API。屏幕几何（刘海、安全区、可见区域）一律在运行时从 `NSScreen` 读取，不写死机型尺寸。
-- 播放信息只走本机 Spotify 自动化（Apple Events）。新增网络服务、账号授权或付费 API 前先问小夫。
+- 播放信息只走本机 Spotify 或「音乐」App 的自动化（Apple Events）。Spotify 网页 API 只在小夫自己登录后用于收藏、歌单和 Premium 播放控制（第七轮小夫同意）。新增网络服务、账号授权或付费 API 前先问小夫。
 
 ## 结构
 

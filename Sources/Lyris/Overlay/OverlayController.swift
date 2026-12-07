@@ -142,6 +142,8 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     /// Locked desktop lyrics taking clicks for a moment because ⌥ is held
     /// over them, so the unlock button can be reached.
     private var isPeeking = false
+    /// Scroll left over after whole volume points.
+    private var scrollRemainder: CGFloat = 0
 
     init(model: AppModel) {
         self.model = model
@@ -260,6 +262,17 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             // clicks; a bar that clicks fall through is worse than none.
             if inside, self.style == .desktopLyrics, self.model.preferences.desktopLyricsLocked, !self.isPeeking { return }
             self.hover.isHovering = inside
+        }
+        hostingView.onScroll = { [weak self] amount in
+            guard let self, self.model.preferences.scrollAdjustsVolume, self.model.player.volume != nil else { return false }
+            // Small trackpad deltas add up to whole volume points.
+            self.scrollRemainder += amount
+            let steps = Int(self.scrollRemainder)
+            if steps != 0 {
+                self.scrollRemainder -= CGFloat(steps)
+                self.model.adjustVolume(by: steps)
+            }
+            return true
         }
         panel.contentView = hostingView
     }

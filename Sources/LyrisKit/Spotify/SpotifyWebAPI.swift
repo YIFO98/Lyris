@@ -3,8 +3,9 @@ import Foundation
 /// Spotify sign-in with Authorization Code + PKCE, for a Client ID the user
 /// creates in the Spotify Developer Dashboard. No client secret is involved.
 ///
-/// Used only for library actions (saving songs). Playback position keeps
-/// coming from the local Spotify app, so signing in never affects sync.
+/// Used for the library, playlists and Spotify Connect controls. Playback
+/// position keeps coming from the local app, so signing in never affects
+/// sync.
 public enum SpotifyAuth {
     public static let authorizeEndpoint = URL(string: "https://accounts.spotify.com/authorize")!
     public static let tokenEndpoint = URL(string: "https://accounts.spotify.com/api/token")!
@@ -20,13 +21,25 @@ public enum SpotifyAuth {
         "playlist-modify-private",
         "playlist-modify-public",
     ]
-    public static let scopes = libraryScopes + playlistScopes
+    /// Round 7: shuffle, one-song repeat, devices, the queue, playing a
+    /// playlist. A new permission, so earlier sign-ins sign in once more.
+    public static let playbackScopes = SpotifyPlayer.scopes
+    public static let scopes = libraryScopes + playlistScopes + playbackScopes
 
     /// True when a token's `scope` covers playlists. Sign-ins from before
     /// round 6 only asked for the library and must sign in again.
     public static func grantsPlaylists(scope: String) -> Bool {
+        grants(playlistScopes, in: scope)
+    }
+
+    /// True when a token's `scope` covers Spotify Connect playback.
+    public static func grantsPlayback(scope: String) -> Bool {
+        grants(playbackScopes, in: scope)
+    }
+
+    private static func grants(_ wanted: [String], in scope: String) -> Bool {
         let granted = Set(scope.split(separator: " ").map(String.init))
-        return Set(playlistScopes).isSubset(of: granted)
+        return Set(wanted).isSubset(of: granted)
     }
 
     public static func authorizationURL(clientID: String, codeChallenge: String, state: String) -> URL {
@@ -275,6 +288,13 @@ public struct SpotifyPlaylists: Sendable {
 
     /// Playlists the user owns or collaborates on, in Spotify's order.
     public func editablePlaylists(accessToken: String) async throws -> [SpotifyPlaylist] {
+        let library = try await allPlaylists(accessToken: accessToken)
+        return Self.editable(library.playlists, userID: library.userID)
+    }
+
+    /// Every playlist in the user's library, followed ones too (they can be
+    /// played, not added to), and the user's id.
+    public func allPlaylists(accessToken: String) async throws -> (userID: String, playlists: [SpotifyPlaylist]) {
         let userID = try await currentUserID(accessToken: accessToken)
         var all: [SpotifyPlaylist] = []
         for page in 0..<Self.maxPages {
@@ -289,7 +309,7 @@ public struct SpotifyPlaylists: Sendable {
             all += parsed.playlists
             if !parsed.hasMore { break }
         }
-        return Self.editable(all, userID: userID)
+        return (userID, all)
     }
 
     public static func editable(_ playlists: [SpotifyPlaylist], userID: String) -> [SpotifyPlaylist] {

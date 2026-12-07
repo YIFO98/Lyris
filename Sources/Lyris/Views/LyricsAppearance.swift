@@ -138,6 +138,7 @@ struct LyricsAppearance: Equatable, Codable {
     static let defaultWidth: Double = 760
     static let widthRange: ClosedRange<Double> = 420...1_600
     static let fontSizeRange: ClosedRange<Double> = 16...56
+    static let overallOpacityRange: ClosedRange<Double> = 0.2...1
 
     var background: Background = .glass
     /// 0 is clear glass or the thinnest material, 1 the thickest.
@@ -154,6 +155,9 @@ struct LyricsAppearance: Equatable, Codable {
     var secondLine: SecondLine = .translation
     var showsArtwork = false
     var showsTrackInfo = true
+    /// The whole bar, words included, for watching or working behind it.
+    /// Full again while the pointer is over it.
+    var overallOpacity: Double = 1
     /// 2 since round 3, when the cover became off by default.
     var revision = 2
 
@@ -193,6 +197,7 @@ struct LyricsAppearance: Equatable, Codable {
             ? false
             : (try? container.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? defaults.showsArtwork
         showsTrackInfo = (try? container.decodeIfPresent(Bool.self, forKey: .showsTrackInfo)) ?? defaults.showsTrackInfo
+        overallOpacity = (try? container.decodeIfPresent(Double.self, forKey: .overallOpacity)) ?? defaults.overallOpacity
         self.revision = defaults.revision
     }
 
@@ -433,27 +438,35 @@ struct LyricsBackground: View {
     }
 
     @ViewBuilder
+    /// Glass fades with the opacity slider below 90% (the default), so the
+    /// slider does something there too; at 90% and up it is full glass.
     private func glass(shape: RoundedRectangle, tint: Color?) -> some View {
+        glassLayer(shape: shape, tint: tint)
+            .opacity(min(1, appearance.backgroundOpacity / 0.9))
+    }
+
+    @ViewBuilder
+    private func glassLayer(shape: RoundedRectangle, tint: Color?) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             // Keep `.clear` across the lower/middle frost range so macOS Liquid
             // Glass preserves crisp refraction; scale only the subtle tint with
             // opacity instead of dimming the glass effect layer itself.
             let base: Glass = appearance.frost < 0.55 ? .clear : .regular
-            let tintStrength = max(0, min(0.45, 0.28 * appearance.backgroundOpacity))
+            let tintStrength = 0.28
             ZStack {
                 Color.clear
                     .glassEffect(base.tint(tint?.opacity(tintStrength)), in: shape)
                 if appearance.frost > 0.15 {
-                    let mist = (appearance.frost - 0.15) * 0.14 * appearance.backgroundOpacity
+                    let mist = (appearance.frost - 0.15) * 0.14
                     shape.fill(.white.opacity(mist))
                 }
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [
-                            .white.opacity(0.45 * appearance.backgroundOpacity),
-                            .white.opacity(0.14 * appearance.backgroundOpacity),
-                            .white.opacity(0.28 * appearance.backgroundOpacity),
+                            .white.opacity(0.45),
+                            .white.opacity(0.14),
+                            .white.opacity(0.28),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing

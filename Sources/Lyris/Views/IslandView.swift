@@ -91,10 +91,14 @@ struct IslandView: View {
                 }
                 Spacer(minLength: 8)
                 TransportControls(player: model.player, size: 14, spacing: 16)
+                VolumeButton(model: model, size: 13)
+                    .foregroundStyle(.secondary)
                 Divider().frame(height: 22).overlay(Color.white.opacity(0.15))
                 HStack(spacing: 12) {
                     LikeButton(model: model, size: 13)
                     PlaylistMenu(model: model, size: 13)
+                    // Shuffle, repeat, devices, up next, playlists.
+                    PlaybackMenu(model: model, size: 13)
                     // Lyrics window, full screen and settings are in here too.
                     StyleSwitchMenu(model: model, current: .island, size: 13)
                 }
@@ -109,6 +113,10 @@ struct IslandView: View {
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 14)
+        .overlay(alignment: .bottom) {
+            VolumeFlash(model: model)
+                .padding(.bottom, 4)
+        }
     }
 }
 

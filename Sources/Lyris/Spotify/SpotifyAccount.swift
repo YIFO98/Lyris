@@ -4,7 +4,8 @@ import LyrisKit
 import Observation
 import Security
 
-/// Optional Spotify sign-in, used only to save songs to Liked Songs.
+/// Optional Spotify sign-in: Liked Songs, playlists, and (Premium) the
+/// Spotify Connect controls: one-song repeat, devices, the queue.
 ///
 /// The user brings their own Client ID (a Development Mode app in the
 /// Spotify Developer Dashboard). The refresh token lives in the keychain;
@@ -55,13 +56,43 @@ final class SpotifyAccount {
         isSignedIn && currentURI.map(SpotifyLibrary.canSave) == true
     }
 
+    enum PlaybackAccess: Equatable {
+        case unknown
+        case granted
+        /// Signed in before round 7, without the playback permission.
+        case needsSignIn
+    }
+
+    /// Every playlist in the library, followed ones too, for playing.
+    private(set) var allPlaylists: [SpotifyPlaylist] = []
+    private(set) var userID: String?
+    private(set) var playbackAccess: PlaybackAccess = .unknown
+    /// From `GET /me/player`: one-song repeat, the device, the context.
+    private(set) var playback: SpotifyPlaybackState?
+    private(set) var devices: [SpotifyDevice] = []
+    private(set) var queue: [SpotifyQueueItem] = []
+    /// Why the last playback command failed, or what it did.
+    private(set) var playerMessage: String?
+
+    var canControlPlayback: Bool { isSignedIn && playbackAccess != .needsSignIn }
+
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private let client = URLSessionHTTPClient()
     @ObservationIgnored private let library = SpotifyLibrary()
     @ObservationIgnored private let playlistAPI = SpotifyPlaylists()
+    @ObservationIgnored private let playerAPI = SpotifyPlayer()
+    @ObservationIgnored private var extrasLoadedAt: Date?
+    @ObservationIgnored private var extrasTask: Task<Void, Never>?
     @ObservationIgnored private var playlistsLoadedAt: Date?
     @ObservationIgnored private var playlistTask: Task<Void, Never>?
-    @ObservationIgnored private var tokens: SpotifyTokens?
+    @ObservationIgnored private var tokens: SpotifyTokens? {
+        didSet {
+            // The token says which permissions were granted, so Settings
+            // can ask for a new sign-in before any menu is opened.
+            guard let scope = tokens?.scope, !scope.isEmpty else { return }
+            playbackAccess = SpotifyAuth.grantsPlayback(scope: scope) ? .granted : .needsSignIn
+        }
+    }
     @ObservationIgnored private var refreshTask: Task<SpotifyTokens, Error>?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var checkTask: Task<Void, Never>?
@@ -155,9 +186,18 @@ final class SpotifyAccount {
         libraryMessage = nil
         playlistTask?.cancel()
         playlists = []
+        allPlaylists = []
+        userID = nil
         playlistState = .idle
         playlistMessage = nil
         playlistsLoadedAt = nil
+        extrasTask?.cancel()
+        extrasLoadedAt = nil
+        playbackAccess = .unknown
+        playback = nil
+        devices = []
+        queue = []
+        playerMessage = nil
         state = .signedOut
     }
 
@@ -168,6 +208,8 @@ final class SpotifyAccount {
         currentURI = track?.id
         isCurrentTrackSaved = nil
         libraryMessage = nil
+        // The queue and context move with the song; read again when shown.
+        extrasLoadedAt = nil
         refreshSavedState()
     }
 
@@ -229,11 +271,13 @@ final class SpotifyAccount {
                     playlistState = .needsSignIn
                     return
                 }
-                let list = try await withAccessToken { token in
-                    try await self.playlistAPI.editablePlaylists(accessToken: token)
+                let library = try await withAccessToken { token in
+                    try await self.playlistAPI.allPlaylists(accessToken: token)
                 }
                 guard !Task.isCancelled else { return }
-                playlists = list
+                userID = library.userID
+                allPlaylists = library.playlists
+                playlists = SpotifyPlaylists.editable(library.playlists, userID: library.userID)
                 playlistsLoadedAt = Date()
                 playlistState = .ready
             } catch is CancellationError {
@@ -269,6 +313,123 @@ final class SpotifyAccount {
             } catch {
                 playlistMessage = "没能加入「\(playlist.name)」：\(Self.message(for: error))"
             }
+        }
+    }
+
+    // MARK: Playback (Spotify Connect, Premium)
+
+    /// Reads the session, devices and queue when a menu that shows them
+    /// appears, at most every 15 seconds unless `force`.
+    func refreshPlaybackExtras(force: Bool = false) {
+        guard isSignedIn, extrasTask == nil || force else { return }
+        if !force, let extrasLoadedAt, Date().timeIntervalSince(extrasLoadedAt) < 15 { return }
+        extrasTask?.cancel()
+        extrasTask = Task {
+            defer { extrasTask = nil }
+            do {
+                _ = try await accessToken(forceRefresh: false)
+                if let scope = tokens?.scope, !scope.isEmpty, !SpotifyAuth.grantsPlayback(scope: scope) {
+                    playbackAccess = .needsSignIn
+                    return
+                }
+                let session = try await withAccessToken { token in
+                    try await self.playerAPI.playbackState(accessToken: token)
+                }
+                let list = try await withAccessToken { token in
+                    try await self.playerAPI.devices(accessToken: token)
+                }
+                // Nothing playing anywhere: there is no queue to read.
+                var upNext: [SpotifyQueueItem] = []
+                if session != nil {
+                    upNext = try await withAccessToken { token in
+                        try await self.playerAPI.queue(accessToken: token)
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                playbackAccess = .granted
+                playback = session
+                devices = list
+                queue = upNext
+                extrasLoadedAt = Date()
+                if allPlaylists.isEmpty { loadPlaylistsIfStale() }
+            } catch is CancellationError {
+            } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
+                playbackAccess = .needsSignIn
+            } catch {
+                guard !Task.isCancelled else { return }
+                playerMessage = Self.playerMessage(for: error)
+            }
+        }
+    }
+
+    /// One-song repeat exists only here; the list repeat too, so both
+    /// agree with what Spotify shows.
+    func setRepeat(_ mode: RepeatMode) async -> Bool {
+        await runPlayerCommand { token in
+            try await self.playerAPI.setRepeat(mode, accessToken: token)
+            // Kept even before the menu ever read the session, so the
+            // button shows one-song repeat at once.
+            if self.playback == nil {
+                self.playback = SpotifyPlaybackState(repeatMode: mode, isShuffling: false)
+            } else {
+                self.playback?.repeatMode = mode
+            }
+        }
+    }
+
+    func transfer(to device: SpotifyDevice) {
+        Task {
+            let done = await runPlayerCommand { token in
+                try await self.playerAPI.transfer(to: device.id, accessToken: token)
+            }
+            if done { playerMessage = "已换到「\(device.name)」播放" }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            refreshPlaybackExtras(force: true)
+        }
+    }
+
+    func play(_ playlist: SpotifyPlaylist) {
+        play(contextURI: "spotify:playlist:\(playlist.id)", name: playlist.name)
+    }
+
+    func playLikedSongs() {
+        guard let userID else { return }
+        play(contextURI: SpotifyPlayer.likedSongsURI(userID: userID), name: "喜欢的歌曲")
+    }
+
+    private func play(contextURI: String, name: String) {
+        Task {
+            let done = await runPlayerCommand { token in
+                try await self.playerAPI.play(contextURI: contextURI, accessToken: token)
+            }
+            if done { playerMessage = "正在播放「\(name)」" }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            refreshPlaybackExtras(force: true)
+        }
+    }
+
+    private func runPlayerCommand(_ body: (String) async throws -> Void) async -> Bool {
+        do {
+            try await withAccessToken(body)
+            playerMessage = nil
+            return true
+        } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
+            playbackAccess = .needsSignIn
+            playerMessage = "要重新登录 Spotify 一次，才能用播放控制"
+        } catch {
+            playerMessage = Self.playerMessage(for: error)
+        }
+        return false
+    }
+
+    static func playerMessage(for error: Error) -> String {
+        switch error {
+        case SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("premium"):
+            return "这个功能要 Spotify Premium"
+        case SpotifyError.server(let status, _) where status == 404:
+            return "没有找到正在用的播放设备：先在 Spotify 里放一首歌再试"
+        default:
+            return message(for: error)
         }
     }
 
