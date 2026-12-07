@@ -515,7 +515,8 @@ private struct SyncedLyricsList: View {
                                 sweep: index == active && model.preferences.sweepLyrics
                                     ? { model.sweep(for: line, in: document) }
                                     : nil,
-                                isPlaying: model.player.isPlaying
+                                isPlaying: model.player.isPlaying,
+                                fontName: model.preferences.lyricFontName
                             ) {
                                 model.seek(to: line)
                             }
@@ -560,6 +561,7 @@ private struct SyncedLyricRow: View {
     /// Sweep progress of the playing line, nil for other lines.
     var sweep: (() -> Double?)?
     var isPlaying = true
+    var fontName = ""
     let onSelect: () -> Void
 
     @State private var isHovering = false
@@ -584,10 +586,10 @@ private struct SyncedLyricRow: View {
                     Text(line.isInterlude ? "♪" : line.text)
                 }
             }
-            .font(.system(size: 28, weight: .bold))
+            .font(LyricFont.font(family: fontName, size: 28, weight: .bold))
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(LyricFont.font(family: fontName, size: 18, weight: .medium))
                     .opacity(0.8)
             }
         }
@@ -627,10 +629,10 @@ private struct PlainLyricsList: View {
                 ForEach(document.lines) { line in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(line.text)
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(LyricFont.font(family: model.preferences.lyricFontName, size: 20, weight: .semibold))
                         if showsTranslation, let translation = line.translation, !translation.isEmpty {
                             Text(translation)
-                                .font(.system(size: 15))
+                                .font(LyricFont.font(family: model.preferences.lyricFontName, size: 15, weight: .regular))
                                 .foregroundStyle(.secondary)
                         }
                     }

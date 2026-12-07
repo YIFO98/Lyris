@@ -9,6 +9,8 @@ struct LyricsAppearance: Equatable, Codable {
         /// Liquid Glass on macOS 26, frosted material before that.
         case glass
         case frosted
+        /// The app icon's coral, magenta and teal glow.
+        case brand
         case solid
         case none
 
@@ -19,6 +21,7 @@ struct LyricsAppearance: Equatable, Codable {
             case .artwork: "封面渐变"
             case .glass: "液态玻璃"
             case .frosted: "磨砂"
+            case .brand: "刘海光"
             case .solid: "纯色"
             case .none: "无背景"
             }
@@ -138,7 +141,7 @@ struct LyricsAppearance: Equatable, Codable {
 
     var background: Background = .glass
     /// 0 is clear glass or the thinnest material, 1 the thickest.
-    var frost: Double = 0.5
+    var frost: Double = 0.25
     var backgroundOpacity: Double = 0.9
     var tint: ColorChoice = .automatic
     var tintColor = RGBAColor(red: 0.12, green: 0.12, blue: 0.14)
@@ -150,6 +153,7 @@ struct LyricsAppearance: Equatable, Codable {
     var alignment: Alignment = .center
     var secondLine: SecondLine = .translation
     var showsArtwork = false
+    var showsTrackInfo = true
     /// 2 since round 3, when the cover became off by default.
     var revision = 2
 
@@ -188,6 +192,7 @@ struct LyricsAppearance: Equatable, Codable {
         showsArtwork = revision < 2
             ? false
             : (try? container.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? defaults.showsArtwork
+        showsTrackInfo = (try? container.decodeIfPresent(Bool.self, forKey: .showsTrackInfo)) ?? defaults.showsTrackInfo
         self.revision = defaults.revision
     }
 
@@ -200,8 +205,9 @@ struct LyricsAppearance: Equatable, Codable {
     var desktopHeight: CGFloat {
         let primary = primaryFontSize * 1.3
         let secondary = secondLine == .none ? 0 : secondaryFontSize * 1.3 + 4
+        let trackInfo: CGFloat = showsTrackInfo ? 18 : 0
         let backing: CGFloat = resolvedLegibility == .backing ? 12 : 0
-        return (primary + secondary + backing + 30 + 16).rounded()
+        return (primary + secondary + trackInfo + backing + 30 + 16).rounded()
     }
 
     var artworkSize: CGFloat {
@@ -231,7 +237,7 @@ struct LyricsAppearance: Equatable, Codable {
             case .solid:
                 let fill = resolvedTint(artwork: artwork) ?? .black
                 return AnyShapeStyle(fill.isLight ? Color.black : Color.white)
-            case .artwork:
+            case .artwork, .brand:
                 return AnyShapeStyle(Color.white)
             case .glass, .frosted:
                 return AnyShapeStyle(.primary)
@@ -262,7 +268,7 @@ struct LyricsAppearance: Equatable, Codable {
         case .custom: return customTextColor.color.isLight
         case .automatic:
             switch background {
-            case .none, .artwork: return true
+            case .none, .artwork, .brand: return true
             case .solid: return !(resolvedTint(artwork: artwork) ?? .black).isLight
             case .glass, .frosted: return colorScheme == .dark
             }
@@ -277,6 +283,7 @@ struct CardAppearance: Equatable, Codable {
         case artwork
         case glass
         case frosted
+        case brand
         case solid
 
         var id: Self { self }
@@ -286,15 +293,16 @@ struct CardAppearance: Equatable, Codable {
             case .artwork: "封面渐变"
             case .glass: "液态玻璃"
             case .frosted: "磨砂"
+            case .brand: "刘海光"
             case .solid: "纯色"
             }
         }
     }
 
-    static let opacityRange: ClosedRange<Double> = 0.5...1
+    static let opacityRange: ClosedRange<Double> = 0.35...1
 
     var background: Background = .artwork
-    var frost: Double = 0.5
+    var frost: Double = 0.25
     var opacity: Double = 0.92
     var tint: LyricsAppearance.ColorChoice = .automatic
     var tintColor = RGBAColor(red: 0.12, green: 0.12, blue: 0.14)
@@ -326,6 +334,7 @@ struct CardAppearance: Equatable, Codable {
         case .artwork: look.background = .artwork
         case .glass: look.background = .glass
         case .frosted: look.background = .frosted
+        case .brand: look.background = .brand
         case .solid: look.background = .solid
         }
         look.frost = frost
@@ -395,6 +404,12 @@ struct LyricsBackground: View {
                     .clipShape(shape)
                     .opacity(appearance.backgroundOpacity)
                 shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+            case .brand:
+                shape.fill(.ultraThinMaterial)
+                BrandBackdrop()
+                    .clipShape(shape)
+                    .opacity(appearance.backgroundOpacity)
+                shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
             case .glass:
                 glass(shape: shape, tint: tint)
             case .frosted:
@@ -406,7 +421,14 @@ struct LyricsBackground: View {
                 Color.clear
             }
         }
-        .opacity(appearance.background == .none || appearance.background == .artwork ? 1 : appearance.backgroundOpacity)
+        .opacity(
+            appearance.background == .none
+                || appearance.background == .artwork
+                || appearance.background == .brand
+                || appearance.background == .glass
+                ? 1
+                : appearance.backgroundOpacity
+        )
         .allowsHitTesting(false)
     }
 
@@ -414,8 +436,31 @@ struct LyricsBackground: View {
     private func glass(shape: RoundedRectangle, tint: Color?) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            let base: Glass = appearance.frost < 0.35 ? .clear : .regular
-            Color.clear.glassEffect(base.tint(tint?.opacity(0.35)), in: shape)
+            // Keep `.clear` across the lower/middle frost range so macOS Liquid
+            // Glass preserves crisp refraction; scale only the subtle tint with
+            // opacity instead of dimming the glass effect layer itself.
+            let base: Glass = appearance.frost < 0.55 ? .clear : .regular
+            let tintStrength = max(0, min(0.45, 0.28 * appearance.backgroundOpacity))
+            ZStack {
+                Color.clear
+                    .glassEffect(base.tint(tint?.opacity(tintStrength)), in: shape)
+                if appearance.frost > 0.15 {
+                    let mist = (appearance.frost - 0.15) * 0.14 * appearance.backgroundOpacity
+                    shape.fill(.white.opacity(mist))
+                }
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.45 * appearance.backgroundOpacity),
+                            .white.opacity(0.14 * appearance.backgroundOpacity),
+                            .white.opacity(0.28 * appearance.backgroundOpacity),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+            }
         } else {
             frosted(shape: shape, tint: tint)
         }
@@ -609,5 +654,60 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+/// Resolves the user's chosen lyric font family (or the system font when empty).
+enum LyricFont {
+    struct Preset: Identifiable, Hashable {
+        let name: String
+        let title: String
+        var id: String { name }
+    }
+
+    static let presets: [Preset] = [
+        Preset(name: "", title: "系统默认"),
+        Preset(name: "PingFang SC", title: "苹方（现代黑体）"),
+        Preset(name: "Songti SC", title: "宋体（文艺衬线）"),
+        Preset(name: "Kaiti SC", title: "楷体（温润手写）"),
+        Preset(name: "Yuanti SC", title: "圆体（柔和圆润）"),
+        Preset(name: "Menlo", title: "等宽（Menlo）"),
+    ]
+
+    static func displayName(for familyName: String) -> String {
+        if let preset = presets.first(where: { $0.name == familyName }) {
+            return preset.title
+        }
+        return familyName.isEmpty ? "系统默认" : familyName
+    }
+
+    static var installedFamilies: [String] {
+        NSFontManager.shared.availableFontFamilies.sorted()
+    }
+
+    /// Kaiti and Yuanti are optional macOS fonts that Font Book downloads on
+    /// request; until then SwiftUI quietly falls back to the system font.
+    static func isInstalled(_ family: String) -> Bool {
+        family.isEmpty || NSFontManager.shared.availableFontFamilies.contains(family)
+    }
+
+    /// The AppKit font for measuring widths, matching `font(family:size:weight:)`.
+    static func nsFont(family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
+        let system = NSFont.systemFont(ofSize: size, weight: weight)
+        let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return system }
+        let descriptor = NSFontDescriptor(fontAttributes: [
+            .family: trimmed,
+            .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue],
+        ])
+        return NSFont(descriptor: descriptor, size: size) ?? system
+    }
+
+    static func font(family: String, size: CGFloat, weight: Font.Weight) -> Font {
+        let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .system(size: size, weight: weight)
+        }
+        return .custom(trimmed, size: size).weight(weight)
     }
 }

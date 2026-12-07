@@ -40,11 +40,10 @@ final class AppModel {
     /// Display that shows full-screen lyrics; its overlay steps aside.
     private(set) var immersiveDisplayID: UInt32?
 
-    /// Captured from a SwiftUI scene so AppKit windows can open Settings.
-    @ObservationIgnored var openSettingsAction: (() -> Void)?
     @ObservationIgnored private var overlay: OverlayController?
     @ObservationIgnored private var lyricsWindow: LyricsWindowController?
     @ObservationIgnored private var immersiveWindow: ImmersiveWindowController?
+    @ObservationIgnored private var settingsWindow: SettingsWindowController?
     @ObservationIgnored private var started = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -244,12 +243,10 @@ final class AppModel {
     }
 
     func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        if let openSettingsAction {
-            openSettingsAction()
-        } else {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindowController(model: self)
         }
+        settingsWindow?.show()
     }
 
     // MARK: Lyrics timing

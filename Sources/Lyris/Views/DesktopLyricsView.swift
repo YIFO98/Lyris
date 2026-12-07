@@ -22,7 +22,14 @@ struct DesktopLyricsView: View {
             // Fitted to the line, the bar has no empty glass on either side;
             // the panel stays full width and is clear around it.
             let fit = model.preferences.desktopFitsLyrics
-                ? DesktopFit.width(primary: primary, secondary: secondary, appearance: appearance, maximum: model.preferences.desktopLyricsWidth)
+                ? DesktopFit.width(
+                    primary: primary,
+                    secondary: secondary,
+                    trackInfo: trackInfo,
+                    fontName: model.preferences.lyricFontName,
+                    appearance: appearance,
+                    maximum: model.preferences.desktopLyricsWidth
+                )
                 : nil
             DesktopLyricsContent(
                 appearance: appearance,
@@ -33,7 +40,9 @@ struct DesktopLyricsView: View {
                 sweep: model.sweep(moment),
                 lineID: moment.index ?? -1,
                 isLyric: moment.current.map { !$0.isInterlude } ?? false,
-                castsShadow: fit != nil
+                castsShadow: fit != nil,
+                trackInfo: trackInfo,
+                fontName: model.preferences.lyricFontName
             )
             .background { grabArea(appearance) }
             .overlay(alignment: .topTrailing) {
@@ -141,6 +150,11 @@ struct DesktopLyricsView: View {
         .padding(.trailing, 18)
     }
 
+    private var trackInfo: String {
+        guard model.preferences.appearance.showsTrackInfo, let track = model.player.track else { return "" }
+        return track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
+    }
+
     private func primary(_ moment: LyricMoment) -> String {
         if let line = moment.current {
             return line.isInterlude ? "♪" : line.text
@@ -165,12 +179,20 @@ struct DesktopLyricsView: View {
 enum DesktopFit {
     static let minimumWidth: CGFloat = 360
 
-    static func width(primary: String, secondary: String, appearance: LyricsAppearance, maximum: CGFloat) -> CGFloat {
+    static func width(
+        primary: String,
+        secondary: String,
+        trackInfo: String = "",
+        fontName: String = "",
+        appearance: LyricsAppearance,
+        maximum: CGFloat
+    ) -> CGFloat {
         let weight = appearance.fontWeight.nsWeight
-        let first = TextWidth.of(primary, size: appearance.primaryFontSize, weight: weight)
-        let second = appearance.secondLine == .none ? 0 : TextWidth.of(secondary, size: appearance.secondaryFontSize, weight: weight)
+        let first = TextWidth.of(primary, size: appearance.primaryFontSize, weight: weight, family: fontName)
+        let second = appearance.secondLine == .none ? 0 : TextWidth.of(secondary, size: appearance.secondaryFontSize, weight: weight, family: fontName)
+        let info = appearance.showsTrackInfo ? TextWidth.of(trackInfo, size: 12, weight: .medium) : 0
         // A little slack for the outline or halo around the letters.
-        var content = max(first, second) + 8
+        var content = max(first, second, info) + 8
         if appearance.showsArtwork { content += appearance.artworkSize + 14 }
         let outer = content + 22 * 2 + 8 * 2
         let stepped = (outer / 16).rounded(.up) * 16
@@ -206,6 +228,10 @@ struct DesktopLyricsContent: View {
     /// Fitted to the line the panel has no window shadow (its shape keeps
     /// changing), so the bar draws its own.
     var castsShadow = false
+    /// "Song · Artist" above the line, empty when off.
+    var trackInfo = ""
+    /// Lyric font family, empty for the system font.
+    var fontName = ""
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -243,34 +269,45 @@ struct DesktopLyricsContent: View {
 
     private var lines: some View {
         let style = appearance.textStyle(artwork: artworkColor)
-        let primaryFont = Font.system(size: appearance.primaryFontSize, weight: appearance.fontWeight.primary)
+        let primaryFont = LyricFont.font(family: fontName, size: appearance.primaryFontSize, weight: appearance.fontWeight.primary)
+        let secondaryFont = LyricFont.font(family: fontName, size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary)
         let textIsLight = appearance.textIsLight(artwork: artworkColor, colorScheme: colorScheme)
-        return ZStack {
-            VStack(alignment: horizontal, spacing: 4) {
-                SweepText.make(primary, progress: isLyric ? sweep : nil, style: style)
-                    .font(primaryFont)
+        return VStack(alignment: horizontal, spacing: 3) {
+            if appearance.showsTrackInfo, !trackInfo.isEmpty {
+                Text(trackInfo)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(style)
+                    .opacity(0.68)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.42)
-                if appearance.secondLine != .none, !secondary.isEmpty {
-                    Text(secondary)
-                        .font(.system(size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary))
-                        .foregroundStyle(style)
-                        .opacity(0.78)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
+                    .truncationMode(.tail)
             }
-            .lyricLegibility(
-                appearance.resolvedLegibility,
-                halo: textIsLight ? .black : .white,
-                strong: appearance.background == .none
-            )
-            .id(lineID)
-            // Old line out fast, new line in after it, so they never overlap.
-            .transition(.asymmetric(
-                insertion: .opacity.combined(with: .offset(y: 8)).animation(.easeOut(duration: 0.24).delay(0.08)),
-                removal: .opacity.animation(.easeIn(duration: 0.08))
-            ))
+            ZStack {
+                VStack(alignment: horizontal, spacing: 4) {
+                    SweepText.make(primary, progress: isLyric ? sweep : nil, style: style)
+                        .font(primaryFont)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.42)
+                    if appearance.secondLine != .none, !secondary.isEmpty {
+                        Text(secondary)
+                            .font(secondaryFont)
+                            .foregroundStyle(style)
+                            .opacity(0.78)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                }
+                .id(lineID)
+                // Old line out fast, new line in after it, so they never overlap.
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 8)).animation(.easeOut(duration: 0.24).delay(0.08)),
+                    removal: .opacity.animation(.easeIn(duration: 0.08))
+                ))
+            }
         }
+        .lyricLegibility(
+            appearance.resolvedLegibility,
+            halo: textIsLight ? .black : .white,
+            strong: appearance.background == .none
+        )
     }
 }

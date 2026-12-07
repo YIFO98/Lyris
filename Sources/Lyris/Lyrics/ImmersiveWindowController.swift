@@ -293,7 +293,8 @@ private struct ImmersiveSyncedLyrics: View {
                                 sweep: index == active && model.preferences.sweepLyrics
                                     ? { model.sweep(for: line, in: document) }
                                     : nil,
-                                isPlaying: model.player.isPlaying
+                                isPlaying: model.player.isPlaying,
+                                fontName: model.preferences.lyricFontName
                             )
                             .onTapGesture { model.seek(to: line) }
                             .id(line.id)
@@ -336,6 +337,7 @@ struct ImmersiveLine: View {
     /// Sweep progress of the playing line, nil for other lines.
     var sweep: (() -> Double?)?
     var isPlaying = true
+    var fontName = ""
 
     private var isActive: Bool { distance == 0 }
 
@@ -363,10 +365,10 @@ struct ImmersiveLine: View {
                     Text(line.isInterlude ? "♪" : line.text)
                 }
             }
-            .font(.system(size: metrics.line, weight: .bold))
+            .font(LyricFont.font(family: fontName, size: metrics.line, weight: .bold))
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
-                    .font(.system(size: metrics.translation, weight: .semibold))
+                    .font(LyricFont.font(family: fontName, size: metrics.translation, weight: .semibold))
                     .opacity(0.75)
             }
         }
@@ -397,7 +399,8 @@ private struct ImmersivePlainLyrics: View {
                         distance: 0,
                         metrics: metrics,
                         showsTranslation: model.preferences.showsTranslation,
-                        centered: centered
+                        centered: centered,
+                        fontName: model.preferences.lyricFontName
                     )
                 }
             }

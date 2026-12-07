@@ -10,6 +10,7 @@ usage: python3 scripts/icon/make-icns.py [--png out.png]
 import argparse
 import io
 import pathlib
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -50,6 +51,27 @@ def main() -> None:
 
     if args.png:
         master.save(args.png)
+
+    # Prefer macOS iconutil when available so 16/32 px slots are written as
+    # ARGB ic04/ic05 entries instead of raw PNG icp4/icp5 (which glitch in
+    # macOS SecurityAgent / Keychain dialogs).
+    if shutil.which("iconutil"):
+        iconset_sizes = [
+            ("icon_16x16.png", 16), ("icon_16x16@2x.png", 32),
+            ("icon_32x32.png", 32), ("icon_32x32@2x.png", 64),
+            ("icon_128x128.png", 128), ("icon_128x128@2x.png", 256),
+            ("icon_256x256.png", 256), ("icon_256x256@2x.png", 512),
+            ("icon_512x512.png", 512), ("icon_512x512@2x.png", 1024),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            iconset = pathlib.Path(tmp) / "Lyris.iconset"
+            iconset.mkdir()
+            for name, size in iconset_sizes:
+                image = master if size == 1024 else master.resize((size, size), Image.LANCZOS)
+                image.save(iconset / name, "png")
+            subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(ICNS)], check=True)
+        print(f"wrote {ICNS.relative_to(ROOT)} via iconutil ({ICNS.stat().st_size // 1024} KB)")
+        return
 
     streams = {}
     for _, size in ENTRIES:

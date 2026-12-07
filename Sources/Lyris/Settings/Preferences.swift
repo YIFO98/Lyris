@@ -212,6 +212,21 @@ final class Preferences {
         didSet { defaults.set(popupBackdrop, forKey: Keys.popupBackdrop) }
     }
 
+    /// Background skin of the Settings window.
+    var settingsStyle: PopupStyle {
+        didSet { defaults.set(settingsStyle.rawValue, forKey: Keys.settingsStyle) }
+    }
+
+    /// Strength of the cover or brand glow behind the Settings window.
+    var settingsBackdrop: Double {
+        didSet { defaults.set(settingsBackdrop, forKey: Keys.settingsBackdrop) }
+    }
+
+    /// Custom font family name for lyrics across all views. Empty uses the system font.
+    var lyricFontName: String {
+        didSet { defaults.set(lyricFontName, forKey: Keys.lyricFontName) }
+    }
+
     /// Light the playing line up as it is sung, everywhere lyrics show.
     var sweepLyrics: Bool {
         didSet { defaults.set(sweepLyrics, forKey: Keys.sweepLyrics) }
@@ -391,6 +406,9 @@ final class Preferences {
         popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(rawValue:))
             ?? (storedBackdrop == 0 ? .glass : .artwork)
         popupBackdrop = storedBackdrop == 0 ? 1 : storedBackdrop
+        settingsStyle = defaults.string(forKey: Keys.settingsStyle).flatMap(PopupStyle.init(rawValue:)) ?? .artwork
+        settingsBackdrop = defaults.object(forKey: Keys.settingsBackdrop) as? Double ?? 1
+        lyricFontName = defaults.string(forKey: Keys.lyricFontName) ?? ""
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
@@ -458,6 +476,9 @@ final class Preferences {
         static let sweepLyrics = "v2.sweepLyrics"
         static let popupBackdrop = "v2.popup.backdrop"
         static let popupStyle = "v2.popup.style"
+        static let settingsStyle = "v2.settings.style"
+        static let settingsBackdrop = "v2.settings.backdrop"
+        static let lyricFontName = "v2.lyric.fontName"
         static let translationEnabled = "v2.translation.enabled"
         static let translationTarget = "v2.translation.target"
         static let translationEngine = "v2.translation.engine"

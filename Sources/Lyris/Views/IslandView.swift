@@ -129,7 +129,7 @@ private struct CompactLyricLines: View {
                 VStack(spacing: 2) {
                     MarqueeText(
                         text: primary,
-                        font: .system(size: metrics.primaryFontSize, weight: .semibold),
+                        font: LyricFont.font(family: model.preferences.lyricFontName, size: metrics.primaryFontSize, weight: .semibold),
                         duration: duration,
                         sweep: model.sweep(moment)
                     )
@@ -137,7 +137,7 @@ private struct CompactLyricLines: View {
                     if !secondary.isEmpty {
                         MarqueeText(
                             text: secondary,
-                            font: .system(size: metrics.secondaryFontSize, weight: .medium),
+                            font: LyricFont.font(family: model.preferences.lyricFontName, size: metrics.secondaryFontSize, weight: .medium),
                             duration: duration
                         )
                         .foregroundStyle(.white.opacity(0.6))
@@ -148,7 +148,7 @@ private struct CompactLyricLines: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeOut(duration: 0.25), value: moment.index)
-            .onChange(of: TextWidth.islandLines(primary, secondary, metrics: metrics), initial: true) { _, width in
+            .onChange(of: TextWidth.islandLines(primary, secondary, metrics: metrics, family: model.preferences.lyricFontName), initial: true) { _, width in
                 state.lyricWidth = width
             }
         }
@@ -170,18 +170,19 @@ private struct ExpandedLyricLines: View {
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             let duration = model.lineDuration(moment)
+            let fontName = model.preferences.lyricFontName
             ZStack(alignment: .leading) {
                 VStack(alignment: .leading, spacing: 3) {
                     MarqueeText(
                         text: primaryText(moment),
-                        font: .system(size: 17, weight: .semibold),
+                        font: LyricFont.font(family: fontName, size: 17, weight: .semibold),
                         duration: duration,
                         alignment: .leading,
                         sweep: model.sweep(moment)
                     )
                     MarqueeText(
                         text: model.secondLine(moment),
-                        font: .system(size: 13, weight: .medium),
+                        font: LyricFont.font(family: fontName, size: 13, weight: .medium),
                         duration: duration,
                         alignment: .leading
                     )
@@ -219,16 +220,16 @@ extension Color {
 enum TextWidth {
     /// Width the island's two lines need on one line each, plus the side
     /// padding, in steps of 8 points so the island does not twitch.
-    static func islandLines(_ primary: String, _ secondary: String, metrics: IslandMetrics) -> CGFloat {
-        let first = of(primary, size: metrics.primaryFontSize, weight: .semibold)
-        let second = of(secondary, size: metrics.secondaryFontSize, weight: .medium)
+    static func islandLines(_ primary: String, _ secondary: String, metrics: IslandMetrics, family: String = "") -> CGFloat {
+        let first = of(primary, size: metrics.primaryFontSize, weight: .semibold, family: family)
+        let second = of(secondary, size: metrics.secondaryFontSize, weight: .medium, family: family)
         let width = max(first, second) + 32 + 6
         return (width / 8).rounded(.up) * 8
     }
 
-    static func of(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+    static func of(_ text: String, size: CGFloat, weight: NSFont.Weight, family: String = "") -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let font = NSFont.systemFont(ofSize: size, weight: weight)
+        let font = LyricFont.nsFont(family: family, size: size, weight: weight)
         return ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 }

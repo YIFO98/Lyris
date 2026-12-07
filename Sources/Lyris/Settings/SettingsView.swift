@@ -5,27 +5,95 @@ import SwiftUI
 import Translation
 #endif
 
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case display
+    case desktopLyrics
+    case lyrics
+    case translation
+    case controls
+    case about
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .general: "通用"
+        case .display: "显示"
+        case .desktopLyrics: "桌面歌词"
+        case .lyrics: "歌词"
+        case .translation: "翻译"
+        case .controls: "快捷键"
+        case .about: "关于"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .display: "display.2"
+        case .desktopLyrics: "text.bubble"
+        case .lyrics: "quote.bubble"
+        case .translation: "character.bubble"
+        case .controls: "keyboard"
+        case .about: "info.circle"
+        }
+    }
+}
+
 struct SettingsView: View {
     let model: AppModel
+    @AppStorage("v2.settings.selectedTab") private var selectedTab: SettingsTab = .general
 
     var body: some View {
-        TabView {
-            GeneralSettings(model: model)
-                .tabItem { Label("通用", systemImage: "gearshape") }
-            DisplaySettings(model: model)
-                .tabItem { Label("显示", systemImage: "display.2") }
-            DesktopLyricsSettings(model: model)
-                .tabItem { Label("桌面歌词", systemImage: "text.bubble") }
-            LyricsSettings(model: model)
-                .tabItem { Label("歌词", systemImage: "quote.bubble") }
-            TranslationSettings(model: model)
-                .tabItem { Label("翻译", systemImage: "character.bubble") }
-            ControlsSettings(model: model)
-                .tabItem { Label("快捷键", systemImage: "keyboard") }
-            AboutSettings()
-                .tabItem { Label("关于", systemImage: "info.circle") }
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                ZStack {
+                    Text(selectedTab.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                    HStack {
+                        Spacer()
+                        SettingsStyleMenu(model: model)
+                    }
+                    .padding(.trailing, 14)
+                }
+                .frame(height: 32)
+                .padding(.top, 2)
+
+                HStack(spacing: 6) {
+                    ForEach(SettingsTab.allCases) { tab in
+                        SettingsTabButton(
+                            tab: tab,
+                            selected: selectedTab == tab
+                        ) {
+                            selectedTab = tab
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+            }
+
+            Rectangle()
+                .fill(.white.opacity(0.1))
+                .frame(height: 0.5)
+
+            Group {
+                switch selectedTab {
+                case .general: GeneralSettings(model: model)
+                case .display: DisplaySettings(model: model)
+                case .desktopLyrics: DesktopLyricsSettings(model: model)
+                case .lyrics: LyricsSettings(model: model)
+                case .translation: TranslationSettings(model: model)
+                case .controls: ControlsSettings(model: model)
+                case .about: AboutSettings()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 580, height: 580)
+        .frame(minWidth: 580, minHeight: 520)
+        .ignoresSafeArea(.container, edges: .top)
         .settingsTheme(model: model)
     }
 
@@ -36,6 +104,134 @@ struct SettingsView: View {
             ("translation", AnyView(TranslationSettings(model: model))),
             ("about", AnyView(AboutSettings())),
         ]
+    }
+}
+
+private struct SettingsTabButton: View {
+    let tab: SettingsTab
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                Text(tab.title)
+                    .font(.system(size: 11, weight: selected ? .medium : .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? BrandBackdrop.coral : .white.opacity(hovering ? 0.92 : 0.72))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        selected
+                            ? BrandBackdrop.coral.opacity(0.18)
+                            : hovering ? Color.white.opacity(0.08) : Color.clear
+                    )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Skin picker placed in the top-right corner of the Settings window header.
+private struct SettingsStyleMenu: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Menu {
+            Picker("设置界面皮肤", selection: $preferences.settingsStyle) {
+                ForEach(PopupStyle.allCases) { style in
+                    Label(style.title, systemImage: style.symbol).tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            if preferences.settingsStyle.hasGlow {
+                Picker("浓淡", selection: $preferences.settingsBackdrop) {
+                    Text("浓").tag(1.0)
+                    Text("中").tag(0.7)
+                    Text("淡").tag(0.4)
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Label("皮肤", systemImage: "paintpalette")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(.white.opacity(0.1)))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .focusEffectDisabled()
+        .fixedSize()
+        .help("切换设置界面皮肤")
+    }
+}
+
+/// Shared lyric font family picker (curated presets + all installed system fonts).
+private struct LyricFontPicker: View {
+    @Binding var fontName: String
+
+    var body: some View {
+        LabeledContent("歌词字体") {
+            Menu {
+                ForEach(LyricFont.presets) { preset in
+                    let installed = LyricFont.isInstalled(preset.name)
+                    Button {
+                        fontName = preset.name
+                    } label: {
+                        if fontName == preset.name {
+                            Label(preset.title, systemImage: "checkmark")
+                        } else {
+                            Text(installed ? preset.title : "\(preset.title) · 未安装")
+                        }
+                    }
+                    // Picking a font that is not there would change nothing.
+                    .disabled(!installed)
+                }
+                Divider()
+                Menu("更多本机字体") {
+                    ForEach(LyricFont.installedFamilies, id: \.self) { family in
+                        Button {
+                            fontName = family
+                        } label: {
+                            if fontName == family {
+                                Label(family, systemImage: "checkmark")
+                            } else {
+                                Text(family)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(LyricFont.displayName(for: fontName))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.white.opacity(0.1)))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .focusEffectDisabled()
+            .fixedSize()
+        }
     }
 }
 
@@ -302,6 +498,11 @@ private struct DisplaySettings: View {
 
         Form {
             Section {
+                Picker("默认样式", selection: $preferences.defaultStyle) {
+                    ForEach(OverlayStyle.allCases) { style in
+                        Label(style.title, systemImage: style.symbol).tag(style)
+                    }
+                }
                 ForEach(displays, id: \.id) { display in
                     Picker(selection: choice(for: display)) {
                         Text("跟随默认（\(preferences.defaultStyle.title)）").tag(StyleChoice.followDefault)
@@ -316,11 +517,6 @@ private struct DisplaySettings: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                }
-                Picker("默认样式", selection: $preferences.defaultStyle) {
-                    ForEach(OverlayStyle.allCases) { style in
-                        Label(style.title, systemImage: style.symbol).tag(style)
                     }
                 }
                 Toggle("在全屏应用上方也显示", isOn: $preferences.showsOverFullScreenApps)
@@ -391,7 +587,7 @@ private struct DisplaySettings: View {
                         }
                     }
                 }
-                if preferences.cardAppearance.background != .artwork {
+                if preferences.cardAppearance.background != .artwork && preferences.cardAppearance.background != .brand {
                     Picker("色调", selection: $preferences.cardAppearance.tint) {
                         ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                             Text(choice.title).tag(choice)
@@ -410,8 +606,8 @@ private struct DisplaySettings: View {
                 Text("小卡片")
             } footer: {
                 SettingsNote(
-                    "卡片背景单独设置，跟桌面歌词互不影响。",
-                    details: "为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 50%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。"
+                    "卡片背景单独设置，跟桌面歌词一样支持封面渐变、液态玻璃、磨砂、刘海光和纯色。",
+                    details: "为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 35%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。"
                 )
             }
 
@@ -432,6 +628,26 @@ private struct DisplaySettings: View {
                 SettingsNote(
                     "弹窗底部的调色盘按钮也能直接换。",
                     details: "封面渐变跟歌词窗同款；刘海光是 Lyris 图标的配色；系统玻璃是 macOS 原样的深色弹窗；纯黑最安静。字都是白色，所以背景都是深色。"
+                )
+            }
+
+            Section {
+                Picker("皮肤", selection: $preferences.settingsStyle) {
+                    ForEach(PopupStyle.allCases) { style in
+                        Label(style.title, systemImage: style.symbol).tag(style)
+                    }
+                }
+                if preferences.settingsStyle.hasGlow {
+                    LabeledContent("浓淡") {
+                        PercentSlider(value: $preferences.settingsBackdrop, range: 0.2...1)
+                    }
+                }
+            } header: {
+                Text("设置界面")
+            } footer: {
+                SettingsNote(
+                    "设置窗口右上角的「皮肤」按钮也能随时切换，整窗与顶部栏保持同色。",
+                    details: "封面渐变跟随当前播放的专辑封面，刘海光是 Lyris 品牌渐变，系统玻璃呈现通透深色玻璃，纯黑最安静。"
                 )
             }
         }
@@ -520,7 +736,7 @@ private struct DesktopLyricsSettings: View {
                             }
                         }
                     }
-                    if appearance.background != .artwork {
+                    if appearance.background != .artwork && appearance.background != .brand {
                         Picker("色调", selection: $preferences.appearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                                 Text(choice.title).tag(choice)
@@ -543,6 +759,7 @@ private struct DesktopLyricsSettings: View {
                             .frame(width: 48, alignment: .trailing)
                     }
                 }
+                LyricFontPicker(fontName: $preferences.lyricFontName)
                 Picker("颜色", selection: $preferences.appearance.textColor) {
                     ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                         Text(choice.title).tag(choice)
@@ -574,6 +791,7 @@ private struct DesktopLyricsSettings: View {
                         Text(legibility.title).tag(legibility)
                     }
                 }
+                Toggle("显示歌名和歌手", isOn: $preferences.appearance.showsTrackInfo)
                 Toggle("显示封面（贴着歌词）", isOn: $preferences.appearance.showsArtwork)
             } header: {
                 Text("文字")
@@ -672,7 +890,9 @@ private struct DesktopLyricsPreview: View {
                 primary: "Every line arrives right on time",
                 secondary: appearance.secondLine == .next ? "Even when the chorus comes around" : "每一句都准时出现",
                 sweep: model.preferences.sweepLyrics ? 0.45 : nil,
-                lineID: 0
+                lineID: 0,
+                trackInfo: "Morning Light · Lyris",
+                fontName: model.preferences.lyricFontName
             )
             .frame(height: appearance.desktopHeight)
             .padding(.horizontal, 14)
@@ -696,6 +916,7 @@ private struct LyricsSettings: View {
 
         Form {
             Section {
+                LyricFontPicker(fontName: $preferences.lyricFontName)
                 Toggle("显示翻译（歌词自带双语时）", isOn: $preferences.showsTranslation)
                 Toggle("唱到哪亮到哪", isOn: $preferences.sweepLyrics)
             } header: {

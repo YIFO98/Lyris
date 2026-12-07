@@ -13,9 +13,13 @@ struct LyrisApp: App {
             MenuBarLabel(model: AppModel.shared)
         }
         .menuBarExtraStyle(.window)
-
-        Settings {
-            SettingsView(model: AppModel.shared)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") {
+                    AppModel.shared.openSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
     }
 }

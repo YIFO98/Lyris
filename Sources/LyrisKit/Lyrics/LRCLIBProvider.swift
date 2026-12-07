@@ -34,26 +34,92 @@ public struct LRCLIBProvider: LyricsProvider {
     }
 
     public func lyrics(for track: Track) async throws -> LyricsLookupResult {
+        var fallback: LyricsDocument?
+
         if let record = try await exactMatch(for: track),
            let document = Self.document(from: record) {
-            return .found(document)
+            if document.kind != .unsynced { return .found(document) }
+            fallback = document
         }
-        let title = TextNormalizer.primaryTitle(track.title)
-        let artist = TextNormalizer.primaryArtist(track.artist)
-        for query in [
-            [("track_name", title), ("artist_name", artist)],
-            [("track_name", title)],
-        ] {
+
+        for query in searchQueries(for: track) {
             try Task.checkCancellation()
             let records = try await search(query)
             let candidates = records.map(\.candidate)
             if let index = LyricsMatcher.bestIndex(candidates, for: track),
                let document = Self.document(from: records[index]) {
-                return .found(document)
+                if document.kind != .unsynced { return .found(document) }
+                if fallback == nil { fallback = document }
             }
         }
+
+        if let fallback { return .found(fallback) }
         return .notFound
     }
+
+    /// Ordered, deduplicated search queries from most specific to broadest:
+    /// original title/artist -> bilingual artist variants -> Simplified/Traditional
+    /// script variants -> title-only -> bilingual title variants (and their
+    /// artist/script combinations).
+    func searchQueries(for track: Track) -> [[(String, String)]] {
+        let title = TextNormalizer.primaryTitle(track.title)
+        let artist = TextNormalizer.primaryArtist(track.artist)
+        let titleVariants = TextNormalizer.titleVariants(track.title)
+        let artistVariants = TextNormalizer.artistVariants(artist)
+        let titleScript = TextNormalizer.scriptVariant(title)
+        let artistScript = TextNormalizer.scriptVariant(artist)
+
+        var queries: [[(String, String)]] = []
+        var seen = Set<String>()
+
+        func append(_ items: [(String, String)]) {
+            let filtered = items.filter { !$0.1.isEmpty }
+            guard !filtered.isEmpty else { return }
+            let key = filtered.map { "\($0.0)=\($0.1)" }.joined(separator: "&")
+            if seen.insert(key).inserted {
+                queries.append(filtered)
+            }
+        }
+
+        append([("track_name", title), ("artist_name", artist)])
+        for altArtist in artistVariants {
+            append([("track_name", title), ("artist_name", altArtist)])
+        }
+        if titleScript != nil || artistScript != nil {
+            append([("track_name", titleScript ?? title), ("artist_name", artistScript ?? artist)])
+            if let titleScript {
+                append([("track_name", titleScript), ("artist_name", artist)])
+            }
+            if let artistScript, artistVariants.isEmpty {
+                append([("track_name", title), ("artist_name", artistScript)])
+            }
+        }
+        append([("track_name", title)])
+        if let titleScript {
+            append([("track_name", titleScript)])
+        }
+
+        for altTitle in titleVariants {
+            let altTitleScript = TextNormalizer.scriptVariant(altTitle)
+            append([("track_name", altTitle), ("artist_name", artist)])
+            for altArtist in artistVariants {
+                append([("track_name", altTitle), ("artist_name", altArtist)])
+            }
+            if let altTitleScript {
+                append([("track_name", altTitleScript), ("artist_name", artistScript ?? artist)])
+            }
+            append([("track_name", altTitle)])
+            if let altTitleScript {
+                append([("track_name", altTitleScript)])
+            }
+        }
+        // A bilingual title with a bilingual artist can spell out a dozen
+        // searches; past the first few they rarely find anything new.
+        return Array(queries.prefix(Self.maximumSearches))
+    }
+
+    /// At most this many searches per song after the exact lookup.
+    static let maximumSearches = 8
 
     private func exactMatch(for track: Track) async throws -> Record? {
         var query = [

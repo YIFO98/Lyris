@@ -132,6 +132,21 @@ enum PreviewRenderer {
                 .background(wallpaper)
             write(view, size: size, to: folder.appendingPathComponent("desktop-fit-\(name).png"))
         }
+
+        // A lyric font other than the system one; the fitted width has to
+        // measure that font, not the system one.
+        print("FONTS-CHECK " + LyricFont.presets.map { "\($0.title)=\(LyricFont.isInstalled($0.name))" }.joined(separator: " "))
+        let savedFont = model.preferences.lyricFontName
+        for (name, family) in [("songti", "Songti SC"), ("menlo", "Menlo")] {
+            model.preferences.lyricFontName = family
+            model.preferences.appearance = LyricsAppearance()
+            let size = CGSize(width: LyricsAppearance.defaultWidth, height: LyricsAppearance().desktopHeight)
+            let view = DesktopLyricsView(model: model, hover: HoverState())
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            write(view, size: size, to: folder.appendingPathComponent("desktop-font-\(name).png"))
+        }
+        model.preferences.lyricFontName = savedFont
         model.player.showPreview(track: track, position: 7, artwork: model.player.artwork)
 
         // Readability over a white window, which is where plain white text
@@ -239,33 +254,51 @@ enum PreviewRenderer {
     }
 
     /// Opens the real settings window and reports what the window server
-    /// got: a title bar with its buttons and the tab bar must be there.
-    /// Prints one SETTINGS-CHECK line and draws the window, title bar
-    /// included, so a missing tab bar shows in CI.
+    /// got: a title bar with its buttons, and the window's own tab bar
+    /// drawn under them. Prints one SETTINGS-CHECK line and draws the whole
+    /// window, title bar area included, on a few tabs and skins.
     static func checkSettingsWindow(to folder: URL) {
-        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
-        let opener = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: false)
-        opener.contentView = NSHostingView(rootView: SettingsOpener())
-        opener.orderFront(nil)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        opener.orderOut(nil)
-        guard let window = NSApp.windows.first(where: { !existing.contains(ObjectIdentifier($0)) && $0 !== opener && $0.isVisible }) else {
+        let model = AppModel.shared
+        let defaults = UserDefaults.standard
+        let savedTab = defaults.string(forKey: "v2.settings.selectedTab")
+        let savedStyle = model.preferences.settingsStyle
+        defaults.set("general", forKey: "v2.settings.selectedTab")
+        model.openSettings()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "lyris.settings" && $0.isVisible }) else {
             print("SETTINGS-CHECK FAIL no settings window opened")
             return
         }
-        let toolbar = window.toolbar
         let close = window.standardWindowButton(.closeButton)
-        let items = toolbar?.items.map(\.label).filter { !$0.isEmpty } ?? []
-        let healthy = window.styleMask.contains(.titled) && close.map { !$0.isHidden } == true
-            && toolbar?.isVisible == true && items.count >= 7
-        print("SETTINGS-CHECK \(healthy ? "OK" : "FAIL") titled=\(window.styleMask.contains(.titled)) closeButton=\(close.map { !$0.isHidden } ?? false) toolbar=\(toolbar != nil) toolbarVisible=\(toolbar?.isVisible ?? false) tabs=\(items) frame=\(window.frame.size)")
-        if let frameView = window.contentView?.superview,
-           let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) {
+        let closeShown = close.map { !$0.isHidden } ?? false
+        let healthy = window.styleMask.contains(.titled) && closeShown && window.contentView is NSHostingView<SettingsView>
+        print("SETTINGS-CHECK \(healthy ? "OK" : "FAIL") titled=\(window.styleMask.contains(.titled)) closeButton=\(closeShown) transparentTitlebar=\(window.titlebarAppearsTransparent) hosting=\(window.contentView is NSHostingView<SettingsView>) frame=\(window.frame.size)")
+
+        let shots: [(name: String, tab: String, style: PopupStyle)] = [
+            ("settings-window", "general", savedStyle),
+            ("settings-window-display", "display", savedStyle),
+            ("settings-window-desktop", "desktopLyrics", savedStyle),
+            ("settings-window-lyrics", "lyrics", savedStyle),
+            ("settings-window-brand", "general", .brand),
+            ("settings-window-solid", "general", .solid),
+        ]
+        for shot in shots {
+            defaults.set(shot.tab, forKey: "v2.settings.selectedTab")
+            model.preferences.settingsStyle = shot.style
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            guard let frameView = window.contentView?.superview,
+                  let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { continue }
             frameView.cacheDisplay(in: frameView.bounds, to: rep)
             if let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: folder.appendingPathComponent("settings-window.png"))
-                print("rendered settings-window.png")
+                try? png.write(to: folder.appendingPathComponent("\(shot.name).png"))
+                print("rendered \(shot.name).png")
             }
+        }
+        model.preferences.settingsStyle = savedStyle
+        if let savedTab {
+            defaults.set(savedTab, forKey: "v2.settings.selectedTab")
+        } else {
+            defaults.removeObject(forKey: "v2.settings.selectedTab")
         }
         window.close()
     }
@@ -436,14 +469,5 @@ enum PreviewRenderer {
             return true
         }
         return Artwork(image: image, tint: .systemPink)
-    }
-}
-
-/// Opens the Settings scene the supported way, from inside SwiftUI.
-private struct SettingsOpener: View {
-    @Environment(\.openSettings) private var openSettings
-
-    var body: some View {
-        Color.clear.onAppear { openSettings() }
     }
 }
