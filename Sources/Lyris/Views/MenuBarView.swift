@@ -9,7 +9,7 @@ struct MenuBarLabel: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Image(systemName: "music.quarternote.3")
+        Image(nsImage: MenuBarGlyph.image)
             .accessibilityLabel("Lyris")
             .onAppear {
                 model.openSettingsAction = { openSettings() }

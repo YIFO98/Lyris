@@ -65,6 +65,10 @@ if [[ "$INSTALL" == 1 ]]; then
   pkill -x Lyris 2>/dev/null && sleep 1 || true
   rm -rf /Applications/Lyris.app
   ditto "$APP" /Applications/Lyris.app
+  # 让访达和启动台重新读取图标，不必重启访达或程序坞。
+  touch /Applications/Lyris.app
+  LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  [[ -x "$LSREGISTER" ]] && "$LSREGISTER" -f /Applications/Lyris.app || true
   echo "✓ 已安装到 /Applications/Lyris.app"
   open /Applications/Lyris.app
 fi

@@ -199,6 +199,43 @@ enum PreviewRenderer {
         }
 
         renderPopup(to: folder)
+        renderBrand(to: folder)
+    }
+
+    /// The app icon as macOS loads it from the bundle, at Dock, Finder and
+    /// list sizes, and the menu-bar glyph on light and dark menu bars.
+    static func renderBrand(to folder: URL) {
+        let icon = NSApp.applicationIconImage ?? NSImage()
+        let sizes: [CGFloat] = [128, 64, 32, 16]
+        let icons = HStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { dark in
+                HStack(alignment: .center, spacing: 18) {
+                    ForEach(sizes, id: \.self) { size in
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(white: dark ? 0.13 : 0.95))
+            }
+        }
+        write(icons, size: CGSize(width: 640, height: 170), to: folder.appendingPathComponent("brand-app-icon.png"))
+
+        let bars = VStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { dark in
+                HStack(spacing: 14) {
+                    Text("12:08").font(.system(size: 13))
+                    Image(systemName: "wifi").font(.system(size: 13))
+                    Image(nsImage: MenuBarGlyph.image).renderingMode(.template)
+                    Spacer()
+                    Image(nsImage: MenuBarGlyph.image).renderingMode(.template).resizable().frame(width: 72, height: 72)
+                }
+                .foregroundStyle(dark ? Color.white : Color.black.opacity(0.85))
+                .padding(.horizontal, 14)
+                .frame(maxHeight: .infinity)
+                .background(Color(white: dark ? 0.16 : 0.9))
+            }
+        }
+        write(bars, size: CGSize(width: 260, height: 180), to: folder.appendingPathComponent("brand-menu-bar.png"))
     }
 
     /// The menu-bar window, with full and with no cover background.

@@ -66,8 +66,9 @@ Sources/
     Views/           灵动岛、悬浮歌词、菜单栏弹窗、通用组件
     Settings/        偏好设置、登录启动、设置窗口
 Tests/LyrisKitTests/ 核心测试
-Packaging/           Info.plist、权限声明、图标
+Packaging/           Info.plist、权限声明、图标（Icon/LyrisIcon.svg 是母版）
 scripts/build-app.sh 打包 Lyris.app
+scripts/icon/        从母版生成 Lyris.icns
 ```
 
 ## 开发
@@ -76,6 +77,7 @@ scripts/build-app.sh 打包 Lyris.app
 swift test                      # 核心测试
 swift build                     # 编译（macOS 上包含应用）
 scripts/build-app.sh            # 打包到 .build/Lyris.app
+python3 scripts/icon/make-icns.py  # 改了图标母版后重新生成 Lyris.icns（要 Node、Playwright 和 Pillow）
 ```
 
 每次推送到 main 或提交 PR，GitHub Actions 会在 Linux 上跑核心测试，并在 macOS 26 上编译、测试、打包，打好的 `Lyris.zip` 可以在该次运行的 Artifacts 里下载。
@@ -87,5 +89,5 @@ scripts/build-app.sh            # 打包到 .build/Lyris.app
 - [x] 唱到哪亮到哪、封面渐变卡片和菜单栏弹窗、紧凑卡片、灵动岛短句收窄、可读的存档文件名、多币种用量
 - [ ] 每首歌单独的时间校准
 - [ ] macOS 15 上的系统翻译
-- [ ] 新图标和视觉定稿
+- [x] 新图标「刘海里的光」和菜单栏图标，名字保留 Lyris
 - [ ] 签名公证的正式发布包
