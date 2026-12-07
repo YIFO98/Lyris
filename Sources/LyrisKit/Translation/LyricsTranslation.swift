@@ -319,7 +319,9 @@ public struct TranslationService: Sendable {
             lyricsKey: track.lyricsKey,
             identity: identity,
             targetLanguage: targetLanguage,
-            fingerprint: fingerprint
+            fingerprint: fingerprint,
+            title: track.title,
+            artist: track.artist
         )
         return TranslationOutcome(
             document: TranslationPlanner.apply(map, to: document),
@@ -356,7 +358,9 @@ public struct TranslationArchive: Sendable {
         let candidates = await store.archivedTranslations(
             lyricsKey: track.lyricsKey,
             targetLanguage: targetLanguage,
-            fingerprint: TranslationPlanner.fingerprint(of: lines)
+            fingerprint: TranslationPlanner.fingerprint(of: lines),
+            title: track.title,
+            artist: track.artist
         )
         let preferred = identities.lazy.compactMap { identity in candidates.first { $0.identity == identity } }.first
         let chosen = exactly ? preferred : preferred
@@ -501,6 +505,17 @@ public struct TranslationTarget: Equatable, Hashable, Sendable, Identifiable {
         return baseLanguage(detected) == baseLanguage(target)
     }
 
+    /// Lyrics a reader of `target` reads already: the detected language
+    /// matches, or the target is Chinese and the lines are mostly Chinese
+    /// characters. Traditional and simplified both count, and so do
+    /// Cantonese and Mandarin songs with English lines, which the language
+    /// detector sometimes takes for Japanese or English.
+    public static func isAlreadyReadable(lines: [String], detected: String?, target: String) -> Bool {
+        if isSameLanguage(detected, as: target) { return true }
+        guard baseLanguage(target) == "zh" else { return false }
+        return ScriptProfile(lines).looksChinese
+    }
+
     static func baseLanguage(_ code: String) -> String {
         String(code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
     }
@@ -563,5 +578,53 @@ enum TranslationPrompt {
             throw TranslationError.invalidResponse
         }
         return answer.translations
+    }
+}
+
+/// Counts writing systems in lyric lines, to tell Chinese from Japanese and
+/// Korean, which the language detector can confuse on short or mixed text.
+public struct ScriptProfile: Equatable, Sendable {
+    /// Lines with letters of any script.
+    public private(set) var lines = 0
+    /// Lines with at least one Chinese character.
+    public private(set) var hanLines = 0
+    public private(set) var han = 0
+    public private(set) var kana = 0
+    public private(set) var hangul = 0
+
+    public init(_ text: [String]) {
+        for line in text {
+            var letters = 0
+            var lineHan = 0
+            for scalar in line.unicodeScalars {
+                switch scalar.value {
+                case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9D:
+                    kana += 1
+                    letters += 1
+                case 0x1100...0x11FF, 0x3130...0x318F, 0xAC00...0xD7AF:
+                    hangul += 1
+                    letters += 1
+                case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F:
+                    han += 1
+                    lineHan += 1
+                    letters += 1
+                default:
+                    if scalar.properties.isAlphabetic { letters += 1 }
+                }
+            }
+            guard letters > 0 else { continue }
+            lines += 1
+            if lineHan > 0 { hanLines += 1 }
+        }
+    }
+
+    /// At least half the lines have Chinese characters, and kana and
+    /// hangul are rare: Japanese and Korean lyrics use them on almost every
+    /// line, while a Chinese song may borrow a word or two.
+    public var looksChinese: Bool {
+        lines > 0
+            && hanLines * 2 >= lines
+            && kana * 20 <= han
+            && hangul * 20 <= han
     }
 }

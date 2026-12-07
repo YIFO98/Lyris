@@ -208,7 +208,8 @@ final class LyricsController {
         let language = LanguageDetector.dominantLanguage(of: TranslationPlanner.sample(of: document))
         lyricsLanguage = language
         let target = preferences.translationTarget
-        if TranslationTarget.isSameLanguage(language, as: target) {
+        let lines = TranslationPlanner.uniqueLines(in: document)
+        if TranslationTarget.isAlreadyReadable(lines: lines, detected: language, target: target) {
             translation = .notNeeded
             return
         }
@@ -494,7 +495,7 @@ final class LyricsController {
             let store = store
             Task {
                 do {
-                    try await store.saveManualLyrics(text, for: key)
+                    try await store.saveManualLyrics(text, for: key, title: track.title, artist: track.artist)
                     if self.track?.lyricsKey == key { load(refresh: false) }
                 } catch {
                     state = .failed("保存失败：\(error.localizedDescription)")

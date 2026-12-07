@@ -11,6 +11,8 @@ struct LyricMoment: Equatable {
     var next: LyricLine?
     /// 0...1 through the current line.
     var progress: Double = 0
+    /// 0...1 of the current line already sung (estimated).
+    var sung: Double = 0
 
     static let empty = LyricMoment()
 }
@@ -248,8 +250,28 @@ final class AppModel {
             previous: index > 0 ? lines[index - 1] : nil,
             current: lines[index],
             next: index + 1 < lines.count ? lines[index + 1] : nil,
-            progress: document.lineProgress(at: position, trackDuration: player.track?.duration ?? 0)
+            progress: document.lineProgress(at: position, trackDuration: player.track?.duration ?? 0),
+            sung: document.sweepProgress(at: position, trackDuration: player.track?.duration ?? 0)
         )
+    }
+
+    /// Sweep progress for the playing line, or nil when the sweep is off
+    /// or there is nothing to sing.
+    func sweep(_ moment: LyricMoment) -> Double? {
+        guard preferences.sweepLyrics, let current = moment.current, !current.isInterlude else { return nil }
+        return moment.sung
+    }
+
+    /// Redraw pace for lyric views: smooth while the sweep runs, otherwise
+    /// ten times a second. Nothing moves while playback is paused.
+    var lyricTimeline: AnimationTimelineSchedule {
+        .animation(minimumInterval: preferences.sweepLyrics ? 1.0 / 24 : 0.1, paused: !player.isPlaying)
+    }
+
+    /// Sweep progress for `line` when it is the playing line of `document`.
+    func sweep(for line: LyricLine, in document: LyricsDocument) -> Double? {
+        guard preferences.sweepLyrics, !line.isInterlude else { return nil }
+        return document.sweepProgress(at: lyricPosition(), trackDuration: player.track?.duration ?? 0)
     }
 
     /// Seconds the current line lasts, for scrolling long lines in time.

@@ -105,51 +105,147 @@ struct LikeButton: View {
 
 // MARK: Progress
 
-/// Elapsed / total time with a draggable bar. Updates only while visible.
+/// Elapsed / total time with a bar. When interactive it can be dragged or
+/// clicked to seek; it grows and shows a knob under the pointer.
 struct PlaybackProgress: View {
     let player: PlayerController
     var interactive = true
     var showsTimes = true
     var tint: Color = .primary
 
-    @State private var dragValue: Double?
+    @State private var dragFraction: Double?
+    @State private var hovering = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: player.isPlaying ? 0.25 : 1)) { _ in
             let duration = max(player.track?.duration ?? 0, 1)
-            let position = dragValue ?? player.position()
+            let played = min(max(player.position() / duration, 0), 1)
+            let fraction = dragFraction ?? played
             VStack(spacing: 4) {
                 if interactive {
-                    Slider(
-                        value: Binding(
-                            get: { position },
-                            set: { dragValue = $0 }
-                        ),
-                        in: 0...duration,
-                        onEditingChanged: { editing in
-                            if !editing, let value = dragValue {
-                                player.seek(to: value)
-                                dragValue = nil
-                            }
+                    ScrubTrack(fraction: fraction, tint: tint, active: hovering || dragFraction != nil)
+                        .overlay(
+                            ScrubHitArea(
+                                onHover: { hovering = $0 },
+                                onDrag: { dragFraction = $0 },
+                                onRelease: { value in
+                                    player.seek(to: value * duration)
+                                    dragFraction = nil
+                                }
+                            )
+                        )
+                        .accessibilityElement()
+                        .accessibilityLabel("播放进度")
+                        .accessibilityValue(TimeFormatter.string(fraction * duration))
+                        .accessibilityAdjustableAction { direction in
+                            let step = direction == .increment ? 5.0 : -5.0
+                            player.seek(to: min(max(player.position() + step, 0), duration))
                         }
-                    )
-                    .controlSize(.mini)
-                    .tint(tint)
-                    .accessibilityLabel("播放进度")
                 } else {
-                    ProgressBar(fraction: position / duration, tint: tint)
+                    ProgressBar(fraction: fraction, tint: tint)
                 }
                 if showsTimes {
                     HStack {
-                        Text(TimeFormatter.string(position))
+                        Text(TimeFormatter.string(fraction * duration))
                         Spacer()
-                        Text("-" + TimeFormatter.string(max(0, duration - position)))
+                        Text("-" + TimeFormatter.string(max(0, duration - fraction * duration)))
                     }
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .opacity(0.6)
                 }
             }
+            .disabled(player.track == nil)
         }
+    }
+}
+
+/// The drawn part of the seek bar.
+private struct ScrubTrack: View {
+    let fraction: Double
+    let tint: Color
+    let active: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let knob: CGFloat = 10
+            ZStack(alignment: .leading) {
+                Capsule().fill(tint.opacity(0.22))
+                Capsule()
+                    .fill(tint.opacity(0.9))
+                    .frame(width: max(active ? 5 : 3, width * fraction))
+                Circle()
+                    .fill(tint)
+                    .frame(width: knob, height: knob)
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    .offset(x: min(max(width * fraction - knob / 2, 0), width - knob))
+                    .opacity(active ? 1 : 0)
+            }
+            .frame(height: active ? 5 : 3)
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 12)
+        .animation(.easeOut(duration: 0.15), value: active)
+    }
+}
+
+/// Mouse handling for the seek bar. It is a real AppKit view so a drag here
+/// seeks instead of moving a floating window that can be dragged around.
+private struct ScrubHitArea: NSViewRepresentable {
+    var onHover: (Bool) -> Void
+    var onDrag: (Double) -> Void
+    var onRelease: (Double) -> Void
+
+    func makeNSView(context: Context) -> ScrubNSView {
+        let view = ScrubNSView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: ScrubNSView, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: ScrubNSView) {
+        view.onHover = onHover
+        view.onDrag = onDrag
+        view.onRelease = onRelease
+    }
+}
+
+final class ScrubNSView: NSView {
+    var onHover: ((Bool) -> Void)?
+    var onDrag: ((Double) -> Void)?
+    var onRelease: ((Double) -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+
+    override func mouseDown(with event: NSEvent) { onDrag?(fraction(of: event)) }
+    override func mouseDragged(with event: NSEvent) { onDrag?(fraction(of: event)) }
+    override func mouseUp(with event: NSEvent) { onRelease?(fraction(of: event)) }
+
+    private func fraction(of event: NSEvent) -> Double {
+        guard bounds.width > 0 else { return 0 }
+        let x = convert(event.locationInWindow, from: nil).x
+        return min(max(Double(x / bounds.width), 0), 1)
     }
 }
 

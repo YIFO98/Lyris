@@ -46,7 +46,7 @@ struct CardView: View {
             }
             CardLyricLines(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            PlaybackProgress(player: model.player, interactive: false, showsTimes: false, tint: artwork ?? .white)
+            PlaybackProgress(player: model.player, interactive: true, showsTimes: false, tint: artwork ?? .white)
         }
         .foregroundStyle(text)
         .padding(14)
@@ -67,6 +67,13 @@ struct CardView: View {
                 } label: {
                     Label("打开歌词窗口", systemImage: "quote.bubble")
                 }
+                .help("打开歌词窗口")
+                Button {
+                    model.openSettings()
+                } label: {
+                    Label("设置", systemImage: "gearshape")
+                }
+                .help("设置")
             }
             .labelStyle(.iconOnly)
             .font(.system(size: 11.5, weight: .semibold))
@@ -80,11 +87,11 @@ private struct CardLyricLines: View {
     let model: AppModel
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+        TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(primary(moment))
+                    SweepText.make(primary(moment), progress: model.sweep(moment))
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.85)

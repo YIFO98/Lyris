@@ -285,6 +285,9 @@ private struct LyricsToolbar: View {
                 Button("歌词推后 0.5 秒") { preferences.lyricOffset += 0.5 }
                 Button("时间校准归零") { preferences.lyricOffset = 0 }
                     .disabled(preferences.lyricOffset == 0)
+                Divider()
+                Button("打开设置…") { model.openSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 17))
@@ -492,7 +495,11 @@ private struct SyncedLyricsList: View {
                                 line: line,
                                 distance: active.map { abs(index - $0) },
                                 showsTranslation: model.preferences.showsTranslation,
-                                isExplained: model.lyrics.explanation?.lineID == line.id
+                                isExplained: model.lyrics.explanation?.lineID == line.id,
+                                sweep: index == active && model.preferences.sweepLyrics
+                                    ? { model.sweep(for: line, in: document) }
+                                    : nil,
+                                isPlaying: model.player.isPlaying
                             ) {
                                 model.seek(to: line)
                             }
@@ -534,6 +541,9 @@ private struct SyncedLyricRow: View {
     let distance: Int?
     let showsTranslation: Bool
     var isExplained = false
+    /// Sweep progress of the playing line, nil for other lines.
+    var sweep: (() -> Double?)?
+    var isPlaying = true
     let onSelect: () -> Void
 
     @State private var isHovering = false
@@ -551,8 +561,14 @@ private struct SyncedLyricRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(line.isInterlude ? "♪" : line.text)
-                .font(.system(size: 28, weight: .bold))
+            Group {
+                if isActive, let sweep, !line.isInterlude {
+                    LiveSweepLine(text: line.text, paused: !isPlaying, progress: sweep)
+                } else {
+                    Text(line.isInterlude ? "♪" : line.text)
+                }
+            }
+            .font(.system(size: 28, weight: .bold))
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
                     .font(.system(size: 18, weight: .medium))

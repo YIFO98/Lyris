@@ -183,6 +183,11 @@ final class Preferences {
         didSet { defaults.set(showsTranslation, forKey: Keys.showsTranslation) }
     }
 
+    /// Light the playing line up as it is sung, everywhere lyrics show.
+    var sweepLyrics: Bool {
+        didSet { defaults.set(sweepLyrics, forKey: Keys.sweepLyrics) }
+    }
+
     /// Seconds added to every lyric time. Positive shows lyrics later.
     var lyricOffset: Double {
         didSet { defaults.set(lyricOffset, forKey: Keys.lyricOffset) }
@@ -309,6 +314,7 @@ final class Preferences {
         appearance = Self.load(LyricsAppearance.self, from: defaults, key: Keys.appearance) ?? LyricsAppearance()
         cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
+        sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
@@ -364,6 +370,7 @@ final class Preferences {
         static let cardAppearance = "v2.card.appearance"
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
+        static let sweepLyrics = "v2.sweepLyrics"
         static let translationEnabled = "v2.translation.enabled"
         static let translationTarget = "v2.translation.target"
         static let translationEngine = "v2.translation.engine"

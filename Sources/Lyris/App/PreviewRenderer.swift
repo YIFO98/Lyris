@@ -90,7 +90,6 @@ enum PreviewRenderer {
         }
         var big = LyricsAppearance()
         big.fontSize = 44
-        big.karaoke = true
         big.alignment = .leading
         variants.append(("desktop-large-karaoke", big))
         var withArtwork = LyricsAppearance()
@@ -174,7 +173,7 @@ enum PreviewRenderer {
                     }
                     VStack(alignment: wide ? .leading : .center, spacing: CGFloat(metrics.spacing)) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                            ImmersiveLine(line: line, distance: abs(index - 1), metrics: metrics, showsTranslation: true, centered: !wide)
+                            ImmersiveLine(line: line, distance: abs(index - 1), metrics: metrics, showsTranslation: true, centered: !wide, sweep: index == 1 ? { 0.55 } : nil)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)

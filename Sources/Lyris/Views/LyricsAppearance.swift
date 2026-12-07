@@ -146,8 +146,6 @@ struct LyricsAppearance: Equatable, Codable {
     var legibility: Legibility = .automatic
     var alignment: Alignment = .center
     var secondLine: SecondLine = .translation
-    /// Fills the line from left to right as it is sung.
-    var karaoke = false
     var showsArtwork = false
     /// 2 since round 3, when the cover became off by default.
     var revision = 2
@@ -181,7 +179,6 @@ struct LyricsAppearance: Equatable, Codable {
         }
         alignment = (try? container.decodeIfPresent(Alignment.self, forKey: .alignment)) ?? defaults.alignment
         secondLine = (try? container.decodeIfPresent(SecondLine.self, forKey: .secondLine)) ?? defaults.secondLine
-        karaoke = (try? container.decodeIfPresent(Bool.self, forKey: .karaoke)) ?? defaults.karaoke
         let revision = (try? container.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
         // Looks saved before round 3 had the cover on by default; testing
         // showed it leaves a gap beside centered lyrics, so it starts off.
@@ -422,15 +419,17 @@ struct MarqueeText: View {
     let font: Font
     var duration: TimeInterval = 4
     var alignment: Alignment = .center
+    /// Sung part of the line; nil shows plain text.
+    var sweep: Double?
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            Text(text)
+            SweepText.make(text, progress: sweep)
                 .font(font)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: .infinity, alignment: alignment)
-            ScrollingLine(text: text, font: font, duration: duration)
+            ScrollingLine(text: text, font: font, duration: duration, sweep: sweep)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
@@ -443,6 +442,7 @@ private struct ScrollingLine: View {
     let text: String
     let font: Font
     let duration: TimeInterval
+    let sweep: Double?
 
     @State private var textWidth: CGFloat = 0
     @State private var scrolled = false
@@ -456,7 +456,7 @@ private struct ScrollingLine: View {
             .overlay {
                 GeometryReader { proxy in
                     let overflow = max(0, textWidth - proxy.size.width)
-                    Text(text)
+                    SweepText.make(text, progress: sweep)
                         .font(font)
                         .lineLimit(1)
                         .fixedSize()
@@ -496,32 +496,53 @@ private struct ScrollingLine: View {
     }
 }
 
-/// A lyric line that fills with full color as it is sung.
-struct KaraokeText: View {
+/// "Light up as it is sung": the sung part of a line in full color, the
+/// rest dimmed, with a soft edge a few characters wide. It is plain text,
+/// so it wraps, scales down and centers like any other line.
+enum SweepText {
+    static let dimmed = 0.4
+    /// Characters the soft edge spans.
+    static let edge = 3.0
+
+    /// `progress` nil gives plain text.
+    static func make(_ string: String, progress: Double?, style: AnyShapeStyle = AnyShapeStyle(.foreground)) -> Text {
+        let characters = Array(string)
+        guard let progress, !characters.isEmpty else {
+            return Text(verbatim: string).foregroundStyle(style)
+        }
+        let count = Double(characters.count)
+        // The edge runs from before the first character to past the last,
+        // so a line starts fully dimmed and ends fully lit.
+        let front = min(max(progress, 0), 1) * (count + edge)
+        let litEnd = min(characters.count, max(0, Int((front - edge).rounded(.down)) + 1))
+        let dimStart = min(characters.count, max(litEnd, Int(front.rounded(.up))))
+        var text = Text(verbatim: "")
+        if litEnd > 0 {
+            text = text + Text(verbatim: String(characters[0..<litEnd])).foregroundStyle(style)
+        }
+        for index in litEnd..<dimStart {
+            let lit = min(1, max(0, (front - Double(index)) / edge))
+            let opacity = dimmed + (1 - dimmed) * lit
+            text = text + Text(verbatim: String(characters[index])).foregroundStyle(style.opacity(opacity))
+        }
+        if dimStart < characters.count {
+            text = text + Text(verbatim: String(characters[dimStart...])).foregroundStyle(style.opacity(dimmed))
+        }
+        return text
+    }
+}
+
+/// The playing line with the sweep, redrawn smoothly on its own so the
+/// list around it keeps its slower refresh.
+struct LiveSweepLine: View {
     let text: String
-    let font: Font
-    let style: AnyShapeStyle
-    let progress: Double
+    var paused = false
+    let progress: () -> Double?
 
     var body: some View {
-        Text(text)
-            .font(font)
-            .foregroundStyle(style)
-            .lineLimit(1)
-            .minimumScaleFactor(0.42)
-            .opacity(0.42)
-            .overlay(alignment: .leading) {
-                Text(text)
-                    .font(font)
-                    .foregroundStyle(style)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.42)
-                    .mask(alignment: .leading) {
-                        GeometryReader { proxy in
-                            Rectangle().frame(width: proxy.size.width * min(max(progress, 0), 1))
-                        }
-                    }
-            }
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: paused)) { _ in
+            SweepText.make(text, progress: progress())
+        }
     }
 }
 

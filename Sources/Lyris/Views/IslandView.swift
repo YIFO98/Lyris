@@ -124,7 +124,7 @@ private struct CompactLyricLines: View {
     let metrics: IslandMetrics
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+        TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             let duration = model.lineDuration(moment)
             ZStack {
@@ -132,7 +132,8 @@ private struct CompactLyricLines: View {
                     MarqueeText(
                         text: primary(moment),
                         font: .system(size: metrics.primaryFontSize, weight: .semibold),
-                        duration: duration
+                        duration: duration,
+                        sweep: model.sweep(moment)
                     )
                     .foregroundStyle(.white.opacity(moment.current == nil ? 0.7 : 1))
                     let secondary = moment.current == nil ? "" : model.secondLine(moment)
@@ -166,7 +167,7 @@ private struct ExpandedLyricLines: View {
     let model: AppModel
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+        TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             let duration = model.lineDuration(moment)
             ZStack(alignment: .leading) {
@@ -175,7 +176,8 @@ private struct ExpandedLyricLines: View {
                         text: primaryText(moment),
                         font: .system(size: 17, weight: .semibold),
                         duration: duration,
-                        alignment: .leading
+                        alignment: .leading,
+                        sweep: model.sweep(moment)
                     )
                     MarqueeText(
                         text: model.secondLine(moment),

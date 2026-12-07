@@ -233,7 +233,7 @@ struct ImmersiveNowPlaying: View {
                     .lineLimit(1)
             }
             if model.player.track != nil {
-                PlaybackProgress(player: model.player, interactive: false, showsTimes: true, tint: .white.opacity(0.8))
+                PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .white.opacity(0.85))
             }
         }
         .foregroundStyle(.white)
@@ -281,7 +281,11 @@ private struct ImmersiveSyncedLyrics: View {
                                 distance: active.map { abs(index - $0) },
                                 metrics: metrics,
                                 showsTranslation: model.preferences.showsTranslation,
-                                centered: centered
+                                centered: centered,
+                                sweep: index == active && model.preferences.sweepLyrics
+                                    ? { model.sweep(for: line, in: document) }
+                                    : nil,
+                                isPlaying: model.player.isPlaying
                             )
                             .onTapGesture { model.seek(to: line) }
                             .id(line.id)
@@ -321,6 +325,9 @@ struct ImmersiveLine: View {
     let metrics: ImmersiveMetrics
     let showsTranslation: Bool
     let centered: Bool
+    /// Sweep progress of the playing line, nil for other lines.
+    var sweep: (() -> Double?)?
+    var isPlaying = true
 
     private var isActive: Bool { distance == 0 }
 
@@ -341,8 +348,14 @@ struct ImmersiveLine: View {
 
     var body: some View {
         VStack(alignment: centered ? .center : .leading, spacing: CGFloat(metrics.line * 0.18)) {
-            Text(line.isInterlude ? "♪" : line.text)
-                .font(.system(size: metrics.line, weight: .bold))
+            Group {
+                if isActive, let sweep, !line.isInterlude {
+                    LiveSweepLine(text: line.text, paused: !isPlaying, progress: sweep)
+                } else {
+                    Text(line.isInterlude ? "♪" : line.text)
+                }
+            }
+            .font(.system(size: metrics.line, weight: .bold))
             if showsTranslation, let translation = line.translation, !translation.isEmpty {
                 Text(translation)
                     .font(.system(size: metrics.translation, weight: .semibold))

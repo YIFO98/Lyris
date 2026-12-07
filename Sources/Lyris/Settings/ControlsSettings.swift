@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// Shortcuts automations.
 struct ControlsSettings: View {
     let model: AppModel
+    @State private var showsShortcutSteps = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -27,7 +28,10 @@ struct ControlsSettings: View {
             } header: {
                 Text("全局快捷键")
             } footer: {
-                Text("在任何应用里都能用，不需要辅助功能权限。组合里要有 ⌘ 或 ⌃：从 macOS 15 起，只用 ⌥ 或 ⇧ 的组合不再交给其他应用。默认都是 ⌃⌥⌘ 加一个键。点按钮后按下新组合，按 Esc 取消，按 ⌫ 清除。")
+                SettingsNote(
+                    "在任何应用里都能用。组合里要有 ⌘ 或 ⌃。",
+                    details: "不需要辅助功能权限。从 macOS 15 起，只用 ⌥ 或 ⇧ 的组合不再交给其他应用。默认都是 ⌃⌥⌘ 加一个键。点按钮后按下新组合，按 Esc 取消，按 ⌫ 清除。"
+                )
             }
 
             AutoHideSection(model: model)
@@ -50,14 +54,43 @@ struct ControlsSettings: View {
                         }
                     }
                 }
+                DisclosureGroup("按专注模式自动隐藏：在「快捷指令」里设置", isExpanded: $showsShortcutSteps) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(Self.shortcutSteps.enumerated()), id: \.offset) { index, step in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("\(index + 1).")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                Text(step)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Text("想按某个 App 打开或关闭来隐藏：第 2 步的触发条件选「App」，再选「已打开」或「已关闭」。")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.callout)
+                    .padding(.top, 4)
+                }
             } header: {
                 Text("快捷指令和链接")
             } footer: {
-                Text("macOS 不让普通应用直接读专注模式，可以用「快捷指令」的自动化代劳：在「自动化」里按专注模式（比如勿扰模式）打开时，加一个打开 URL 的操作填 lyris://hide；关闭时再建一个填 lyris://show。同样的办法也能按某个 App 打开或关闭来隐藏。终端里可以用 open lyris://toggle。")
+                SettingsNote(
+                    "链接也能在终端里用，比如 open lyris://toggle。",
+                    details: "macOS 不让普通应用直接读专注模式，所以借「快捷指令」的自动化代劳。点链接后 Lyris 会把焦点还给原来的应用。"
+                )
             }
         }
         .formStyle(.grouped)
     }
+
+    /// Menu names as they read in Shortcuts on macOS 27.
+    static let shortcutSteps = [
+        "打开「快捷指令」App，左侧点「自动化」（菜单「显示」›「自动化」）。",
+        "新建一个自动化，触发条件选「勿扰模式」（或你用的专注模式），勾「打开」，选「立即运行」。",
+        "添加操作「打开URL」，填 lyris://hide。",
+        "再建一个：同一个专注模式勾「关闭」，「打开URL」填 lyris://show。",
+    ]
 }
 
 private struct LinkRow {
@@ -228,7 +261,10 @@ private struct AutoHideSection: View {
         } header: {
             Text("自动隐藏")
         } footer: {
-            Text("只隐藏桌面歌词、卡片和刘海，歌词窗口和沉浸全屏不受影响。macOS 没有公开接口判断「是否正在录屏」，所以按这些应用是否在运行来判断；会议软件常整天开着，加上后不开会时也会隐藏。菜单栏里随时可以点「仍然显示」，直到那个应用退出。")
+            SettingsNote(
+                "只隐藏桌面歌词、卡片和灵动岛，歌词窗口和沉浸全屏照常。",
+                details: "macOS 没有公开接口判断「是否正在录屏」，所以按这些应用是否在运行来判断。系统截屏工具（⌘⇧5）打开时算在运行，按 Esc 关掉后歌词会回来。会议软件常整天开着，加上后不开会时也会隐藏。菜单栏里随时可以点「仍然显示」，直到那个应用退出。"
+            )
         }
     }
 

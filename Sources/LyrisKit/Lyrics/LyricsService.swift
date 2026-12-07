@@ -25,7 +25,7 @@ public struct LyricsService: Sendable {
         }
         let result = try await provider.lyrics(for: track)
         try Task.checkCancellation()
-        await store.storeProviderResult(result, for: key)
+        await store.storeProviderResult(result, for: key, title: track.title, artist: track.artist)
         return result
     }
 }

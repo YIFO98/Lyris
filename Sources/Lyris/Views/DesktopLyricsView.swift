@@ -12,7 +12,7 @@ struct DesktopLyricsView: View {
 
     var body: some View {
         let appearance = model.preferences.appearance
-        TimelineView(.animation(minimumInterval: appearance.karaoke ? 1.0 / 30 : 0.1, paused: !model.player.isPlaying)) { _ in
+        TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             DesktopLyricsContent(
                 appearance: appearance,
@@ -20,7 +20,7 @@ struct DesktopLyricsView: View {
                 artworkColor: model.artworkColor,
                 primary: primary(moment),
                 secondary: secondary(moment, appearance: appearance),
-                progress: moment.current == nil ? 0 : moment.progress,
+                sweep: model.sweep(moment),
                 lineID: moment.index ?? -1,
                 isLyric: moment.current.map { !$0.isInterlude } ?? false
             )
@@ -92,7 +92,8 @@ struct DesktopLyricsContent: View {
     let artworkColor: Color?
     let primary: String
     let secondary: String
-    let progress: Double
+    /// Sung part of the line, nil when the sweep is off.
+    let sweep: Double?
     let lineID: Int
     var isLyric = true
 
@@ -133,15 +134,10 @@ struct DesktopLyricsContent: View {
         let textIsLight = appearance.textIsLight(artwork: artworkColor, colorScheme: colorScheme)
         return ZStack {
             VStack(alignment: horizontal, spacing: 4) {
-                if appearance.karaoke && isLyric {
-                    KaraokeText(text: primary, font: primaryFont, style: style, progress: progress)
-                } else {
-                    Text(primary)
-                        .font(primaryFont)
-                        .foregroundStyle(style)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.42)
-                }
+                SweepText.make(primary, progress: isLyric ? sweep : nil, style: style)
+                    .font(primaryFont)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.42)
                 if appearance.secondLine != .none, !secondary.isEmpty {
                     Text(secondary)
                         .font(.system(size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary))

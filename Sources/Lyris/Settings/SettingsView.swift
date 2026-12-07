@@ -73,7 +73,10 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Spotify")
             } footer: {
-                Text("歌曲和播放进度通过 macOS 的「自动化」权限从本机 Spotify 读取，不经过网络，所以歌词同步不受下面的登录影响。")
+                SettingsNote(
+                    "播放信息走本机「自动化」权限，不经过网络。",
+                    details: "歌曲和播放进度通过 macOS 的「自动化」权限从本机 Spotify 读取，不经过网络，所以歌词同步不受下面的登录影响。"
+                )
             }
 
             SpotifyAccountSection(model: model)
@@ -229,7 +232,10 @@ private struct DisplaySettings: View {
             } header: {
                 Text("每块屏幕（共 \(displays.count) 块）")
             } footer: {
-                Text("每块屏幕各显示一份，样式按显示器记住，拔掉再接上会自动恢复。没单独选过的屏幕用默认样式。")
+                SettingsNote(
+                    "样式按显示器记住，拔掉再接上会自动恢复。",
+                    details: "每块屏幕各显示一份。没单独选过的屏幕用默认样式。"
+                )
             }
 
             Section {
@@ -262,7 +268,10 @@ private struct DisplaySettings: View {
             } header: {
                 Text("灵动岛")
             } footer: {
-                Text("收起时显示两行：歌词和翻译（没有翻译时是下一句），太长的句子会慢慢滚过去。没有刘海的屏幕上，灵动岛挂在菜单栏正中。")
+                SettingsNote(
+                    "收起时两行：歌词和翻译，长句会慢慢滚过去。",
+                    details: "没有翻译时第二行是下一句。没有刘海的屏幕上，灵动岛挂在菜单栏正中。"
+                )
             }
 
             Section {
@@ -301,7 +310,10 @@ private struct DisplaySettings: View {
             } header: {
                 Text("小卡片")
             } footer: {
-                Text("卡片的背景单独设置，跟桌面歌词互不影响。为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 50%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。")
+                SettingsNote(
+                    "卡片背景单独设置，跟桌面歌词互不影响。",
+                    details: "为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 50%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。"
+                )
             }
         }
         .formStyle(.grouped)
@@ -360,7 +372,7 @@ private struct DesktopLyricsSettings: View {
                 DesktopLyricsPreview(model: model)
                     .listRowInsets(EdgeInsets())
             } footer: {
-                Text("预览会跟着下面的设置实时变化。")
+                SettingsNote("预览会跟着下面的设置实时变化。")
             }
 
             Section("背景") {
@@ -441,12 +453,14 @@ private struct DesktopLyricsSettings: View {
                         Text(legibility.title).tag(legibility)
                     }
                 }
-                Toggle("唱到哪亮到哪（卡拉 OK 效果）", isOn: $preferences.appearance.karaoke)
                 Toggle("显示封面（贴着歌词）", isOn: $preferences.appearance.showsArtwork)
             } header: {
                 Text("文字")
             } footer: {
-                Text("「防看不清」管歌词在浅色窗口上的可读性：「描边」给每个字加一圈细边，「衬底」在歌词后面垫一块半透明底。选「自动」时，无背景用描边，有背景用柔和阴影。")
+                SettingsNote(
+                    "「防看不清」管歌词在浅色窗口上的可读性。",
+                    details: "「描边」给每个字加一圈细边，「衬底」在歌词后面垫一块半透明底。选「自动」时，无背景用描边，有背景用柔和阴影。"
+                )
             }
 
             Section {
@@ -463,7 +477,10 @@ private struct DesktopLyricsSettings: View {
             } header: {
                 Text("位置")
             } footer: {
-                Text("在「显示」里把某块屏幕设成「桌面歌词」才会出现。锁定后鼠标点不到它，可以在菜单栏或这里解锁。卡拉 OK 效果按整句时长平均推进，不是逐字时间。")
+                SettingsNote(
+                    "在「显示」里把某块屏幕设成「桌面歌词」才会出现。",
+                    details: "锁定后鼠标点不到它，可以在菜单栏或这里解锁。"
+                )
             }
         }
         .formStyle(.grouped)
@@ -532,7 +549,7 @@ private struct DesktopLyricsPreview: View {
                 artworkColor: model.artworkColor,
                 primary: "Every line arrives right on time",
                 secondary: appearance.secondLine == .next ? "Even when the chorus comes around" : "每一句都准时出现",
-                progress: 0.45,
+                sweep: model.preferences.sweepLyrics ? 0.45 : nil,
                 lineID: 0
             )
             .frame(height: appearance.desktopHeight)
@@ -556,8 +573,16 @@ private struct LyricsSettings: View {
         @Bindable var preferences = model.preferences
 
         Form {
-            Section("显示") {
+            Section {
                 Toggle("显示翻译（歌词自带双语时）", isOn: $preferences.showsTranslation)
+                Toggle("唱到哪亮到哪", isOn: $preferences.sweepLyrics)
+            } header: {
+                Text("显示")
+            } footer: {
+                SettingsNote(
+                    "正在唱的这句从左到右慢慢亮起来。",
+                    details: "歌词窗、沉浸全屏、小卡片、灵动岛和桌面歌词都会用。LRC 歌词没有逐字时间，所以按这句大概要唱多久来推进：字多唱得久，句子后面有长间奏也不会拖慢。"
+                )
             }
 
             Section {
@@ -575,7 +600,7 @@ private struct LyricsSettings: View {
             } header: {
                 Text("时间校准")
             } footer: {
-                Text("歌词比歌声早就往「推后」调，比歌声晚就往「提前」调。对所有歌曲生效。")
+                SettingsNote("歌词早了往「推后」调，晚了往「提前」调。对所有歌曲生效。")
             }
 
             Section {
@@ -599,7 +624,10 @@ private struct LyricsSettings: View {
             } header: {
                 Text("歌词缓存")
             } footer: {
-                Text("缓存的是从 LRCLIB 下载的歌词，清空后会重新下载。你导入的 LRC 歌词和翻译结果单独保存，不会被清掉。")
+                SettingsNote(
+                    "只清从 LRCLIB 下载的歌词，导入的歌词和翻译存档不动。",
+                    details: "清空后再听会重新下载。文件名是「歌名 - 歌手 [短哈希].json」，在访达里能直接认出是哪首。"
+                )
             }
         }
         .formStyle(.grouped)
@@ -654,7 +682,10 @@ private struct TranslationSettings: View {
                     LabeledContent("当前歌曲") { Text(status).multilineTextAlignment(.trailing) }
                 }
             } footer: {
-                Text("每首歌先查本地存档：翻过的歌不管当时用的哪种引擎，都直接读存档，不花钱。关掉自动翻译只是不再产生新翻译，存档里有的照样显示。中文歌和自带翻译的歌词不翻。")
+                SettingsNote(
+                    "先读本地存档，翻过的歌不再花钱。",
+                    details: "翻过的歌不管当时用的哪种引擎，都直接读存档。关掉自动翻译只是不再产生新翻译，存档里有的照样显示。中文歌（简体、繁体、中英混唱）和自带翻译的歌词不翻。"
+                )
             }
 
             if engine == .system {
@@ -752,7 +783,7 @@ private struct TranslationSettings: View {
         } header: {
             Text(engine.title)
         } footer: {
-            Text(Self.footer(for: engine))
+            SettingsNote("Key 存在钥匙串里。地址和模型留空用默认值。", details: Self.footer(for: engine))
         }
     }
 
@@ -776,7 +807,10 @@ private struct TranslationSettings: View {
         } header: {
             Text("风格和解释")
         } footer: {
-            Text("每种风格分开存档。换风格后当前这首按新风格翻一次（存档里有就不花钱）；以前翻过的歌照旧先读存档，想换风格就在歌词窗点「重新翻译」。解释用同一个模型，每句只付一次费，之后读存档。")
+            SettingsNote(
+                "每种风格分开存档，换风格不会丢旧译文。",
+                details: "换风格后当前这首按新风格翻一次（存档里有就不花钱）；以前翻过的歌照旧先读存档，想换风格就在歌词窗点「重新翻译」。解释用同一个模型，每句只付一次费，之后读存档。"
+            )
         }
     }
 
@@ -822,7 +856,7 @@ private struct TranslationSettings: View {
         } header: {
             Text("系统翻译")
         } footer: {
-            Text("用 macOS 自带的翻译：离线、不花钱，但逐句直译，歌词味道一般。第一次用某种语言前要先下载语言包。")
+            SettingsNote("离线、不花钱，逐句直译。", details: "用 macOS 自带的翻译，歌词味道一般。第一次用某种语言前要先下载语言包。")
         }
     }
 
@@ -875,7 +909,10 @@ private struct TranslationSettings: View {
         } header: {
             Text("翻译存档")
         } footer: {
-            Text("每首歌翻好就存一份，以后再听直接读存档。想换个引擎重翻某首歌，播放它时点「重新翻译当前歌曲」。位置可以改到 iCloud 云盘，几台 Mac 共用一份存档；换位置时会把已有存档复制过去，原文件夹里的不动。")
+            SettingsNote(
+                "翻好就存一份，再听直接读。",
+                details: "文件名是「歌名 - 歌手 [语言·引擎·短哈希].json」，旧版的纯哈希文件照样能读，读到时自动改成新名字。想换个引擎重翻某首歌，播放它时点「重新翻译当前歌曲」。位置可以改到 iCloud 云盘，几台 Mac 共用一份存档；换位置时会把已有存档复制过去，原文件夹里的不动。"
+            )
         }
     }
 
