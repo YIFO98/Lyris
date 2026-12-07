@@ -379,11 +379,11 @@ final class Preferences {
         cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
-        popupBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
         // Round 5 had only the strength; 0% meant the plain system window.
+        let storedBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
         popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(rawValue:))
-            ?? (popupBackdrop == 0 ? .glass : .artwork)
-        if popupBackdrop == 0 { popupBackdrop = 1 }
+            ?? (storedBackdrop == 0 ? .glass : .artwork)
+        popupBackdrop = storedBackdrop == 0 ? 1 : storedBackdrop
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
