@@ -529,12 +529,15 @@ enum SweepText {
     /// Characters the soft edge spans.
     static let edge = 3.0
 
-    /// `progress` nil gives plain text.
-    static func make(_ string: String, progress: Double?, style: AnyShapeStyle = AnyShapeStyle(.foreground)) -> Text {
+    /// `progress` nil gives plain text. Without `style` the text keeps the
+    /// foreground style around it.
+    static func make(_ string: String, progress: Double?, style: AnyShapeStyle? = nil) -> Text {
         let characters = Array(string)
         guard let progress, !characters.isEmpty else {
-            return Text(verbatim: string).foregroundStyle(style)
+            let text = Text(verbatim: string)
+            return style.map { text.foregroundStyle($0) } ?? text
         }
+        let style = style ?? AnyShapeStyle(.foreground)
         let count = Double(characters.count)
         // The edge runs from before the first character to past the last,
         // so a line starts fully dimmed and ends fully lit.

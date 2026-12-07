@@ -184,11 +184,15 @@ private struct ScrubTrack: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let knob: CGFloat = 10
+            // The knob is an overlay so its size never stretches the bar.
             ZStack(alignment: .leading) {
                 Capsule().fill(tint.opacity(0.22))
                 Capsule()
                     .fill(tint.opacity(0.9))
                     .frame(width: max(active ? 5 : 3, width * fraction))
+            }
+            .frame(height: active ? 5 : 3)
+            .overlay(alignment: .leading) {
                 Circle()
                     .fill(tint)
                     .frame(width: knob, height: knob)
@@ -196,7 +200,6 @@ private struct ScrubTrack: View {
                     .offset(x: min(max(width * fraction - knob / 2, 0), width - knob))
                     .opacity(active ? 1 : 0)
             }
-            .frame(height: active ? 5 : 3)
             .frame(maxHeight: .infinity)
         }
         .frame(height: 12)
