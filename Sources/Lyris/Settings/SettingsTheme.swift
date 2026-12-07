@@ -29,6 +29,12 @@ extension View {
         modifier(SettingsTheme(model: model))
     }
 
+    /// Links in a light coral instead of the system blue, which clashes
+    /// with warm covers.
+    func settingsLink() -> some View {
+        foregroundStyle(Color(red: 1.0, green: 0.68, blue: 0.56))
+    }
+
     /// A settings page: grouped rows over the window's gradient instead of
     /// the system's grey page.
     func settingsPage() -> some View {

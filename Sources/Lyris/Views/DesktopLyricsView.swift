@@ -65,12 +65,16 @@ struct DesktopLyricsView: View {
             TransportControls(player: model.player, size: 12, spacing: 16)
                 .padding(.horizontal, 14)
             Divider().frame(height: 16)
-            HStack(spacing: 14) {
-                LikeButton(model: model, size: 13)
-                PlaylistMenu(model: model, size: 12)
+            // Only signed in to Spotify; without it the group and its
+            // divider would leave an empty gap.
+            if model.spotify.canSaveCurrentTrack {
+                HStack(spacing: 14) {
+                    LikeButton(model: model, size: 13)
+                    PlaylistMenu(model: model, size: 12)
+                }
+                .padding(.horizontal, 14)
+                Divider().frame(height: 16)
             }
-            .padding(.horizontal, 14)
-            Divider().frame(height: 16)
             HStack(spacing: 16) {
                 StyleSwitchMenu(current: .desktopLyrics, size: 12)
                 Button {

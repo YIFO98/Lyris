@@ -189,9 +189,14 @@ struct StyleSwitchMenu: View {
     var size: CGFloat = 11
 
     @Environment(\.switchOverlayStyle) private var switchStyle
+    @Environment(\.rendersStatically) private var rendersStatically
 
     var body: some View {
-        if let switchStyle {
+        if switchStyle != nil, rendersStatically {
+            // Preview images: a Menu is an AppKit control and cannot draw there.
+            Image(systemName: "rectangle.on.rectangle")
+                .font(.system(size: size, weight: .semibold))
+        } else if let switchStyle {
             Menu {
                 ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
                     Button {

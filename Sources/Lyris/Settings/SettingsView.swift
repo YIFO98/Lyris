@@ -201,7 +201,7 @@ private struct SpotifyAccountSection: View {
                     .foregroundStyle(.orange)
                     SetupStep(number: 1) {
                         Text("打开开发者后台，用你的 Spotify 账号登录，点「Create app」。")
-                        Link("打开开发者后台 ↗", destination: URL(string: "https://developer.spotify.com/dashboard")!)
+                        Link("打开开发者后台 ↗", destination: URL(string: "https://developer.spotify.com/dashboard")!).settingsLink()
                     }
                     SetupStep(number: 2) {
                         Text("App name 填 Lyris，App description 随便写。把下面这行粘进「Redirect URIs」，点「Add」：")
@@ -929,7 +929,7 @@ private struct TranslationSettings: View {
                 Button("只测试") { test(engine) }
                     .disabled(isTesting)
                 if let link = Self.consoleLink(for: engine) {
-                    Link("去哪拿 Key", destination: link)
+                    Link("去哪拿 Key", destination: link).settingsLink()
                 }
                 Spacer()
             }
@@ -1516,8 +1516,8 @@ private struct AboutSettings: View {
             Text("常驻菜单栏的 Spotify 歌词")
                 .font(.callout)
             VStack(spacing: 6) {
-                Link("GitHub 项目主页", destination: URL(string: "https://github.com/YIFO98/Lyris")!)
-                Link("歌词来自 LRCLIB", destination: URL(string: "https://lrclib.net")!)
+                Link("GitHub 项目主页", destination: URL(string: "https://github.com/YIFO98/Lyris")!).settingsLink()
+                Link("歌词来自 LRCLIB", destination: URL(string: "https://lrclib.net")!).settingsLink()
             }
             .font(.callout)
             Spacer()
