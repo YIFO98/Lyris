@@ -119,6 +119,21 @@ enum PreviewRenderer {
             write(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
 
+        // A short line: the bar fits it instead of the full width.
+        model.player.showPreview(track: track, position: 15, artwork: model.player.artwork)
+        for (name, background) in [("artwork", LyricsAppearance.Background.artwork), ("glass", .glass)] {
+            var appearance = LyricsAppearance()
+            appearance.background = background
+            appearance.showsArtwork = name == "artwork"
+            model.preferences.appearance = appearance
+            let size = CGSize(width: LyricsAppearance.defaultWidth, height: appearance.desktopHeight)
+            let view = DesktopLyricsView(model: model, hover: HoverState())
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            write(view, size: size, to: folder.appendingPathComponent("desktop-fit-\(name).png"))
+        }
+        model.player.showPreview(track: track, position: 7, artwork: model.player.artwork)
+
         // Readability over a white window, which is where plain white text
         // with a shadow failed.
         for legibility in [LyricsAppearance.Legibility.automatic, .backing, .shadow] {
