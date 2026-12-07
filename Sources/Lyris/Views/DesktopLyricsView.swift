@@ -17,23 +17,34 @@ struct DesktopLyricsView: View {
         let appearance = model.preferences.appearance
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
+            let primary = primary(moment)
+            let secondary = secondary(moment, appearance: appearance)
+            // Fitted to the line, the bar has no empty glass on either side;
+            // the panel stays full width and is clear around it.
+            let fit = model.preferences.desktopFitsLyrics
+                ? DesktopFit.width(primary: primary, secondary: secondary, appearance: appearance, maximum: model.preferences.desktopLyricsWidth)
+                : nil
             DesktopLyricsContent(
                 appearance: appearance,
                 artwork: model.player.artwork,
                 artworkColor: model.artworkColor,
-                primary: primary(moment),
-                secondary: secondary(moment, appearance: appearance),
+                primary: primary,
+                secondary: secondary,
                 sweep: model.sweep(moment),
                 lineID: moment.index ?? -1,
-                isLyric: moment.current.map { !$0.isInterlude } ?? false
+                isLyric: moment.current.map { !$0.isInterlude } ?? false,
+                castsShadow: fit != nil
             )
-        }
-        .background { grabArea(appearance) }
-        .overlay(alignment: .topTrailing) {
-            if hover.isHovering {
-                controls
-                    .transition(.opacity)
+            .background { grabArea(appearance) }
+            .overlay(alignment: .topTrailing) {
+                if hover.isHovering {
+                    controls
+                        .transition(.opacity)
+                }
             }
+            .frame(width: fit)
+            .frame(maxWidth: .infinity, alignment: appearance.alignment == .center ? .center : .leading)
+            .animation(.spring(response: 0.45, dampingFraction: 0.88), value: fit)
         }
         .overlay(alignment: .top) {
             if showsLockNotice && !hover.isHovering {
@@ -102,7 +113,7 @@ struct DesktopLyricsView: View {
                 Divider().frame(height: 16)
             }
             HStack(spacing: 16) {
-                StyleSwitchMenu(current: .desktopLyrics, size: 12)
+                StyleSwitchMenu(model: model, current: .desktopLyrics, size: 12)
                 // Locked, the bar only shows while ⌥ is held over it.
                 let locked = model.preferences.desktopLyricsLocked
                 Button {
@@ -112,12 +123,6 @@ struct DesktopLyricsView: View {
                         .foregroundStyle(locked ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.primary))
                 }
                 .help(locked ? "解锁：可以拖动、点按" : "锁定：鼠标穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 都能解锁")
-                Button {
-                    model.openLyricsWindow()
-                } label: {
-                    Label("打开歌词窗口", systemImage: "quote.bubble")
-                }
-                .help("打开歌词窗口")
                 Button {
                     model.openSettings()
                 } label: {
@@ -153,6 +158,39 @@ struct DesktopLyricsView: View {
     }
 }
 
+/// Width of desktop lyrics fitted to the current line: both lines on one
+/// line each, the cover and the padding, at least wide enough for the hover
+/// bar and at most the width set in settings. In steps of 16 points so the
+/// bar does not twitch between similar lines.
+enum DesktopFit {
+    static let minimumWidth: CGFloat = 360
+
+    static func width(primary: String, secondary: String, appearance: LyricsAppearance, maximum: CGFloat) -> CGFloat {
+        let weight = appearance.fontWeight.nsWeight
+        let first = TextWidth.of(primary, size: appearance.primaryFontSize, weight: weight)
+        let second = appearance.secondLine == .none ? 0 : TextWidth.of(secondary, size: appearance.secondaryFontSize, weight: weight)
+        // A little slack for the outline or halo around the letters.
+        var content = max(first, second) + 8
+        if appearance.showsArtwork { content += appearance.artworkSize + 14 }
+        let outer = content + 22 * 2 + 8 * 2
+        let stepped = (outer / 16).rounded(.up) * 16
+        return min(max(stepped, minimumWidth), max(maximum, minimumWidth))
+    }
+}
+
+extension LyricsAppearance.FontWeight {
+    /// For measuring text: the first line's weight, also used for the
+    /// lighter second line so the estimate errs wide.
+    var nsWeight: NSFont.Weight {
+        switch self {
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        case .bold: .bold
+        }
+    }
+}
+
 /// The desktop lyrics drawn from plain values, shared by the live panel and
 /// the preview in Settings.
 struct DesktopLyricsContent: View {
@@ -165,6 +203,9 @@ struct DesktopLyricsContent: View {
     let sweep: Double?
     let lineID: Int
     var isLyric = true
+    /// Fitted to the line the panel has no window shadow (its shape keeps
+    /// changing), so the bar draws its own.
+    var castsShadow = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -189,7 +230,10 @@ struct DesktopLyricsContent: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork))
+        .background(
+            LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork)
+                .shadow(color: .black.opacity(castsShadow && appearance.background != .none ? 0.22 : 0), radius: 5, y: 2)
+        )
         .padding(8)
     }
 
@@ -222,9 +266,10 @@ struct DesktopLyricsContent: View {
                 strong: appearance.background == .none
             )
             .id(lineID)
+            // Old line out fast, new line in after it, so they never overlap.
             .transition(.asymmetric(
-                insertion: .opacity.combined(with: .offset(y: 8)),
-                removal: .opacity.combined(with: .offset(y: -8))
+                insertion: .opacity.combined(with: .offset(y: 8)).animation(.easeOut(duration: 0.24).delay(0.08)),
+                removal: .opacity.animation(.easeIn(duration: 0.08))
             ))
         }
     }

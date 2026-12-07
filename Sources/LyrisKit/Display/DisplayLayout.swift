@@ -121,9 +121,10 @@ public enum DisplayStyleResolver {
     }
 
     /// Switching style from the island, card or desktop lyrics on
-    /// `display`. Everywhere: every display shows the new style, except
-    /// the ones the user hid, which stay hidden. Otherwise only `display`
-    /// changes. Returns the new default style and rules.
+    /// `display`. Everywhere: every connected display shows the new style,
+    /// except the ones the user hid, which stay hidden. Otherwise only
+    /// `display` changes. The default style, used by displays without a
+    /// rule such as a newly connected one, stays as set in settings.
     public static func switching(
         to style: OverlayStyle,
         from display: DisplayDescriptor,
@@ -135,13 +136,38 @@ public enum DisplayStyleResolver {
         guard everywhere else {
             return (defaultStyle, setting(style, for: display, among: displays, in: rules))
         }
-        var kept: [DisplayStyleRule] = []
-        for other in displays where other.id != display.id {
-            if self.style(for: other, among: displays, rules: rules, defaultStyle: defaultStyle) == .hidden {
-                kept.append(DisplayStyleRule(displayID: other.id, displayName: other.name, style: .hidden))
-            }
+        let targets = displays.filter { other in
+            other.id == display.id
+                || self.style(for: other, among: displays, rules: rules, defaultStyle: defaultStyle) != .hidden
         }
-        return (style, kept)
+        return (defaultStyle, applying(style, to: targets, among: displays, rules: rules, defaultStyle: defaultStyle))
+    }
+
+    /// The same style on every connected display, hidden ones included.
+    /// Unplugged displays keep their own style and the default stays.
+    public static func showing(
+        _ style: OverlayStyle,
+        on displays: [DisplayDescriptor],
+        rules: [DisplayStyleRule],
+        defaultStyle: OverlayStyle
+    ) -> (defaultStyle: OverlayStyle, rules: [DisplayStyleRule]) {
+        (defaultStyle, applying(style, to: displays, among: displays, rules: rules, defaultStyle: defaultStyle))
+    }
+
+    /// Sets `style` on each target; a style equal to the default is stored
+    /// as no rule.
+    private static func applying(
+        _ style: OverlayStyle,
+        to targets: [DisplayDescriptor],
+        among displays: [DisplayDescriptor],
+        rules: [DisplayStyleRule],
+        defaultStyle: OverlayStyle
+    ) -> [DisplayStyleRule] {
+        var rules = rules
+        for target in targets {
+            rules = setting(style == defaultStyle ? nil : style, for: target, among: displays, in: rules)
+        }
+        return rules
     }
 
     /// The display that shows most of `rect`.

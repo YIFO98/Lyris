@@ -28,10 +28,10 @@ struct CardView: View {
                 ZStack(alignment: .leading) {
                     if hover.isHovering {
                         controls
-                            .transition(.opacity)
+                            .transition(Self.swap)
                     } else {
                         caption
-                            .transition(.opacity)
+                            .transition(Self.swap)
                     }
                 }
                 .frame(height: 16)
@@ -50,6 +50,13 @@ struct CardView: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+
+    /// The outgoing row is gone before the incoming one shows, so the song
+    /// name and the controls never sit on top of each other.
+    static let swap = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.06)),
+        removal: .opacity.animation(.easeIn(duration: 0.06))
+    )
 
     private var caption: some View {
         HStack(spacing: 6) {
@@ -72,22 +79,12 @@ struct CardView: View {
         HStack(spacing: 12) {
             TransportControls(player: model.player, size: 11, spacing: 13)
             Spacer(minLength: 0)
-            HStack(spacing: 10) {
+            // Three buttons, so the small card does not feel crowded; the
+            // lyrics window, full screen and settings are in the last one.
+            HStack(spacing: 12) {
                 LikeButton(model: model, size: 11)
                 PlaylistMenu(model: model, size: 11)
-                Button {
-                    model.openLyricsWindow()
-                } label: {
-                    Label("打开歌词窗口", systemImage: "quote.bubble")
-                }
-                .help("打开歌词窗口")
-                StyleSwitchMenu(current: .card, size: 11)
-                Button {
-                    model.openSettings()
-                } label: {
-                    Label("设置", systemImage: "gearshape")
-                }
-                .help("设置")
+                StyleSwitchMenu(model: model, current: .card, size: 11)
             }
             .labelStyle(.iconOnly)
             .font(.system(size: 11, weight: .semibold))
@@ -120,12 +117,14 @@ private struct CardLyricLines: View {
                     }
                 }
                 .id(moment.index ?? -1)
+                // Old line out fast, new line in after it: in the small card
+                // two crossfading lines read as one smudge.
                 .transition(.asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 6)),
-                    removal: .opacity.combined(with: .offset(y: -6))
+                    insertion: .opacity.combined(with: .offset(y: 5)).animation(.easeOut(duration: 0.22).delay(0.08)),
+                    removal: .opacity.animation(.easeIn(duration: 0.08))
                 ))
             }
-            .animation(.easeOut(duration: 0.25), value: moment.index)
+            .animation(.easeOut(duration: 0.22), value: moment.index)
         }
     }
 

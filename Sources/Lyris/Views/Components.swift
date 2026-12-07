@@ -124,6 +124,7 @@ struct PlaylistMenu: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .noKeyboardFocus()
             .help(spotify.playlistMessage ?? "加到歌单")
             .onAppear { spotify.loadPlaylistsIfStale() }
         }
@@ -173,6 +174,10 @@ private struct OverlaySwitchKey: EnvironmentKey {
     static let defaultValue: ((OverlayStyle) -> Void)? = nil
 }
 
+private struct OverlayImmersiveKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
 extension EnvironmentValues {
     /// Set by the overlay panel: switches the style shown on its display
     /// (and, by default, on the others).
@@ -180,44 +185,76 @@ extension EnvironmentValues {
         get { self[OverlaySwitchKey.self] }
         set { self[OverlaySwitchKey.self] = newValue }
     }
+
+    /// Set by the overlay panel: full-screen lyrics on its display.
+    var overlayImmersive: (() -> Void)? {
+        get { self[OverlayImmersiveKey.self] }
+        set { self[OverlayImmersiveKey.self] = newValue }
+    }
 }
 
-/// A button on the island, card and desktop lyrics that switches to one of
-/// the other two, replacing the one it sits on.
+/// One button on the island, card and desktop lyrics for every way to see
+/// the lyrics: switch this surface to one of the other two, open the
+/// lyrics window or full-screen lyrics, or open settings.
 struct StyleSwitchMenu: View {
+    let model: AppModel
     let current: OverlayStyle
     var size: CGFloat = 11
 
     @Environment(\.switchOverlayStyle) private var switchStyle
+    @Environment(\.overlayImmersive) private var immersive
     @Environment(\.rendersStatically) private var rendersStatically
 
     var body: some View {
-        if switchStyle != nil, rendersStatically {
+        if rendersStatically {
             // Preview images: a Menu is an AppKit control and cannot draw there.
             Image(systemName: "rectangle.on.rectangle")
                 .font(.system(size: size, weight: .semibold))
-        } else if let switchStyle {
+        } else {
             Menu {
-                ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
-                    Button {
-                        switchStyle(style)
-                    } label: {
-                        Label(style == current ? "\(style.title)（当前）" : "换成\(style.title)", systemImage: style.symbol)
+                if let switchStyle {
+                    Section("屏幕上显示") {
+                        ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
+                            Button {
+                                switchStyle(style)
+                            } label: {
+                                Label(style == current ? "\(style.title)（当前）" : "换成\(style.title)", systemImage: style.symbol)
+                            }
+                            .disabled(style == current)
+                        }
                     }
-                    .disabled(style == current)
                 }
+                Section("窗口") {
+                    Button {
+                        model.openLyricsWindow()
+                    } label: {
+                        Label("歌词窗口（整页歌词）", systemImage: "quote.bubble")
+                    }
+                    if let immersive {
+                        Button {
+                            immersive()
+                        } label: {
+                            Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                        }
+                    }
+                }
+                Divider()
+                Button("设置…") { model.openSettings() }
             } label: {
-                Label("换个样式", systemImage: "rectangle.on.rectangle")
+                Label("显示方式", systemImage: "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("换成灵动岛、小卡片或桌面歌词")
+            .noKeyboardFocus()
+            .help("换成灵动岛、小卡片、桌面歌词，或打开歌词窗口、沉浸全屏")
         }
     }
 }
+
+// MARK: Screen style
 
 /// What the screens show (island, card, desktop lyrics or nothing), set
 /// for every display at once. For windows that are not one of those
@@ -267,6 +304,7 @@ struct ScreenStyleMenu: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
+            .noKeyboardFocus()
             .help("屏幕上显示灵动岛、小卡片、桌面歌词，或不显示")
         }
     }

@@ -100,6 +100,40 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertEqual(DisplayStyleResolver.style(for: builtIn, among: displays, rules: result.rules, defaultStyle: result.defaultStyle), .desktopLyrics)
     }
 
+    func testSwitchingEverywhereKeepsTheDefaultForNewDisplays() {
+        // 小夫: the default stays what was chosen in settings; switching
+        // from a surface changes what the connected displays show.
+        let result = DisplayStyleResolver.switching(
+            to: .desktopLyrics, from: builtIn, among: displays, rules: [], defaultStyle: .island, everywhere: true
+        )
+        XCTAssertEqual(result.defaultStyle, .island)
+        for display in displays {
+            XCTAssertEqual(DisplayStyleResolver.style(for: display, among: displays, rules: result.rules, defaultStyle: result.defaultStyle), .desktopLyrics)
+        }
+        let newcomer = DisplayDescriptor(
+            id: 9, name: "Projector", frame: CGRect(x: 4000, y: 0, width: 1280, height: 720),
+            visibleFrame: CGRect(x: 4000, y: 0, width: 1280, height: 720), notch: nil,
+            isBuiltIn: false, hasMenuBar: false
+        )
+        let withNewcomer = displays + [newcomer]
+        XCTAssertEqual(DisplayStyleResolver.style(for: newcomer, among: withNewcomer, rules: result.rules, defaultStyle: result.defaultStyle), .island)
+    }
+
+    func testShowingEverywhereKeepsTheDefaultAndRemembersUnpluggedDisplays() {
+        let projector = DisplayStyleRule(displayID: 9, displayName: "Projector", style: .card)
+        let rules = DisplayStyleResolver.setting(.hidden, for: external, among: displays, in: [projector])
+        let result = DisplayStyleResolver.showing(.desktopLyrics, on: displays, rules: rules, defaultStyle: .island)
+        XCTAssertEqual(result.defaultStyle, .island)
+        for display in displays {
+            // The menu-bar "all" row means all, hidden ones included.
+            XCTAssertEqual(DisplayStyleResolver.style(for: display, among: displays, rules: result.rules, defaultStyle: .island), .desktopLyrics)
+        }
+        XCTAssertTrue(result.rules.contains(projector), "an unplugged display keeps its own style")
+        // Back to the default: no leftover rules for connected displays.
+        let reset = DisplayStyleResolver.showing(.island, on: displays, rules: result.rules, defaultStyle: .island)
+        XCTAssertEqual(reset.rules, [projector])
+    }
+
     func testSwitchingOnlyThisDisplay() {
         let result = DisplayStyleResolver.switching(
             to: .card, from: external, among: displays, rules: [], defaultStyle: .island, everywhere: false

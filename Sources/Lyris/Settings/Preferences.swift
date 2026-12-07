@@ -158,15 +158,21 @@ final class Preferences {
         didSet { defaults.set(islandSize.rawValue, forKey: Keys.islandSize) }
     }
 
-    /// The collapsed island narrows to fit short lines.
     /// Switching style from the island, card or desktop lyrics changes
     /// every display (hidden ones stay hidden), so nothing old stays behind.
     var styleSwitchEverywhere: Bool {
         didSet { defaults.set(styleSwitchEverywhere, forKey: Keys.styleSwitchEverywhere) }
     }
 
+    /// The collapsed island narrows to fit short lines.
     var islandFitsLyrics: Bool {
         didSet { defaults.set(islandFitsLyrics, forKey: Keys.islandFitsLyrics) }
+    }
+
+    /// Desktop lyrics only as wide as the current line needs, up to
+    /// `desktopLyricsWidth`.
+    var desktopFitsLyrics: Bool {
+        didSet { defaults.set(desktopFitsLyrics, forKey: Keys.desktopFitsLyrics) }
     }
 
     /// Desktop lyrics ignore the mouse so they never block clicks.
@@ -369,6 +375,7 @@ final class Preferences {
         islandSize = defaults.string(forKey: Keys.islandSize)
             .flatMap(IslandSize.init(rawValue:)) ?? .standard
         islandFitsLyrics = defaults.object(forKey: Keys.islandFitsLyrics) as? Bool ?? true
+        desktopFitsLyrics = defaults.object(forKey: Keys.desktopFitsLyrics) as? Bool ?? true
         styleSwitchEverywhere = defaults.object(forKey: Keys.styleSwitchEverywhere) as? Bool ?? true
         desktopLyricsLocked = defaults.object(forKey: Keys.desktopLyricsLocked) as? Bool
             ?? defaults.bool(forKey: Keys.legacyClickThrough)
@@ -440,6 +447,7 @@ final class Preferences {
         static let islandTrigger = "v2.islandTrigger"
         static let islandSize = "v2.island.size"
         static let islandFitsLyrics = "v2.island.fitsLyrics"
+        static let desktopFitsLyrics = "v2.desktop.fitsLyrics"
         static let styleSwitchEverywhere = "v2.style.switchEverywhere"
         static let desktopLyricsLocked = "v2.desktopLyrics.locked"
         static let desktopLyricsWidth = "v2.desktopLyrics.width"

@@ -231,10 +231,16 @@ final class AppModel {
         preferences.displayRules = result.rules
     }
 
-    /// Same style on every display: sets the default and clears overrides.
+    /// Same style on every connected display. The default style for new
+    /// displays stays as set in settings.
     func setStyleEverywhere(_ style: OverlayStyle) {
-        preferences.defaultStyle = style
-        preferences.displayRules = []
+        let result = DisplayStyleResolver.showing(
+            style,
+            on: displays.displays,
+            rules: preferences.displayRules,
+            defaultStyle: preferences.defaultStyle
+        )
+        preferences.displayRules = result.rules
     }
 
     func openSettings() {

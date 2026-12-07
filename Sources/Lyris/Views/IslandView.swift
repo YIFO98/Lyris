@@ -95,17 +95,8 @@ struct IslandView: View {
                 HStack(spacing: 12) {
                     LikeButton(model: model, size: 13)
                     PlaylistMenu(model: model, size: 13)
-                    Button {
-                        model.openLyricsWindow()
-                    } label: {
-                        Label("打开歌词窗口", systemImage: "quote.bubble")
-                    }
-                    StyleSwitchMenu(current: .island, size: 13)
-                    Button {
-                        model.openSettings()
-                    } label: {
-                        Label("设置", systemImage: "gearshape")
-                    }
+                    // Lyrics window, full screen and settings are in here too.
+                    StyleSwitchMenu(model: model, current: .island, size: 13)
                 }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .medium))

@@ -54,6 +54,7 @@ final class OverlayController {
         _ = preferences.appearance
         _ = preferences.desktopLyricsWidth
         _ = preferences.desktopLyricsLocked
+        _ = preferences.desktopFitsLyrics
         _ = preferences.islandSize
         _ = preferences.showsOverFullScreenApps
 
@@ -192,7 +193,10 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
                 defaultCenter: FloatingLayout.defaultCenter(for: newStyle)
             )
             panel.level = .floating
-            panel.hasShadow = newStyle == .card || preferences.appearance.background != .none
+            // Fitted desktop lyrics change shape every line, and a window
+            // shadow would keep the old shape; the bar draws its own.
+            panel.hasShadow = newStyle == .card
+                || (preferences.appearance.background != .none && !preferences.desktopFitsLyrics)
             panel.isMovable = !locked
             panel.isMovableByWindowBackground = !locked
             if !locked { isPeeking = false }
@@ -234,21 +238,27 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         case .island:
             root = AnyView(IslandView(model: model, state: island)
                 .overlayMenu(model: model, style: .island, hide: hide, immersive: immersive, switchTo: switcher)
-                .environment(\.switchOverlayStyle, switcher))
+                .environment(\.switchOverlayStyle, switcher)
+                .environment(\.overlayImmersive, immersive))
         case .card:
             root = AnyView(CardView(model: model, hover: hover)
                 .overlayMenu(model: model, style: .card, hide: hide, immersive: immersive, switchTo: switcher)
-                .environment(\.switchOverlayStyle, switcher))
+                .environment(\.switchOverlayStyle, switcher)
+                .environment(\.overlayImmersive, immersive))
         case .desktopLyrics:
             root = AnyView(DesktopLyricsView(model: model, hover: hover)
                 .overlayMenu(model: model, style: .desktopLyrics, hide: hide, immersive: immersive, switchTo: switcher)
-                .environment(\.switchOverlayStyle, switcher))
+                .environment(\.switchOverlayStyle, switcher)
+                .environment(\.overlayImmersive, immersive))
         case .hidden:
             return
         }
         let hostingView = OverlayHostingView(rootView: root)
         hostingView.onHoverChange = { [weak self] inside in
             guard let self, self.style != .island else { return }
+            // Locked lyrics only show their bar while ⌥ lets them take
+            // clicks; a bar that clicks fall through is worse than none.
+            if inside, self.style == .desktopLyrics, self.model.preferences.desktopLyricsLocked, !self.isPeeking { return }
             self.hover.isHovering = inside
         }
         panel.contentView = hostingView
@@ -318,15 +328,18 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     // MARK: Locked desktop lyrics
 
     /// Holding ⌥ with the pointer over locked desktop lyrics makes them
-    /// take clicks and shows the bar with the unlock button; letting go of
-    /// ⌥ or moving away locks them again. Reading the modifier keys while
-    /// the pointer moves needs no extra permission.
+    /// take clicks and shows the bar with the unlock button. They stay that
+    /// way, ⌥ or not, until the pointer leaves them, so letting go of ⌥ and
+    /// nudging the mouse on the way to the button does not lock them under
+    /// it. Reading the modifier keys while the pointer moves needs no extra
+    /// permission.
     func lockedPointerMoved(to location: NSPoint) {
         guard style == .desktopLyrics, model.preferences.desktopLyricsLocked else {
             isPeeking = false
             return
         }
-        let peek = panel.frame.contains(location) && NSEvent.modifierFlags.contains(.option)
+        let inside = panel.frame.contains(location)
+        let peek = isPeeking ? inside : inside && NSEvent.modifierFlags.contains(.option)
         guard peek != isPeeking else { return }
         isPeeking = peek
         panel.ignoresMouseEvents = !peek

@@ -585,7 +585,8 @@ private struct DesktopLyricsSettings: View {
             }
 
             Section {
-                LabeledContent("宽度") {
+                Toggle("宽度跟着歌词长短变", isOn: $preferences.desktopFitsLyrics)
+                LabeledContent(preferences.desktopFitsLyrics ? "最宽" : "宽度") {
                     Slider(value: $preferences.desktopLyricsWidth, in: LyricsAppearance.widthRange, step: 20)
                         .frame(width: 220)
                 }
@@ -945,7 +946,6 @@ private struct TranslationSettings: View {
             if SystemTranslator.isSupported {
                 Toggle("先显示系统翻译，\(engine.shortName) 译好后替换", isOn: $preferences.translationTwoStage)
             }
-            Toggle("暂停 \(engine.shortName)，只用存档和系统翻译", isOn: $preferences.translationAPIPaused)
         } header: {
             Text(engine.title)
         } footer: {
@@ -1147,6 +1147,18 @@ private struct TranslationSettings: View {
             }
             LabeledContent("存档命中") {
                 Text("\(ledger.archiveHits) 次（0 消耗）")
+            }
+            // A spending stop, not something to manage day to day: songs
+            // already translated, Chinese songs and skipped languages never
+            // cost anything anyway.
+            Toggle(isOn: $preferences.translationAPIPaused) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("暂时不用付费翻译")
+                    Text("平时不用开：翻过的歌读存档，中文歌和设成不翻的语言本来就不花钱。打开后新歌也只用系统翻译。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Picker("显示货币", selection: $preferences.displayCurrency) {
                 ForEach(Currency.allCases) { currency in
