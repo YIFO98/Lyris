@@ -159,6 +159,12 @@ final class Preferences {
     }
 
     /// The collapsed island narrows to fit short lines.
+    /// Switching style from the island, card or desktop lyrics changes
+    /// every display (hidden ones stay hidden), so nothing old stays behind.
+    var styleSwitchEverywhere: Bool {
+        didSet { defaults.set(styleSwitchEverywhere, forKey: Keys.styleSwitchEverywhere) }
+    }
+
     var islandFitsLyrics: Bool {
         didSet { defaults.set(islandFitsLyrics, forKey: Keys.islandFitsLyrics) }
     }
@@ -190,6 +196,12 @@ final class Preferences {
 
     /// How strongly the cover gradient shows behind the menu-bar window;
     /// 0 leaves the plain dark system look.
+    /// Background of the menu-bar window.
+    var popupStyle: PopupStyle {
+        didSet { defaults.set(popupStyle.rawValue, forKey: Keys.popupStyle) }
+    }
+
+    /// Strength of the cover or brand glow behind the menu-bar window.
     var popupBackdrop: Double {
         didSet { defaults.set(popupBackdrop, forKey: Keys.popupBackdrop) }
     }
@@ -236,6 +248,30 @@ final class Preferences {
 
     /// With an API engine, show system translation at once and replace it
     /// when the API answers.
+    /// For a simplified Chinese reader, leave traditional Chinese (often
+    /// Cantonese) untranslated; the other way round for traditional.
+    var translationSkipsOtherChinese: Bool {
+        didSet { defaults.set(translationSkipsOtherChinese, forKey: Keys.translationSkipsOtherChinese) }
+    }
+
+    /// Base language codes never translated, such as "en".
+    var translationNeverLanguages: [String] {
+        didSet { defaults.set(translationNeverLanguages, forKey: Keys.translationNeverLanguages) }
+    }
+
+    /// Songs (lyrics keys) translated whatever the rules above say, from
+    /// "翻译这首" in the lyrics window.
+    var forcedTranslationSongs: [String] {
+        didSet { defaults.set(forcedTranslationSongs, forKey: Keys.forcedTranslationSongs) }
+    }
+
+    var translationSkipRules: TranslationSkipRules {
+        TranslationSkipRules(
+            skipsOtherChineseScript: translationSkipsOtherChinese,
+            neverTranslate: Set(translationNeverLanguages)
+        )
+    }
+
     var translationTwoStage: Bool {
         didSet { defaults.set(translationTwoStage, forKey: Keys.translationTwoStage) }
     }
@@ -333,6 +369,7 @@ final class Preferences {
         islandSize = defaults.string(forKey: Keys.islandSize)
             .flatMap(IslandSize.init(rawValue:)) ?? .standard
         islandFitsLyrics = defaults.object(forKey: Keys.islandFitsLyrics) as? Bool ?? true
+        styleSwitchEverywhere = defaults.object(forKey: Keys.styleSwitchEverywhere) as? Bool ?? true
         desktopLyricsLocked = defaults.object(forKey: Keys.desktopLyricsLocked) as? Bool
             ?? defaults.bool(forKey: Keys.legacyClickThrough)
         desktopLyricsWidth = defaults.object(forKey: Keys.desktopLyricsWidth) as? Double
@@ -343,6 +380,10 @@ final class Preferences {
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
         popupBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
+        // Round 5 had only the strength; 0% meant the plain system window.
+        popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(rawValue:))
+            ?? (popupBackdrop == 0 ? .glass : .artwork)
+        if popupBackdrop == 0 { popupBackdrop = 1 }
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
@@ -354,6 +395,9 @@ final class Preferences {
         translationModelLists = defaults.dictionary(forKey: Keys.translationModelLists) as? [String: [String]] ?? [:]
         spotifyClientID = defaults.string(forKey: Keys.spotifyClientID) ?? ""
         translationTwoStage = defaults.object(forKey: Keys.translationTwoStage) as? Bool ?? true
+        translationSkipsOtherChinese = defaults.object(forKey: Keys.translationSkipsOtherChinese) as? Bool ?? true
+        translationNeverLanguages = defaults.stringArray(forKey: Keys.translationNeverLanguages) ?? []
+        forcedTranslationSongs = defaults.stringArray(forKey: Keys.forcedTranslationSongs) ?? []
         translationAPIPaused = defaults.bool(forKey: Keys.translationAPIPaused)
         translationFolder = defaults.string(forKey: Keys.translationFolder) ?? ""
         modelPrices = Self.load([String: ModelPrice].self, from: defaults, key: Keys.modelPrices) ?? [:]
@@ -396,6 +440,7 @@ final class Preferences {
         static let islandTrigger = "v2.islandTrigger"
         static let islandSize = "v2.island.size"
         static let islandFitsLyrics = "v2.island.fitsLyrics"
+        static let styleSwitchEverywhere = "v2.style.switchEverywhere"
         static let desktopLyricsLocked = "v2.desktopLyrics.locked"
         static let desktopLyricsWidth = "v2.desktopLyrics.width"
         static let appearance = "v2.desktopLyrics.appearance"
@@ -404,6 +449,7 @@ final class Preferences {
         static let lyricOffset = "v2.lyricOffset"
         static let sweepLyrics = "v2.sweepLyrics"
         static let popupBackdrop = "v2.popup.backdrop"
+        static let popupStyle = "v2.popup.style"
         static let translationEnabled = "v2.translation.enabled"
         static let translationTarget = "v2.translation.target"
         static let translationEngine = "v2.translation.engine"
@@ -411,6 +457,9 @@ final class Preferences {
         static let translationBaseURLs = "v2.translation.baseURLs"
         static let translationModelLists = "v2.translation.modelLists"
         static let translationTwoStage = "v2.translation.twoStage"
+        static let translationSkipsOtherChinese = "v2.translation.skipsOtherChinese"
+        static let translationNeverLanguages = "v2.translation.neverLanguages"
+        static let forcedTranslationSongs = "v2.translation.forcedSongs"
         static let translationAPIPaused = "v2.translation.apiPaused"
         static let translationFolder = "v2.translation.folder"
         static let modelPrices = "v2.translation.prices"
@@ -427,4 +476,39 @@ final class Preferences {
         static let legacyClickThrough = "v2.floatingClickThrough"
         static let legacyFloatingWidth = "v2.floatingWidth"
     }
+}
+
+/// Backgrounds for the menu-bar window. All are dark, so its white text
+/// reads on every one.
+enum PopupStyle: String, CaseIterable, Identifiable {
+    /// Colors of the cover, like the lyrics window.
+    case artwork
+    /// The app icon's coral, magenta and teal light.
+    case brand
+    /// The system's own dark glass.
+    case glass
+    case solid
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .artwork: "封面渐变"
+        case .brand: "刘海光"
+        case .glass: "系统玻璃"
+        case .solid: "纯黑"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .artwork: "photo"
+        case .brand: "sparkles"
+        case .glass: "square.on.square.dashed"
+        case .solid: "square.fill"
+        }
+    }
+
+    /// Whether the strength slider applies.
+    var hasGlow: Bool { self == .artwork || self == .brand }
 }

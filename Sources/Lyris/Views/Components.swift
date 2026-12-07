@@ -103,6 +103,117 @@ struct LikeButton: View {
     }
 }
 
+/// Adds the playing song to one of the user's Spotify playlists. Shown next
+/// to the heart once signed in; the heart itself stays one click for
+/// Liked Songs.
+struct PlaylistMenu: View {
+    let model: AppModel
+    var size: CGFloat = 13
+
+    var body: some View {
+        let spotify = model.spotify
+        if spotify.canSaveCurrentTrack {
+            Menu {
+                content(spotify)
+            } label: {
+                Label("加到歌单", systemImage: spotify.justAddedToPlaylist ? "text.badge.checkmark" : "text.badge.plus")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(spotify.playlistMessage ?? "加到歌单")
+            .onAppear { spotify.loadPlaylistsIfStale() }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ spotify: SpotifyAccount) -> some View {
+        switch spotify.playlistState {
+        case .needsSignIn:
+            Text("加到歌单要多一项权限")
+            Button("去设置里重新登录 Spotify…") { model.openSettings() }
+        case .loading where spotify.playlists.isEmpty, .idle where spotify.playlists.isEmpty:
+            Text("正在读取歌单…")
+        case .failed(let message) where spotify.playlists.isEmpty:
+            Text(message)
+            Button("再试一次") { spotify.loadPlaylists() }
+        default:
+            if spotify.playlists.isEmpty {
+                Text("没有可以加歌的歌单")
+            } else {
+                Text("加到歌单")
+                ForEach(spotify.playlists) { playlist in
+                    Button {
+                        spotify.addCurrentTrack(to: playlist)
+                    } label: {
+                        if spotify.isCurrentTrack(in: playlist) {
+                            Label(playlist.name, systemImage: "checkmark")
+                        } else {
+                            Text(playlist.name)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("刷新歌单列表") { spotify.loadPlaylists() }
+        }
+        if let message = spotify.playlistMessage {
+            Divider()
+            Text(message)
+        }
+    }
+}
+
+// MARK: Switching style
+
+private struct OverlaySwitchKey: EnvironmentKey {
+    static let defaultValue: ((OverlayStyle) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Set by the overlay panel: switches the style shown on its display
+    /// (and, by default, on the others).
+    var switchOverlayStyle: ((OverlayStyle) -> Void)? {
+        get { self[OverlaySwitchKey.self] }
+        set { self[OverlaySwitchKey.self] = newValue }
+    }
+}
+
+/// A button on the island, card and desktop lyrics that switches to one of
+/// the other two, replacing the one it sits on.
+struct StyleSwitchMenu: View {
+    let current: OverlayStyle
+    var size: CGFloat = 11
+
+    @Environment(\.switchOverlayStyle) private var switchStyle
+
+    var body: some View {
+        if let switchStyle {
+            Menu {
+                ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
+                    Button {
+                        switchStyle(style)
+                    } label: {
+                        Label(style == current ? "\(style.title)（当前）" : "换成\(style.title)", systemImage: style.symbol)
+                    }
+                    .disabled(style == current)
+                }
+            } label: {
+                Label("换个样式", systemImage: "rectangle.on.rectangle")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("换成灵动岛、小卡片或桌面歌词")
+        }
+    }
+}
+
 // MARK: Progress
 
 private struct RendersStaticallyKey: EnvironmentKey {

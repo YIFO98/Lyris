@@ -76,6 +76,39 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertTrue(rules.isEmpty)
     }
 
+    func testSwitchingFromASurfaceReplacesItEverywhere() {
+        // Desktop lyrics on the external display, island on the laptop.
+        let rules = DisplayStyleResolver.setting(.desktopLyrics, for: external, among: displays, in: [])
+        let result = DisplayStyleResolver.switching(
+            to: .card, from: builtIn, among: displays, rules: rules, defaultStyle: .island, everywhere: true
+        )
+        for display in displays {
+            XCTAssertEqual(
+                DisplayStyleResolver.style(for: display, among: displays, rules: result.rules, defaultStyle: result.defaultStyle),
+                .card,
+                "no desktop lyrics are left behind"
+            )
+        }
+    }
+
+    func testSwitchingEverywhereKeepsHiddenDisplaysHidden() {
+        let rules = DisplayStyleResolver.setting(.hidden, for: external, among: displays, in: [])
+        let result = DisplayStyleResolver.switching(
+            to: .desktopLyrics, from: builtIn, among: displays, rules: rules, defaultStyle: .island, everywhere: true
+        )
+        XCTAssertEqual(DisplayStyleResolver.style(for: external, among: displays, rules: result.rules, defaultStyle: result.defaultStyle), .hidden)
+        XCTAssertEqual(DisplayStyleResolver.style(for: builtIn, among: displays, rules: result.rules, defaultStyle: result.defaultStyle), .desktopLyrics)
+    }
+
+    func testSwitchingOnlyThisDisplay() {
+        let result = DisplayStyleResolver.switching(
+            to: .card, from: external, among: displays, rules: [], defaultStyle: .island, everywhere: false
+        )
+        XCTAssertEqual(result.defaultStyle, .island)
+        XCTAssertEqual(DisplayStyleResolver.style(for: external, among: displays, rules: result.rules, defaultStyle: result.defaultStyle), .card)
+        XCTAssertEqual(DisplayStyleResolver.style(for: builtIn, among: displays, rules: result.rules, defaultStyle: result.defaultStyle), .island)
+    }
+
     func testDisplayContainingRect() {
         let rect = CGRect(x: -400, y: 300, width: 600, height: 100)
         XCTAssertEqual(DisplayStyleResolver.display(containing: rect, among: displays)?.id, 1)

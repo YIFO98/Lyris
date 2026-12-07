@@ -220,13 +220,20 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         guard newStyle != style else { return }
         style = newStyle
         let root: AnyView
+        let switcher: (OverlayStyle) -> Void = { [weak self] style in self?.switchStyle(to: style) }
         switch newStyle {
         case .island:
-            root = AnyView(IslandView(model: model, state: island).overlayMenu(model: model, style: .island, hide: hide, immersive: immersive))
+            root = AnyView(IslandView(model: model, state: island)
+                .overlayMenu(model: model, style: .island, hide: hide, immersive: immersive, switchTo: switcher)
+                .environment(\.switchOverlayStyle, switcher))
         case .card:
-            root = AnyView(CardView(model: model, hover: hover).overlayMenu(model: model, style: .card, hide: hide, immersive: immersive))
+            root = AnyView(CardView(model: model, hover: hover)
+                .overlayMenu(model: model, style: .card, hide: hide, immersive: immersive, switchTo: switcher)
+                .environment(\.switchOverlayStyle, switcher))
         case .desktopLyrics:
-            root = AnyView(DesktopLyricsView(model: model, hover: hover).overlayMenu(model: model, style: .desktopLyrics, hide: hide, immersive: immersive))
+            root = AnyView(DesktopLyricsView(model: model, hover: hover)
+                .overlayMenu(model: model, style: .desktopLyrics, hide: hide, immersive: immersive, switchTo: switcher)
+                .environment(\.switchOverlayStyle, switcher))
         case .hidden:
             return
         }
@@ -247,6 +254,14 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             guard let self else { return }
             self.model.toggleImmersive(on: self.panel.screen)
         }
+    }
+
+    /// From the switch button or the right-click menu: replaces this
+    /// panel's style (by default on every display).
+    private func switchStyle(to newStyle: OverlayStyle) {
+        guard let display else { return }
+        island.isExpanded = false
+        model.switchStyle(newStyle, from: display)
     }
 
     /// "Hide on this display" in the right-click menu.
@@ -319,9 +334,18 @@ private struct OverlayMenu: ViewModifier {
     let style: OverlayStyle
     let hide: () -> Void
     let immersive: () -> Void
+    let switchTo: (OverlayStyle) -> Void
 
     func body(content: Content) -> some View {
         content.contextMenu {
+            ForEach([OverlayStyle.island, .card, .desktopLyrics].filter { $0 != style }, id: \.self) { other in
+                Button {
+                    switchTo(other)
+                } label: {
+                    Label("换成\(other.title)", systemImage: other.symbol)
+                }
+            }
+            Divider()
             Button("打开歌词窗口") { model.openLyricsWindow() }
             Button("在这块屏幕上沉浸全屏", action: immersive)
             if style == .desktopLyrics {
@@ -340,8 +364,9 @@ extension View {
         model: AppModel,
         style: OverlayStyle,
         hide: @escaping () -> Void,
-        immersive: @escaping () -> Void
+        immersive: @escaping () -> Void,
+        switchTo: @escaping (OverlayStyle) -> Void
     ) -> some View {
-        modifier(OverlayMenu(model: model, style: style, hide: hide, immersive: immersive))
+        modifier(OverlayMenu(model: model, style: style, hide: hide, immersive: immersive, switchTo: switchTo))
     }
 }

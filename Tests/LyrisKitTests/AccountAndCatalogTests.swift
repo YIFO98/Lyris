@@ -114,7 +114,7 @@ final class SpotifyAuthTests: XCTestCase {
         XCTAssertEqual(value("code_challenge_method"), "S256")
         XCTAssertEqual(value("code_challenge"), "challenge")
         XCTAssertEqual(value("state"), "xyz")
-        XCTAssertEqual(value("scope"), "user-library-read user-library-modify")
+        XCTAssertEqual(value("scope"), "user-library-read user-library-modify playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public")
     }
 
     func testBase64URLHasNoPaddingOrUnsafeCharacters() {

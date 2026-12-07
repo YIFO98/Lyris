@@ -25,6 +25,7 @@ struct DesktopLyricsView: View {
                 isLyric: moment.current.map { !$0.isInterlude } ?? false
             )
         }
+        .background { grabArea(appearance) }
         .overlay(alignment: .topTrailing) {
             if hover.isHovering {
                 controls
@@ -34,36 +35,71 @@ struct DesktopLyricsView: View {
         .animation(.easeOut(duration: 0.18), value: hover.isHovering)
     }
 
+    /// With no background, clicks between the letters fall through to the
+    /// window below, so the bar could hardly be grabbed. While unlocked an
+    /// almost invisible layer covers the bar and catches them; on hover it
+    /// shows a faint outline of the area that drags. Locked, nothing is
+    /// drawn and every click passes through.
+    @ViewBuilder
+    private func grabArea(_ appearance: LyricsAppearance) -> some View {
+        if appearance.background == .none && !model.preferences.desktopLyricsLocked {
+            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            shape
+                // Just above zero alpha, which the window server treats as
+                // empty and lets clicks through.
+                .fill(Color.black.opacity(hover.isHovering ? 0.14 : 0.015))
+                .overlay {
+                    if hover.isHovering {
+                        shape.strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    }
+                }
+                .padding(8)
+                .help("拖动可以移动；不想挡住鼠标就锁定")
+        }
+    }
+
+    /// Three groups with room between them: playback, the song (like and
+    /// playlists), and the bar itself (style, lock, lyrics window, look).
     private var controls: some View {
-        HStack(spacing: 12) {
-            TransportControls(player: model.player, size: 11, spacing: 12)
-            Divider().frame(height: 14)
-            HStack(spacing: 10) {
-                LikeButton(model: model, size: 11)
+        HStack(spacing: 0) {
+            TransportControls(player: model.player, size: 12, spacing: 16)
+                .padding(.horizontal, 14)
+            Divider().frame(height: 16)
+            HStack(spacing: 14) {
+                LikeButton(model: model, size: 13)
+                PlaylistMenu(model: model, size: 12)
+            }
+            .padding(.horizontal, 14)
+            Divider().frame(height: 16)
+            HStack(spacing: 16) {
+                StyleSwitchMenu(current: .desktopLyrics, size: 12)
                 Button {
                     model.preferences.desktopLyricsLocked = true
                 } label: {
                     Label("锁定（鼠标穿透，可在菜单栏解锁）", systemImage: "lock")
                 }
+                .help("锁定：鼠标穿透，可在菜单栏解锁")
                 Button {
                     model.openLyricsWindow()
                 } label: {
                     Label("打开歌词窗口", systemImage: "quote.bubble")
                 }
+                .help("打开歌词窗口")
                 Button {
                     model.openSettings()
                 } label: {
                     Label("调整外观", systemImage: "slider.horizontal.3")
                 }
+                .help("调整外观")
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
+            .padding(.horizontal, 14)
         }
-        .font(.system(size: 11, weight: .semibold))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .padding(.top, 12)
+        .padding(.top, 10)
         .padding(.trailing, 18)
     }
 

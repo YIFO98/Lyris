@@ -32,6 +32,25 @@ final class SpotifyAccount {
 
     var isSignedIn: Bool { state == .signedIn }
 
+    enum PlaylistState: Equatable {
+        case idle
+        case loading
+        case ready
+        /// Signed in before round 6, without playlist permission.
+        case needsSignIn
+        case failed(String)
+    }
+
+    /// Playlists the user owns or collaborates on.
+    private(set) var playlists: [SpotifyPlaylist] = []
+    private(set) var playlistState: PlaylistState = .idle
+    /// "已加入「…」" or why adding failed.
+    private(set) var playlistMessage: String?
+    /// Briefly true after a song was added, for a checkmark on the button.
+    private(set) var justAddedToPlaylist = false
+    /// Playlists each song was added to while Lyris ran.
+    private(set) var addedPlaylists: [String: Set<String>] = [:]
+
     var canSaveCurrentTrack: Bool {
         isSignedIn && currentURI.map(SpotifyLibrary.canSave) == true
     }
@@ -39,6 +58,9 @@ final class SpotifyAccount {
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private let client = URLSessionHTTPClient()
     @ObservationIgnored private let library = SpotifyLibrary()
+    @ObservationIgnored private let playlistAPI = SpotifyPlaylists()
+    @ObservationIgnored private var playlistsLoadedAt: Date?
+    @ObservationIgnored private var playlistTask: Task<Void, Never>?
     @ObservationIgnored private var tokens: SpotifyTokens?
     @ObservationIgnored private var refreshTask: Task<SpotifyTokens, Error>?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
@@ -97,6 +119,8 @@ final class SpotifyAccount {
                     state = .signedIn
                     NSApp.activate(ignoringOtherApps: true)
                     refreshSavedState()
+                    playlistsLoadedAt = nil
+                    loadPlaylists()
                 case .failure(let error, _):
                     state = .failed(error == "access_denied" ? "你在 Spotify 页面上点了取消" : "Spotify 返回：\(error)")
                 default:
@@ -129,6 +153,11 @@ final class SpotifyAccount {
         refreshTask = nil
         isCurrentTrackSaved = nil
         libraryMessage = nil
+        playlistTask?.cancel()
+        playlists = []
+        playlistState = .idle
+        playlistMessage = nil
+        playlistsLoadedAt = nil
         state = .signedOut
     }
 
@@ -174,6 +203,71 @@ final class SpotifyAccount {
             } catch {
                 if currentURI == uri { isCurrentTrackSaved = saved }
                 libraryMessage = Self.message(for: error)
+            }
+        }
+    }
+
+    // MARK: Playlists
+
+    /// Reads the playlists when the button first shows, then at most every
+    /// ten minutes; "刷新歌单列表" reads them at once.
+    func loadPlaylistsIfStale() {
+        guard isSignedIn, playlistTask == nil else { return }
+        if let playlistsLoadedAt, Date().timeIntervalSince(playlistsLoadedAt) < 600 { return }
+        loadPlaylists()
+    }
+
+    func loadPlaylists() {
+        guard isSignedIn else { return }
+        playlistTask?.cancel()
+        if playlists.isEmpty || playlistState == .needsSignIn { playlistState = .loading }
+        playlistTask = Task {
+            defer { playlistTask = nil }
+            do {
+                _ = try await accessToken(forceRefresh: false)
+                if let scope = tokens?.scope, !scope.isEmpty, !SpotifyAuth.grantsPlaylists(scope: scope) {
+                    playlistState = .needsSignIn
+                    return
+                }
+                let list = try await withAccessToken { token in
+                    try await self.playlistAPI.editablePlaylists(accessToken: token)
+                }
+                guard !Task.isCancelled else { return }
+                playlists = list
+                playlistsLoadedAt = Date()
+                playlistState = .ready
+            } catch is CancellationError {
+            } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
+                playlistState = .needsSignIn
+            } catch {
+                guard !Task.isCancelled else { return }
+                playlistState = .failed(Self.message(for: error))
+            }
+        }
+    }
+
+    func isCurrentTrack(in playlist: SpotifyPlaylist) -> Bool {
+        currentURI.map { addedPlaylists[$0]?.contains(playlist.id) == true } ?? false
+    }
+
+    /// Appends the playing song to `playlist`.
+    func addCurrentTrack(to playlist: SpotifyPlaylist) {
+        guard let uri = currentURI, SpotifyLibrary.canSave(uri: uri) else { return }
+        Task {
+            do {
+                try await withAccessToken { token in
+                    try await self.playlistAPI.add(uri: uri, to: playlist.id, accessToken: token)
+                }
+                addedPlaylists[uri, default: []].insert(playlist.id)
+                playlistMessage = "已加入「\(playlist.name)」"
+                justAddedToPlaylist = true
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                justAddedToPlaylist = false
+            } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
+                playlistState = .needsSignIn
+                playlistMessage = "要重新登录 Spotify 一次，才能加到歌单"
+            } catch {
+                playlistMessage = "没能加入「\(playlist.name)」：\(Self.message(for: error))"
             }
         }
     }

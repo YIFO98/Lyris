@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app in front before a `lyris://` link brought Lyris forward.
     private var previousApp: NSRunningApplication?
     private var activationObserver: NSObjectProtocol?
+    private var windowObservers: [NSObjectProtocol] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -41,13 +42,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Menu-bar app: no Dock icon until the lyrics window opens.
+        // Menu-bar app: no Dock icon until a window such as settings or
+        // the lyrics window opens.
         NSApp.setActivationPolicy(.accessory)
         if let folder = PreviewRenderer.outputFolder {
             PreviewRenderer.render(to: folder)
             exit(0)
         }
+        watchWindows()
         AppModel.shared.start()
+    }
+
+    /// Shows the Dock icon while settings or another ordinary window is
+    /// open, so it can be found again with ⌘Tab or the Dock after
+    /// switching away, and hides it when the last one closes.
+    private func watchWindows() {
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didBecomeMainNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+        ]
+        windowObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                // A closing window still counts as visible until this
+                // notification returns.
+                Task { @MainActor in NSApp.refreshLyrisActivationPolicy() }
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

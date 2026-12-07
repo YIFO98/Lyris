@@ -22,8 +22,9 @@ final class LyricsController {
         case off
         /// The lyrics already carry a second language.
         case builtIn
-        /// The lyrics are already in the target language.
-        case notNeeded
+        /// Not translated: already in the target language, or skipped by
+        /// the rules in Settings.
+        case notNeeded(TranslationSkip)
         /// Working, with nothing on screen yet. Names the engine.
         case translating(String)
         /// Read from the archive at no cost. Names the engine that made it.
@@ -145,6 +146,35 @@ final class LyricsController {
     // MARK: Translation
 
     /// Translates the current lyrics again, skipping the stored result.
+    /// True when the settings leave this song untranslated but it could be
+    /// translated: "翻译这首" in the lyrics window.
+    var canTranslateAnyway: Bool {
+        if case .notNeeded(let reason) = translation, reason != .sameLanguage { return true }
+        return false
+    }
+
+    var isTranslationForced: Bool {
+        track.map { preferences.forcedTranslationSongs.contains($0.lyricsKey) } ?? false
+    }
+
+    /// Translates this song from now on, whatever the language rules say.
+    func translateAnyway() {
+        guard let track, let original else { return }
+        var songs = preferences.forcedTranslationSongs.filter { $0 != track.lyricsKey }
+        songs.append(track.lyricsKey)
+        preferences.forcedTranslationSongs = Array(songs.suffix(500))
+        state = .loaded(original)
+        translate(original, for: track, refresh: false)
+    }
+
+    /// Back to the language rules for this song.
+    func stopTranslatingAnyway() {
+        guard let track, let original else { return }
+        preferences.forcedTranslationSongs.removeAll { $0 == track.lyricsKey }
+        state = .loaded(original)
+        translate(original, for: track, refresh: false)
+    }
+
     func retranslate() {
         guard let track, let original else { return }
         state = .loaded(original)
@@ -209,8 +239,10 @@ final class LyricsController {
         lyricsLanguage = language
         let target = preferences.translationTarget
         let lines = TranslationPlanner.uniqueLines(in: document)
-        if TranslationTarget.isAlreadyReadable(lines: lines, detected: language, target: target) {
-            translation = .notNeeded
+        let forced = preferences.forcedTranslationSongs.contains(track.lyricsKey)
+        if let reason = TranslationTarget.skipReason(lines: lines, detected: language, target: target, rules: preferences.translationSkipRules),
+           !(forced && reason != .sameLanguage) {
+            translation = .notNeeded(reason)
             return
         }
         let plan = translationPlan(sourceLanguage: language ?? "en")

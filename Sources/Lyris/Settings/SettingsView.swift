@@ -114,6 +114,7 @@ private struct SpotifyAccountSection: View {
     let model: AppModel
     @State private var showsSteps = false
     @State private var copied = false
+    @State private var revealsClientID = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -126,11 +127,33 @@ private struct SpotifyAccountSection: View {
                     .foregroundStyle(statusIsError(account.state) ? .red : .secondary)
                     .multilineTextAlignment(.trailing)
             }
-            TextField("Client ID", text: $preferences.spotifyClientID, prompt: Text("粘贴你自己的 Client ID"))
-                .disabled(account.isSignedIn || account.state == .signingIn)
+            if account.isSignedIn || account.state == .signingIn {
+                // Masked so a screenshot of Settings does not show it.
+                LabeledContent("Client ID") {
+                    HStack(spacing: 6) {
+                        Text(revealsClientID ? preferences.spotifyClientID : Self.masked(preferences.spotifyClientID))
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button {
+                            revealsClientID.toggle()
+                        } label: {
+                            Image(systemName: revealsClientID ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(revealsClientID ? "隐藏" : "显示完整的 Client ID")
+                    }
+                }
+            } else {
+                TextField("Client ID", text: $preferences.spotifyClientID, prompt: Text("粘贴你自己的 Client ID"))
+            }
             HStack {
                 switch account.state {
                 case .signedIn:
+                    if account.playlistState == .needsSignIn {
+                        Button("重新登录，开通加到歌单") { account.signIn() }
+                    }
                     Button("退出登录") { account.signOut() }
                 case .signingIn:
                     Button("取消") { account.cancelSignIn() }
@@ -147,8 +170,15 @@ private struct SpotifyAccountSection: View {
                     .foregroundStyle(.secondary)
             }
             LabeledContent("登录后多出") {
-                Text("♡ 一键加进「喜欢的歌曲」")
+                Text("♡ 一键加进「喜欢的歌曲」，旁边的按钮能加到你的歌单")
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+            if account.isSignedIn, account.playlistState == .needsSignIn {
+                Label("你是在加歌单功能之前登录的。重新登录一次、在浏览器里点同意，就能加到歌单。", systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("第一次用：三步拿到 Client ID", isExpanded: $showsSteps) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -194,10 +224,18 @@ private struct SpotifyAccountSection: View {
             Text("Spotify 账号（可选）")
         } footer: {
             SettingsNote(
-                "只申请读写「喜欢的歌曲」的权限，凭证存在钥匙串里。",
-                details: "Lyris 用你自己的 Client ID 和 PKCE 方式登录，不经过任何第三方服务器，也不需要 Client Secret。Spotify 规定登录 6 个月后要重新登录一次。"
+                "只申请读写「喜欢的歌曲」和你自己歌单的权限，凭证存在钥匙串里。",
+                details: "Lyris 用你自己的 Client ID 和 PKCE 方式登录，不经过任何第三方服务器，也不需要 Client Secret。歌单只列你自己建的和协作的，只会往里加歌，不删不改。Spotify 规定登录 6 个月后要重新登录一次。"
             )
         }
+        .task { account.loadPlaylistsIfStale() }
+    }
+
+    /// "5eba••••4d0": enough to recognize, not enough to copy.
+    static func masked(_ clientID: String) -> String {
+        let value = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.count > 8 else { return String(repeating: "•", count: max(value.count, 4)) }
+        return String(value.prefix(4)) + "••••" + String(value.suffix(3))
     }
 
     private func statusText(_ state: SpotifyAccount.State) -> String {
@@ -276,12 +314,13 @@ private struct DisplaySettings: View {
                     }
                 }
                 Toggle("在全屏应用上方也显示", isOn: $preferences.showsOverFullScreenApps)
+                Toggle("在灵动岛、卡片、桌面歌词上换样式时，所有屏幕一起换", isOn: $preferences.styleSwitchEverywhere)
             } header: {
                 Text("每块屏幕（共 \(displays.count) 块）")
             } footer: {
                 SettingsNote(
                     "样式按显示器记住，拔掉再接上会自动恢复。",
-                    details: "每块屏幕各显示一份。没单独选过的屏幕用默认样式。"
+                    details: "每块屏幕各显示一份。没单独选过的屏幕用默认样式。悬停栏和右键菜单里都能换样式；打开「所有屏幕一起换」时，换完不会有旧样式留在别的屏幕上，设成隐藏的屏幕保持隐藏。"
                 )
             }
 
@@ -367,13 +406,23 @@ private struct DisplaySettings: View {
             }
 
             Section {
-                LabeledContent("封面背景") {
-                    PercentSlider(value: $preferences.popupBackdrop, range: 0...1)
+                Picker("背景", selection: $preferences.popupStyle) {
+                    ForEach(PopupStyle.allCases) { style in
+                        Label(style.title, systemImage: style.symbol).tag(style)
+                    }
+                }
+                if preferences.popupStyle.hasGlow {
+                    LabeledContent("浓淡") {
+                        PercentSlider(value: $preferences.popupBackdrop, range: 0.2...1)
+                    }
                 }
             } header: {
                 Text("菜单栏弹窗")
             } footer: {
-                SettingsNote("跟歌词窗一样用封面颜色做底；调到 0% 是系统原样的深色弹窗。")
+                SettingsNote(
+                    "弹窗底部的调色盘按钮也能直接换。",
+                    details: "封面渐变跟歌词窗同款；刘海光是 Lyris 图标的配色；系统玻璃是 macOS 原样的深色弹窗；纯黑最安静。字都是白色，所以背景都是深色。"
+                )
             }
         }
         .formStyle(.grouped)
@@ -746,7 +795,33 @@ private struct TranslationSettings: View {
             } footer: {
                 SettingsNote(
                     "先读本地存档，翻过的歌不再花钱。",
-                    details: "翻过的歌不管当时用的哪种引擎，都直接读存档。关掉自动翻译只是不再产生新翻译，存档里有的照样显示。中文歌（简体、繁体、中英混唱）和自带翻译的歌词不翻。"
+                    details: "翻过的歌不管当时用的哪种引擎，都直接读存档。关掉自动翻译只是不再产生新翻译，存档里有的照样显示。"
+                )
+            }
+
+            Section {
+                if TranslationTarget.baseLanguage(preferences.translationTarget) == "zh" {
+                    let traditionalReader = ChineseScript.of(target: preferences.translationTarget) == .traditional
+                    Toggle(traditionalReader ? "跳过简体中文" : "跳过繁体中文（含粤语）", isOn: $preferences.translationSkipsOtherChinese)
+                }
+                LabeledContent("这些语言不翻") {
+                    Menu(TranslationLanguageChoice.summary(preferences.translationNeverLanguages)) {
+                        ForEach(TranslationLanguageChoice.all.filter { $0.code != TranslationTarget.baseLanguage(preferences.translationTarget) }) { choice in
+                            Toggle(choice.name, isOn: neverBinding(choice.code))
+                        }
+                        if !preferences.translationNeverLanguages.isEmpty {
+                            Divider()
+                            Button("全部清除") { preferences.translationNeverLanguages = [] }
+                        }
+                    }
+                    .fixedSize()
+                }
+            } header: {
+                Text("哪些歌要翻")
+            } footer: {
+                SettingsNote(
+                    "和目标语言相同的歌、自带翻译的歌词不翻。",
+                    details: "中文歌里夹着英文的也算中文。跳过的歌在歌词窗「…」里点「翻译这首」就能单独翻，之后这首一直翻，直到你点「这首恢复按语言设置」。"
                 )
             }
 
@@ -765,6 +840,8 @@ private struct TranslationSettings: View {
         .task { await refreshArchiveStats() }
         .onChange(of: preferences.translationEnabled) { _, _ in model.lyrics.translationSettingsChanged() }
         .onChange(of: preferences.translationTwoStage) { _, _ in model.lyrics.translationSettingsChanged() }
+        .onChange(of: preferences.translationSkipsOtherChinese) { _, _ in model.lyrics.translationSettingsChanged() }
+        .onChange(of: preferences.translationNeverLanguages) { _, _ in model.lyrics.translationSettingsChanged() }
         .onChange(of: preferences.translationAPIPaused) { _, _ in model.lyrics.translationSettingsChanged() }
         .onChange(of: preferences.translationTarget) { _, _ in model.lyrics.targetLanguageChanged() }
         .onChange(of: preferences.translationStyle) { _, _ in model.lyrics.translationStyleChanged() }
@@ -788,6 +865,17 @@ private struct TranslationSettings: View {
         } message: {
             Text("移走后，用 API 翻过的歌要重新付费才能再翻。清错了可以从废纸篓放回原处。")
         }
+    }
+
+    private func neverBinding(_ code: String) -> Binding<Bool> {
+        Binding(
+            get: { model.preferences.translationNeverLanguages.contains(code) },
+            set: { on in
+                var codes = model.preferences.translationNeverLanguages.filter { $0 != code }
+                if on { codes.append(code) }
+                model.preferences.translationNeverLanguages = codes
+            }
+        )
     }
 
     // MARK: Engine
@@ -1426,5 +1514,37 @@ private struct AboutSettings: View {
         }
         .frame(maxWidth: .infinity)
         .padding()
+    }
+}
+
+/// Languages offered in "这些语言不翻".
+struct TranslationLanguageChoice: Identifiable {
+    let code: String
+    let name: String
+    var id: String { code }
+
+    static let all: [TranslationLanguageChoice] = [
+        .init(code: "en", name: "英语"),
+        .init(code: "ja", name: "日语"),
+        .init(code: "ko", name: "韩语"),
+        .init(code: "fr", name: "法语"),
+        .init(code: "de", name: "德语"),
+        .init(code: "es", name: "西班牙语"),
+        .init(code: "it", name: "意大利语"),
+        .init(code: "pt", name: "葡萄牙语"),
+        .init(code: "ru", name: "俄语"),
+        .init(code: "th", name: "泰语"),
+        .init(code: "vi", name: "越南语"),
+        .init(code: "id", name: "印尼语"),
+    ]
+
+    static func name(for code: String) -> String {
+        all.first { $0.code == code }?.name ?? code
+    }
+
+    static func summary(_ codes: [String]) -> String {
+        guard !codes.isEmpty else { return "都翻" }
+        let names = all.filter { codes.contains($0.code) }.map(\.name)
+        return names.count <= 3 ? names.joined(separator: "、") : "\(names.prefix(2).joined(separator: "、")) 等 \(names.count) 种"
     }
 }

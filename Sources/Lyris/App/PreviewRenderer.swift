@@ -73,6 +73,7 @@ enum PreviewRenderer {
             let hover = HoverState()
             hover.isHovering = hovering
             let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
                 .frame(width: CardLayout.size.width, height: CardLayout.size.height)
                 .background(wallpaper)
             write(view, size: CardLayout.size, to: folder.appendingPathComponent("card\(hovering ? "-hover" : "").png"))
@@ -134,6 +135,24 @@ enum PreviewRenderer {
                 write(view, size: size, to: folder.appendingPathComponent("desktop-light-\(legibility.rawValue)-\(weight.rawValue).png"))
             }
         }
+        // No background, unlocked, under the pointer: the faint grab area
+        // and the regrouped controls.
+        var bare = LyricsAppearance()
+        bare.background = .none
+        model.preferences.appearance = bare
+        let lockedBefore = model.preferences.desktopLyricsLocked
+        model.preferences.desktopLyricsLocked = false
+        for hovering in [false, true] {
+            let hover = HoverState()
+            hover.isHovering = hovering
+            let size = CGSize(width: LyricsAppearance.defaultWidth, height: bare.desktopHeight)
+            let view = DesktopLyricsView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            write(view, size: size, to: folder.appendingPathComponent("desktop-none-unlocked\(hovering ? "-hover" : "").png"))
+        }
+        model.preferences.desktopLyricsLocked = lockedBefore
         model.preferences.appearance = saved
 
         let windowSize = CGSize(width: 920, height: 600)
@@ -238,18 +257,20 @@ enum PreviewRenderer {
         write(bars, size: CGSize(width: 260, height: 180), to: folder.appendingPathComponent("brand-menu-bar.png"))
     }
 
-    /// The menu-bar window, with full and with no cover background.
+    /// The menu-bar window in each background.
     static func renderPopup(to folder: URL) {
         let model = AppModel.shared
-        let saved = model.preferences.popupBackdrop
-        for strength in [1.0, 0] {
-            model.preferences.popupBackdrop = strength
+        let saved = (model.preferences.popupStyle, model.preferences.popupBackdrop)
+        model.preferences.popupBackdrop = 1
+        for style in PopupStyle.allCases {
+            model.preferences.popupStyle = style
             let view = MenuBarView(model: model)
                 .background(Color(white: 0.16))
                 .frame(maxHeight: .infinity, alignment: .top)
-            write(view, size: CGSize(width: 340, height: 480), to: folder.appendingPathComponent("popup-\(strength > 0 ? "artwork" : "plain").png"))
+            write(view, size: CGSize(width: 340, height: 480), to: folder.appendingPathComponent("popup-\(style.rawValue).png"))
         }
-        model.preferences.popupBackdrop = saved
+        model.preferences.popupStyle = saved.0
+        model.preferences.popupBackdrop = saved.1
     }
 
     private static func write<V: View>(_ view: V, size: CGSize, to url: URL, scale: CGFloat = 2) {

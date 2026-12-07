@@ -505,18 +505,41 @@ public struct TranslationTarget: Equatable, Hashable, Sendable, Identifiable {
         return baseLanguage(detected) == baseLanguage(target)
     }
 
-    /// Lyrics a reader of `target` reads already: the detected language
-    /// matches, or the target is Chinese and the lines are mostly Chinese
-    /// characters. Traditional and simplified both count, and so do
-    /// Cantonese and Mandarin songs with English lines, which the language
-    /// detector sometimes takes for Japanese or English.
+    /// Lyrics a reader of `target` reads already, with the default rules:
+    /// the detected language matches, or the target is Chinese and the
+    /// lines are mostly Chinese characters, in either script.
     public static func isAlreadyReadable(lines: [String], detected: String?, target: String) -> Bool {
-        if isSameLanguage(detected, as: target) { return true }
-        guard baseLanguage(target) == "zh" else { return false }
-        return ScriptProfile(lines).looksChinese
+        skipReason(lines: lines, detected: detected, target: target, rules: .default) != nil
     }
 
-    static func baseLanguage(_ code: String) -> String {
+    /// Why these lyrics are not translated, or nil to translate them.
+    ///
+    /// With a Chinese target, lines that are mostly Chinese characters count
+    /// as Chinese even when the detector says Japanese or English, which
+    /// happens with Cantonese and with songs that mix in English lines. The
+    /// same script as the target is never translated; the other script
+    /// (traditional for a simplified reader, often Cantonese) follows
+    /// `rules.skipsOtherChineseScript`.
+    public static func skipReason(
+        lines: [String],
+        detected: String?,
+        target: String,
+        rules: TranslationSkipRules
+    ) -> TranslationSkip? {
+        let targetBase = baseLanguage(target)
+        if targetBase == "zh", ScriptProfile(lines).looksChinese || baseLanguage(detected ?? "") == "zh" {
+            let lyricsScript = ChineseScript.of(lines, detected: detected)
+            if lyricsScript == ChineseScript.of(target: target) { return .sameLanguage }
+            return rules.skipsOtherChineseScript ? .otherChineseScript(lyricsScript) : nil
+        }
+        if isSameLanguage(detected, as: target) { return .sameLanguage }
+        if let detected, rules.neverTranslate.contains(baseLanguage(detected)) {
+            return .language(baseLanguage(detected))
+        }
+        return nil
+    }
+
+    public static func baseLanguage(_ code: String) -> String {
         String(code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
     }
 }
@@ -583,6 +606,65 @@ enum TranslationPrompt {
 
 /// Counts writing systems in lyric lines, to tell Chinese from Japanese and
 /// Korean, which the language detector can confuse on short or mixed text.
+/// Which lyrics are left untranslated, besides those already in the
+/// target language.
+public struct TranslationSkipRules: Equatable, Sendable {
+    /// For a simplified Chinese reader, skip traditional Chinese (and the
+    /// other way round). On by default: most readers read both.
+    public var skipsOtherChineseScript: Bool
+    /// Base language codes never to translate, such as "en".
+    public var neverTranslate: Set<String>
+
+    public init(skipsOtherChineseScript: Bool = true, neverTranslate: Set<String> = []) {
+        self.skipsOtherChineseScript = skipsOtherChineseScript
+        self.neverTranslate = neverTranslate
+    }
+
+    public static let `default` = TranslationSkipRules()
+}
+
+public enum TranslationSkip: Equatable, Sendable {
+    /// Already in the target language.
+    case sameLanguage
+    /// Chinese in the other script, skipped by the rules.
+    case otherChineseScript(ChineseScript)
+    /// A language the user chose never to translate.
+    case language(String)
+}
+
+/// Simplified or traditional Chinese, told apart by common characters that
+/// are written differently in the two.
+public enum ChineseScript: Equatable, Sendable {
+    case simplified
+    case traditional
+
+    static let traditionalOnly = Set("這個們來時說會對為過還愛與見無麼給讓從開關點長頭問題實發現樣經當應東車門書馬魚鳥電話學習認識記憶夢聲聽歡陽風飛雲淚戀幾邊離誰隨難處熱寫張臉嗎歲語覺親紅靜戲傷憂請讀錯號懷變遠勝負輕謝萬")
+    static let simplifiedOnly = Set("这个们来时说会对为过还爱与见无么给让从开关点长头问题实发现样经当应东车门书马鱼鸟电话学习认识记忆梦声听欢阳风飞云泪恋几边离谁随难处热写张脸吗岁语觉亲红静戏伤忧请读错号怀变远胜负轻谢万")
+
+    public static func of(_ lines: [String], detected: String?) -> ChineseScript {
+        var traditional = 0
+        var simplified = 0
+        for line in lines {
+            for character in line {
+                if traditionalOnly.contains(character) { traditional += 1 }
+                else if simplifiedOnly.contains(character) { simplified += 1 }
+            }
+        }
+        if traditional != simplified { return traditional > simplified ? .traditional : .simplified }
+        return detected.map(isTraditionalCode) == true ? .traditional : .simplified
+    }
+
+    public static func of(target: String) -> ChineseScript {
+        isTraditionalCode(target) ? .traditional : .simplified
+    }
+
+    /// zh-Hant, zh-TW, zh-HK and zh-MO.
+    static func isTraditionalCode(_ code: String) -> Bool {
+        let parts = code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" })
+        return parts.contains("hant") || parts.contains("tw") || parts.contains("hk") || parts.contains("mo")
+    }
+}
+
 public struct ScriptProfile: Equatable, Sendable {
     /// Lines with letters of any script.
     public private(set) var lines = 0

@@ -120,6 +120,30 @@ public enum DisplayStyleResolver {
         return rules
     }
 
+    /// Switching style from the island, card or desktop lyrics on
+    /// `display`. Everywhere: every display shows the new style, except
+    /// the ones the user hid, which stay hidden. Otherwise only `display`
+    /// changes. Returns the new default style and rules.
+    public static func switching(
+        to style: OverlayStyle,
+        from display: DisplayDescriptor,
+        among displays: [DisplayDescriptor],
+        rules: [DisplayStyleRule],
+        defaultStyle: OverlayStyle,
+        everywhere: Bool
+    ) -> (defaultStyle: OverlayStyle, rules: [DisplayStyleRule]) {
+        guard everywhere else {
+            return (defaultStyle, setting(style, for: display, among: displays, in: rules))
+        }
+        var kept: [DisplayStyleRule] = []
+        for other in displays where other.id != display.id {
+            if self.style(for: other, among: displays, rules: rules, defaultStyle: defaultStyle) == .hidden {
+                kept.append(DisplayStyleRule(displayID: other.id, displayName: other.name, style: .hidden))
+            }
+        }
+        return (style, kept)
+    }
+
     /// The display that shows most of `rect`.
     public static func display(
         containing rect: CGRect,

@@ -74,12 +74,14 @@ struct CardView: View {
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 LikeButton(model: model, size: 11)
+                PlaylistMenu(model: model, size: 11)
                 Button {
                     model.openLyricsWindow()
                 } label: {
                     Label("打开歌词窗口", systemImage: "quote.bubble")
                 }
                 .help("打开歌词窗口")
+                StyleSwitchMenu(current: .card, size: 11)
                 Button {
                     model.openSettings()
                 } label: {

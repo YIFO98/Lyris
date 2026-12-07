@@ -144,13 +144,21 @@ final class ImmersiveWindow: NSWindow {
 }
 
 extension NSApplication {
-    /// Lyris has a Dock icon only while one of its own windows is open.
+    /// Lyris has a Dock icon, and shows in ⌘Tab, only while one of its
+    /// ordinary windows is open: settings, the lyrics window or immersive
+    /// mode, including when minimized. Overlays, the menu-bar window and
+    /// alerts are panels and do not count.
     @MainActor
     func refreshLyrisActivationPolicy() {
         let open = windows.contains { window in
-            window.isVisible && window.identifier?.rawValue.hasPrefix("lyris.") == true
+            (window.isVisible || window.isMiniaturized)
+                && window.styleMask.contains(.titled)
+                && !(window is NSPanel)
         }
-        setActivationPolicy(open ? .regular : .accessory)
+        let policy: NSApplication.ActivationPolicy = open ? .regular : .accessory
+        if activationPolicy() != policy {
+            setActivationPolicy(policy)
+        }
     }
 }
 
@@ -408,6 +416,7 @@ private struct ImmersiveControls: View {
         HStack(spacing: 22) {
             TransportControls(player: model.player, size: 18, spacing: 30)
             LikeButton(model: model, size: 16)
+            PlaylistMenu(model: model, size: 16)
             Divider().frame(height: 20)
             Button {
                 model.preferences.showsTranslation.toggle()

@@ -35,7 +35,7 @@ struct MenuBarView: View {
         .foregroundStyle(.white)
         .tint(.white)
         .background {
-            PopupBackdrop(artwork: model.player.artwork, strength: model.preferences.popupBackdrop)
+            PopupBackdrop(style: model.preferences.popupStyle, artwork: model.player.artwork, strength: model.preferences.popupBackdrop)
                 .ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
@@ -50,6 +50,7 @@ struct MenuBarView: View {
                 Label("歌词窗口", systemImage: "quote.bubble")
             }
             Spacer()
+            PopupStyleMenu(model: model)
             Button {
                 model.openSettings()
             } label: {
@@ -69,20 +70,63 @@ struct MenuBarView: View {
     }
 }
 
-/// The lyrics-window gradient behind the menu-bar window. At lower
-/// strength the dark system material shows through.
-private struct PopupBackdrop: View {
+/// Behind the menu-bar window: the cover gradient, the brand light, the
+/// system's dark glass or plain black. Below full strength the glass shows
+/// through the glow.
+struct PopupBackdrop: View {
+    let style: PopupStyle
     let artwork: Artwork?
     let strength: Double
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.25)
-            if strength > 0 {
+            switch style {
+            case .artwork:
+                Color.black.opacity(0.25)
                 ArtworkBackdrop(artwork: artwork, shade: 0.1)
                     .opacity(strength)
+            case .brand:
+                Color.black.opacity(0.25)
+                BrandBackdrop()
+                    .opacity(strength)
+            case .glass:
+                Color.black.opacity(0.25)
+            case .solid:
+                Color(red: 0.07, green: 0.065, blue: 0.08)
             }
         }
+    }
+}
+
+/// The look of the menu-bar window, changed right where it shows.
+private struct PopupStyleMenu: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Menu {
+            Picker("背景", selection: $preferences.popupStyle) {
+                ForEach(PopupStyle.allCases) { style in
+                    Label(style.title, systemImage: style.symbol).tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            if preferences.popupStyle.hasGlow {
+                Picker("浓淡", selection: $preferences.popupBackdrop) {
+                    Text("浓").tag(1.0)
+                    Text("中").tag(0.7)
+                    Text("淡").tag(0.4)
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Label("外观", systemImage: "paintpalette")
+        }
+        .menuStyle(.button)
+        .buttonStyle(QuietButtonStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("换弹窗背景")
     }
 }
 
@@ -222,7 +266,8 @@ private struct NowPlayingSection: View {
             PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .white)
             ZStack {
                 TransportControls(player: model.player, size: 16, spacing: 30)
-                HStack {
+                HStack(spacing: 14) {
+                    PlaylistMenu(model: model, size: 14)
                     Spacer()
                     LikeButton(model: model, size: 15)
                 }
@@ -309,6 +354,19 @@ private struct PresentationControls: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.6))
             if displays.count > 1 {
+                let shared = Set(displays.map { model.style(for: $0) })
+                HStack(spacing: 6) {
+                    Text("全部")
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Spacer(minLength: 4)
+                    ForEach(OverlayStyle.allCases) { style in
+                        let selected = shared == [style]
+                        Button(style.title) { model.setStyleEverywhere(style) }
+                            .buttonStyle(ChipButtonStyle(selected: selected))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
                 ForEach(displays, id: \.id) { display in
                     HStack {
                         VStack(alignment: .leading, spacing: 0) {

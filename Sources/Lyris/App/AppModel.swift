@@ -216,6 +216,21 @@ final class AppModel {
         )
     }
 
+    /// Switching from the island, card or desktop lyrics shown on
+    /// `display`. Follows "所有屏幕一起换" in Settings.
+    func switchStyle(_ style: OverlayStyle, from display: DisplayDescriptor) {
+        let result = DisplayStyleResolver.switching(
+            to: style,
+            from: display,
+            among: displays.displays,
+            rules: preferences.displayRules,
+            defaultStyle: preferences.defaultStyle,
+            everywhere: preferences.styleSwitchEverywhere
+        )
+        preferences.defaultStyle = result.defaultStyle
+        preferences.displayRules = result.rules
+    }
+
     /// Same style on every display: sets the default and clears overrides.
     func setStyleEverywhere(_ style: OverlayStyle) {
         preferences.defaultStyle = style

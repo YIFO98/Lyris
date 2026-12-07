@@ -12,7 +12,22 @@ public enum SpotifyAuth {
     public static let callbackPath = "/callback"
     /// Must be added, character for character, to the app's Redirect URIs.
     public static let redirectURI = "http://127.0.0.1:\(callbackPort)\(callbackPath)"
-    public static let scopes = ["user-library-read", "user-library-modify"]
+    public static let libraryScopes = ["user-library-read", "user-library-modify"]
+    /// Listing the user's playlists and adding the current song to one.
+    public static let playlistScopes = [
+        "playlist-read-private",
+        "playlist-read-collaborative",
+        "playlist-modify-private",
+        "playlist-modify-public",
+    ]
+    public static let scopes = libraryScopes + playlistScopes
+
+    /// True when a token's `scope` covers playlists. Sign-ins from before
+    /// round 6 only asked for the library and must sign in again.
+    public static func grantsPlaylists(scope: String) -> Bool {
+        let granted = Set(scope.split(separator: " ").map(String.init))
+        return Set(playlistScopes).isSubset(of: granted)
+    }
 
     public static func authorizationURL(clientID: String, codeChallenge: String, state: String) -> URL {
         var components = URLComponents(url: authorizeEndpoint, resolvingAgainstBaseURL: false)!
@@ -210,5 +225,125 @@ public struct SpotifyLibrary: Sendable {
             return message
         }
         return String(decoding: data.prefix(200), as: UTF8.self)
+    }
+}
+
+/// A playlist the current song can be added to.
+public struct SpotifyPlaylist: Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var ownerID: String
+    public var isCollaborative: Bool
+    public var itemCount: Int?
+
+    public init(id: String, name: String, ownerID: String, isCollaborative: Bool = false, itemCount: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.ownerID = ownerID
+        self.isCollaborative = isCollaborative
+        self.itemCount = itemCount
+    }
+}
+
+/// The user's playlists, read with `GET /me/playlists`, and adding a song
+/// with `POST /playlists/{id}/items` (the February 2026 name of the old
+/// `/tracks` endpoint).
+public struct SpotifyPlaylists: Sendable {
+    /// Pages of 50; enough for anyone's own playlists without endless paging.
+    public static let pageSize = 50
+    public static let maxPages = 6
+
+    private let client: HTTPClient
+
+    public init(client: HTTPClient = URLSessionHTTPClient()) {
+        self.client = client
+    }
+
+    public func currentUserID(accessToken: String) async throws -> String {
+        let request = HTTPRequest(
+            url: SpotifyLibrary.baseURL.appendingPathComponent("me"),
+            headers: ["authorization": "Bearer \(accessToken)"]
+        )
+        let response = try await client.send(request)
+        try SpotifyLibrary.checkStatus(response)
+        guard let object = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any],
+              let id = object["id"] as? String else {
+            throw SpotifyError.invalidResponse
+        }
+        return id
+    }
+
+    /// Playlists the user owns or collaborates on, in Spotify's order.
+    public func editablePlaylists(accessToken: String) async throws -> [SpotifyPlaylist] {
+        let userID = try await currentUserID(accessToken: accessToken)
+        var all: [SpotifyPlaylist] = []
+        for page in 0..<Self.maxPages {
+            var components = URLComponents(url: SpotifyLibrary.baseURL.appendingPathComponent("me/playlists"), resolvingAgainstBaseURL: false)!
+            components.queryItems = [
+                URLQueryItem(name: "limit", value: String(Self.pageSize)),
+                URLQueryItem(name: "offset", value: String(page * Self.pageSize)),
+            ]
+            let response = try await client.send(HTTPRequest(url: components.url!, headers: ["authorization": "Bearer \(accessToken)"]))
+            try SpotifyLibrary.checkStatus(response)
+            let parsed = try Self.parsePage(response.data)
+            all += parsed.playlists
+            if !parsed.hasMore { break }
+        }
+        return Self.editable(all, userID: userID)
+    }
+
+    public static func editable(_ playlists: [SpotifyPlaylist], userID: String) -> [SpotifyPlaylist] {
+        playlists.filter { $0.ownerID == userID || $0.isCollaborative }
+    }
+
+    static func parsePage(_ data: Data) throws -> (playlists: [SpotifyPlaylist], hasMore: Bool) {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = object["items"] as? [Any] else {
+            throw SpotifyError.invalidResponse
+        }
+        let playlists = items.compactMap { item -> SpotifyPlaylist? in
+            guard let playlist = item as? [String: Any],
+                  let id = playlist["id"] as? String,
+                  let name = playlist["name"] as? String else { return nil }
+            let owner = (playlist["owner"] as? [String: Any])?["id"] as? String ?? ""
+            // "items" since February 2026, "tracks" before.
+            let contents = (playlist["items"] as? [String: Any]) ?? (playlist["tracks"] as? [String: Any])
+            return SpotifyPlaylist(
+                id: id,
+                name: name,
+                ownerID: owner,
+                isCollaborative: playlist["collaborative"] as? Bool ?? false,
+                itemCount: contents?["total"] as? Int
+            )
+        }
+        let hasMore = !(object["next"] is NSNull) && object["next"] != nil
+        return (playlists, hasMore)
+    }
+
+    /// Appends `uri` to the playlist. Falls back to the old `/tracks` path
+    /// if Spotify does not take `/items` for this app.
+    public func add(uri: String, to playlistID: String, accessToken: String) async throws {
+        var lastError: Error = SpotifyError.invalidResponse
+        for path in ["items", "tracks"] {
+            let response = try await client.send(Self.addRequest(uri: uri, playlistID: playlistID, path: path, accessToken: accessToken))
+            do {
+                try SpotifyLibrary.checkStatus(response)
+                return
+            } catch SpotifyError.server(let status, let message) where status == 404 || status == 405 {
+                lastError = SpotifyError.server(status: status, message: message)
+                continue
+            }
+        }
+        throw lastError
+    }
+
+    static func addRequest(uri: String, playlistID: String, path: String, accessToken: String) -> HTTPRequest {
+        let body = try? JSONSerialization.data(withJSONObject: ["uris": [uri]])
+        return HTTPRequest(
+            url: SpotifyLibrary.baseURL.appendingPathComponent("playlists/\(playlistID)/\(path)"),
+            method: "POST",
+            headers: ["authorization": "Bearer \(accessToken)", "content-type": "application/json"],
+            body: body
+        )
     }
 }

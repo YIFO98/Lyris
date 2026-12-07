@@ -176,7 +176,7 @@ struct ArtworkBackdrop: View {
     }
 
     /// 256×256 random grey pixels, made once.
-    private static let grain: CGImage? = {
+    static let grain: CGImage? = {
         let side = 256
         var generator = SystemRandomNumberGenerator()
         let bytes = (0..<(side * side)).map { _ in UInt8.random(in: 0...255, using: &generator) }
@@ -229,6 +229,7 @@ private struct NowPlayingColumn: View {
                 ZStack {
                     TransportControls(player: model.player, size: 22, spacing: 40)
                     HStack {
+                        PlaylistMenu(model: model, size: 16)
                         Spacer()
                         LikeButton(model: model, size: 17)
                     }
@@ -278,8 +279,13 @@ private struct LyricsToolbar: View {
                     Button("删除导入的歌词") { lyrics.removeImportedLyrics() }
                 }
                 Divider()
+                if lyrics.canTranslateAnyway {
+                    Button("翻译这首（不管语言设置）") { lyrics.translateAnyway() }
+                } else if lyrics.isTranslationForced {
+                    Button("这首恢复按语言设置") { lyrics.stopTranslatingAnyway() }
+                }
                 Button("重新翻译") { lyrics.retranslate() }
-                    .disabled(lyrics.document == nil)
+                    .disabled(lyrics.document == nil || lyrics.canTranslateAnyway)
                 Divider()
                 ImmersiveMenuItems(model: model)
                 Divider()
@@ -306,7 +312,11 @@ private struct LyricsToolbar: View {
 enum LyricsToolbarStatus {
     static func text(_ status: LyricsController.TranslationStatus) -> String? {
         switch status {
-        case .idle, .notNeeded: nil
+        case .idle, .notNeeded(.sameLanguage): nil
+        case .notNeeded(.otherChineseScript(let script)):
+            "\(script == .traditional ? "繁体" : "简体")中文，按设置没翻（「…」里可翻这首）"
+        case .notNeeded(.language(let code)):
+            "\(TranslationLanguageChoice.name(for: code))，按设置没翻（「…」里可翻这首）"
         case .off: "自动翻译已关，这首歌还没有存档"
         case .builtIn: "翻译：歌词自带"
         case .translating(let engine): "正在用\(engine)翻译…"
