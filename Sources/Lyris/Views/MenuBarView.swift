@@ -394,11 +394,26 @@ private struct PresentationControls: View {
                 }
             }
             if preferences.desktopLyricsLocked {
-                Toggle("锁定桌面歌词（鼠标穿透）", isOn: $preferences.desktopLyricsLocked)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Color(white: 0.6))
+                Button {
+                    preferences.desktopLyricsLocked = false
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "lock.fill")
+                        Text("桌面歌词已锁定，鼠标会穿透")
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("点这里解锁")
+                            .fontWeight(.semibold)
+                    }
                     .font(.callout)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(BrandBackdrop.coral.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("解锁后可以拖动桌面歌词、点它上面的按钮")
             }
         }
     }

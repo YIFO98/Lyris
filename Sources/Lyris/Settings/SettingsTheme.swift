@@ -23,8 +23,8 @@ struct SettingsBackdrop: View {
 }
 
 extension View {
-    /// Puts the cover gradient behind the whole settings window, under the
-    /// tab bar too where the system allows it.
+    /// Puts the cover gradient behind the settings pages. The system title
+    /// bar and tab bar stay as they are.
     func settingsTheme(model: AppModel) -> some View {
         modifier(SettingsTheme(model: model))
     }
@@ -46,23 +46,18 @@ extension View {
 private struct SettingsTheme: ViewModifier {
     let model: AppModel
 
+    // Behind the pages only. Putting it behind the whole window with
+    // `containerBackground(for: .window)` and hiding the toolbar background
+    // took the title bar, the window buttons and the tab bar away on
+    // macOS 27, leaving one page and no way to switch or close.
     func body(content: Content) -> some View {
-        let themed = content
+        content
             .scrollContentBackground(.hidden)
             .tint(BrandBackdrop.coral)
             .preferredColorScheme(.dark)
-        if #available(macOS 15.0, *) {
-            themed
-                .containerBackground(for: .window) {
-                    SettingsBackdrop(model: model)
-                }
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        } else {
-            themed
-                .background {
-                    SettingsBackdrop(model: model)
-                        .ignoresSafeArea()
-                }
-        }
+            .background {
+                SettingsBackdrop(model: model)
+                    .ignoresSafeArea()
+            }
     }
 }

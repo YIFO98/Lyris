@@ -10,6 +10,9 @@ struct DesktopLyricsView: View {
     let model: AppModel
     let hover: HoverState
 
+    /// Shown for a few seconds after locking, so it is clear how to undo.
+    @State private var showsLockNotice = false
+
     var body: some View {
         let appearance = model.preferences.appearance
         TimelineView(model.lyricTimeline) { _ in
@@ -32,7 +35,30 @@ struct DesktopLyricsView: View {
                     .transition(.opacity)
             }
         }
+        .overlay(alignment: .top) {
+            if showsLockNotice && !hover.isHovering {
+                Text("已锁定，鼠标会穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 图标，都能解锁")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.75)))
+                    .padding(.top, 6)
+                    .transition(.opacity)
+            }
+        }
         .animation(.easeOut(duration: 0.18), value: hover.isHovering)
+        .animation(.easeOut(duration: 0.25), value: showsLockNotice)
+        .onChange(of: model.preferences.desktopLyricsLocked) { _, locked in
+            showsLockNotice = locked
+        }
+        .task(id: showsLockNotice) {
+            guard showsLockNotice else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { showsLockNotice = false }
+        }
     }
 
     /// With no background, clicks between the letters fall through to the
@@ -77,12 +103,15 @@ struct DesktopLyricsView: View {
             }
             HStack(spacing: 16) {
                 StyleSwitchMenu(current: .desktopLyrics, size: 12)
+                // Locked, the bar only shows while ⌥ is held over it.
+                let locked = model.preferences.desktopLyricsLocked
                 Button {
-                    model.preferences.desktopLyricsLocked = true
+                    model.preferences.desktopLyricsLocked.toggle()
                 } label: {
-                    Label("锁定（鼠标穿透，可在菜单栏解锁）", systemImage: "lock")
+                    Label(locked ? "解锁" : "锁定（鼠标穿透）", systemImage: locked ? "lock.open" : "lock")
+                        .foregroundStyle(locked ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.primary))
                 }
-                .help("锁定：鼠标穿透，可在菜单栏解锁")
+                .help(locked ? "解锁：可以拖动、点按" : "锁定：鼠标穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 都能解锁")
                 Button {
                     model.openLyricsWindow()
                 } label: {

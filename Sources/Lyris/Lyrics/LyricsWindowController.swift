@@ -267,6 +267,7 @@ private struct LyricsToolbar: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             Spacer()
+            ScreenStyleMenu(model: model, size: 15)
             Menu {
                 Button("重新搜索歌词") { lyrics.retry() }
                     .disabled(lyrics.track == nil)
@@ -287,6 +288,9 @@ private struct LyricsToolbar: View {
                 Button("重新翻译") { lyrics.retranslate() }
                     .disabled(lyrics.document == nil || lyrics.canTranslateAnyway)
                 Divider()
+                Menu("屏幕上显示") {
+                    ScreenStyleMenuItems(model: model)
+                }
                 ImmersiveMenuItems(model: model)
                 Divider()
                 Button("歌词提前 0.5 秒") { preferences.lyricOffset -= 0.5 }

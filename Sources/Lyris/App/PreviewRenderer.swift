@@ -220,6 +220,39 @@ enum PreviewRenderer {
         renderPopup(to: folder)
         renderBrand(to: folder)
         renderSettings(to: folder)
+        checkSettingsWindow(to: folder)
+    }
+
+    /// Opens the real settings window and reports what the window server
+    /// got: a title bar with its buttons and the tab bar must be there.
+    /// Prints one SETTINGS-CHECK line and draws the window, title bar
+    /// included, so a missing tab bar shows in CI.
+    static func checkSettingsWindow(to folder: URL) {
+        let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let opener = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: false)
+        opener.contentView = NSHostingView(rootView: SettingsOpener())
+        opener.orderFront(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        opener.orderOut(nil)
+        guard let window = NSApp.windows.first(where: { !existing.contains(ObjectIdentifier($0)) && $0 !== opener && $0.isVisible }) else {
+            print("SETTINGS-CHECK FAIL no settings window opened")
+            return
+        }
+        let toolbar = window.toolbar
+        let close = window.standardWindowButton(.closeButton)
+        let items = toolbar?.items.map(\.label).filter { !$0.isEmpty } ?? []
+        let healthy = window.styleMask.contains(.titled) && close.map { !$0.isHidden } == true
+            && toolbar?.isVisible == true && items.count >= 7
+        print("SETTINGS-CHECK \(healthy ? "OK" : "FAIL") titled=\(window.styleMask.contains(.titled)) closeButton=\(close.map { !$0.isHidden } ?? false) toolbar=\(toolbar != nil) toolbarVisible=\(toolbar?.isVisible ?? false) tabs=\(items) frame=\(window.frame.size)")
+        if let frameView = window.contentView?.superview,
+           let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) {
+            frameView.cacheDisplay(in: frameView.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: folder.appendingPathComponent("settings-window.png"))
+                print("rendered settings-window.png")
+            }
+        }
+        window.close()
     }
 
     /// Settings pages over the cover gradient, with nothing playing too.
@@ -319,6 +352,16 @@ enum PreviewRenderer {
                 .frame(maxHeight: .infinity, alignment: .top)
             write(view, size: CGSize(width: 340, height: 480), to: folder.appendingPathComponent("popup-\(style.rawValue).png"))
         }
+        // Locked desktop lyrics: the unlock bar.
+        let lockedBefore = model.preferences.desktopLyricsLocked
+        model.preferences.popupStyle = .artwork
+        model.preferences.desktopLyricsLocked = true
+        write(
+            MenuBarView(model: model).background(Color(white: 0.16)).frame(maxHeight: .infinity, alignment: .top),
+            size: CGSize(width: 340, height: 520),
+            to: folder.appendingPathComponent("popup-locked.png")
+        )
+        model.preferences.desktopLyricsLocked = lockedBefore
         model.preferences.popupStyle = saved.0
         model.preferences.popupBackdrop = saved.1
     }
@@ -378,5 +421,14 @@ enum PreviewRenderer {
             return true
         }
         return Artwork(image: image, tint: .systemPink)
+    }
+}
+
+/// Opens the Settings scene the supported way, from inside SwiftUI.
+private struct SettingsOpener: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Color.clear.onAppear { openSettings() }
     }
 }

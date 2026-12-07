@@ -219,6 +219,59 @@ struct StyleSwitchMenu: View {
     }
 }
 
+/// What the screens show (island, card, desktop lyrics or nothing), set
+/// for every display at once. For windows that are not one of those
+/// surfaces themselves, such as the lyrics window.
+struct ScreenStyleMenuItems: View {
+    let model: AppModel
+
+    var body: some View {
+        let styles = Set(model.displays.displays.map { model.style(for: $0) })
+        let current = styles.count == 1 ? styles.first : nil
+        ForEach(OverlayStyle.allCases) { style in
+            Button {
+                model.setStyleEverywhere(style)
+            } label: {
+                if style == current {
+                    Label(style.title, systemImage: "checkmark")
+                } else {
+                    Text(style.title)
+                }
+            }
+        }
+    }
+}
+
+/// The same choice as a button with the switch icon.
+struct ScreenStyleMenu: View {
+    let model: AppModel
+    var size: CGFloat = 15
+
+    @Environment(\.rendersStatically) private var rendersStatically
+
+    var body: some View {
+        if rendersStatically {
+            Image(systemName: "rectangle.on.rectangle")
+                .font(.system(size: size))
+        } else {
+            Menu {
+                Section("屏幕上显示") {
+                    ScreenStyleMenuItems(model: model)
+                }
+            } label: {
+                Label("屏幕上显示", systemImage: "rectangle.on.rectangle")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: size))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("屏幕上显示灵动岛、小卡片、桌面歌词，或不显示")
+        }
+    }
+}
+
 // MARK: Progress
 
 private struct RendersStaticallyKey: EnvironmentKey {

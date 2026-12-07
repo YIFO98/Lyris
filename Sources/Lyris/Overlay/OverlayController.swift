@@ -80,7 +80,8 @@ final class OverlayController {
             overlay.show(entry.1, on: entry.0, among: displays)
         }
 
-        if overlays.values.contains(where: { $0.style == .island }) {
+        let lockedLyrics = preferences.desktopLyricsLocked && overlays.values.contains { $0.style == .desktopLyrics }
+        if lockedLyrics || overlays.values.contains(where: { $0.style == .island }) {
             installMouseMonitors()
         } else {
             removeMouseMonitors()
@@ -116,8 +117,12 @@ final class OverlayController {
 
     private func pointerMoved() {
         let location = NSEvent.mouseLocation
-        for overlay in overlays.values where overlay.style == .island {
-            overlay.pointerMoved(to: location)
+        for overlay in overlays.values {
+            switch overlay.style {
+            case .island: overlay.pointerMoved(to: location)
+            case .desktopLyrics: overlay.lockedPointerMoved(to: location)
+            default: break
+            }
         }
     }
 }
@@ -133,6 +138,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     private var display: DisplayDescriptor?
     private var isApplyingLayout = false
     private var hoverTask: Task<Void, Never>?
+    /// Locked desktop lyrics taking clicks for a moment because ⌥ is held
+    /// over them, so the unlock button can be reached.
+    private var isPeeking = false
 
     init(model: AppModel) {
         self.model = model
@@ -187,8 +195,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             panel.hasShadow = newStyle == .card || preferences.appearance.background != .none
             panel.isMovable = !locked
             panel.isMovableByWindowBackground = !locked
-            panel.ignoresMouseEvents = locked
-            if locked { hover.isHovering = false }
+            if !locked { isPeeking = false }
+            panel.ignoresMouseEvents = locked && !isPeeking
+            if locked && !isPeeking { hover.isHovering = false }
             panel.setFrame(frame, display: true)
         case .hidden:
             close()
@@ -304,6 +313,24 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
                 self.island.isExpanded = false
             }
         }
+    }
+
+    // MARK: Locked desktop lyrics
+
+    /// Holding ⌥ with the pointer over locked desktop lyrics makes them
+    /// take clicks and shows the bar with the unlock button; letting go of
+    /// ⌥ or moving away locks them again. Reading the modifier keys while
+    /// the pointer moves needs no extra permission.
+    func lockedPointerMoved(to location: NSPoint) {
+        guard style == .desktopLyrics, model.preferences.desktopLyricsLocked else {
+            isPeeking = false
+            return
+        }
+        let peek = panel.frame.contains(location) && NSEvent.modifierFlags.contains(.option)
+        guard peek != isPeeking else { return }
+        isPeeking = peek
+        panel.ignoresMouseEvents = !peek
+        hover.isHovering = peek
     }
 
     /// The hit area grows with the island; re-check the pointer after the
