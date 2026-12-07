@@ -210,3 +210,55 @@ final class LineSweepTests: XCTestCase {
         XCTAssertEqual(document.sweepProgress(at: 30.75, trackDuration: 60), 0.5, accuracy: 0.001)
     }
 }
+
+final class CurrencyTests: XCTestCase {
+    func testFormatsEachCurrency() {
+        XCTAssertEqual(Currency.usd.format(0), "$0")
+        XCTAssertEqual(Currency.usd.format(0.0123), "$0.012")
+        XCTAssertEqual(Currency.usd.format(0.00123), "$0.0012")
+        XCTAssertEqual(Currency.cny.format(12.5), "¥12.50")
+        XCTAssertEqual(Currency.eur.format(0.5), "€0.500")
+        XCTAssertEqual(Currency.jpy.format(160.9), "JP¥161")
+        XCTAssertEqual(Currency.jpy.format(0.16), "JP¥0.16")
+    }
+
+    func testConvertsFromDollars() {
+        let rates = ExchangeRates.defaults
+        XCTAssertEqual(rates.fromDollars(1, to: .cny), 6.6686, accuracy: 0.0001)
+        XCTAssertEqual(rates.fromDollars(1, to: .eur), 0.9243, accuracy: 0.0001)
+        XCTAssertEqual(rates.toDollars(6.6686, from: .cny), 1, accuracy: 0.0001)
+        XCTAssertEqual(rates.format(dollars: 2, in: .jpy), "JP¥322")
+        // A broken rate falls back to the default instead of dividing by 0.
+        var broken = rates
+        broken.perDollar["cny"] = 0
+        XCTAssertEqual(broken.rate(for: .cny), 6.6686, accuracy: 0.0001)
+    }
+
+    func testPricesInYuanAreRecordedInDollars() {
+        var ledger = UsageLedger()
+        let price = ModelPrice(inputPerMillion: 2, outputPerMillion: 8, currency: .cny)
+        ledger.record(
+            service: "DeepSeek",
+            model: "deepseek-flash",
+            usage: TokenUsage(inputTokens: 1_000_000, outputTokens: 0),
+            price: price,
+            rates: ExchangeRates(perDollar: [.cny: 8], checkedOn: "test")
+        )
+        XCTAssertEqual(ledger.totalCost, 0.25, accuracy: 0.0001)
+    }
+
+    func testOldPricesAreDollars() throws {
+        let data = Data(#"{"inputPerMillion":1,"outputPerMillion":2}"#.utf8)
+        let price = try JSONDecoder().decode(ModelPrice.self, from: data)
+        XCTAssertEqual(price.currency, .usd)
+        let roundTrip = try JSONDecoder().decode(ModelPrice.self, from: JSONEncoder().encode(ModelPrice(inputPerMillion: 1, outputPerMillion: 2, currency: .eur)))
+        XCTAssertEqual(roundTrip.currency, .eur)
+    }
+
+    func testPreferredCurrencyFollowsRegion() {
+        XCTAssertEqual(Currency.preferred(for: Locale(identifier: "zh_CN")), .cny)
+        XCTAssertEqual(Currency.preferred(for: Locale(identifier: "ja_JP")), .jpy)
+        XCTAssertEqual(Currency.preferred(for: Locale(identifier: "de_DE")), .eur)
+        XCTAssertEqual(Currency.preferred(for: Locale(identifier: "zh_Hans_US")), .usd)
+    }
+}

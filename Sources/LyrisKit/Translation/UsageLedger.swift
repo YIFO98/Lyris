@@ -1,17 +1,33 @@
 import Foundation
 
-/// US dollars per million tokens.
+/// Price per million tokens, in US dollars unless the user entered it in
+/// another currency (DeepSeek and the Qwen China site list yuan).
 public struct ModelPrice: Equatable, Codable, Sendable {
     public var inputPerMillion: Double
     public var outputPerMillion: Double
+    public var currency: Currency = .usd
 
-    public init(inputPerMillion: Double, outputPerMillion: Double) {
+    public init(inputPerMillion: Double, outputPerMillion: Double, currency: Currency = .usd) {
         self.inputPerMillion = inputPerMillion
         self.outputPerMillion = outputPerMillion
+        self.currency = currency
     }
 
+    // Prices saved before round 5 have no currency: they were dollars.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        inputPerMillion = try container.decode(Double.self, forKey: .inputPerMillion)
+        outputPerMillion = try container.decode(Double.self, forKey: .outputPerMillion)
+        currency = (try? container.decodeIfPresent(Currency.self, forKey: .currency)) ?? .usd
+    }
+
+    /// Cost in the price's own currency.
     public func cost(of usage: TokenUsage) -> Double {
         (Double(usage.inputTokens) * inputPerMillion + Double(usage.outputTokens) * outputPerMillion) / 1_000_000
+    }
+
+    public func dollars(for usage: TokenUsage, rates: ExchangeRates) -> Double {
+        rates.toDollars(cost(of: usage), from: currency)
     }
 }
 
@@ -20,6 +36,14 @@ public struct ModelPrice: Equatable, Codable, Sendable {
 public enum ModelPricing {
     /// When the prices below were read from the services' price pages.
     public static let checkedOn = "2026-12-06"
+
+    /// Official price pages, to check the built-in list against.
+    public static let pricePages: [(service: String, url: URL)] = [
+        ("DeepSeek", URL(string: "https://api-docs.deepseek.com/quick_start/pricing")!),
+        ("通义千问", URL(string: "https://www.alibabacloud.com/help/en/model-studio/model-pricing")!),
+        ("Gemini", URL(string: "https://aistudio.google.com/docs/pricing")!),
+        ("Claude", URL(string: "https://platform.claude.com/docs/en/about-claude/pricing")!),
+    ]
 
     private struct Entry {
         var prefix: String
@@ -148,6 +172,7 @@ public struct UsageLedger: Equatable, Codable, Sendable {
         model: String,
         usage: TokenUsage?,
         price: ModelPrice?,
+        rates: ExchangeRates = .defaults,
         kind: Kind = .song,
         at date: Date = Date()
     ) {
@@ -169,7 +194,7 @@ public struct UsageLedger: Equatable, Codable, Sendable {
             entries[index].outputTokens += usage.outputTokens
         }
         if let usage, let price {
-            entries[index].cost += price.cost(of: usage)
+            entries[index].cost += price.dollars(for: usage, rates: rates)
         } else {
             entries[index].unpricedSongs += 1
         }

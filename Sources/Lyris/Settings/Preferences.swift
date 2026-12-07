@@ -247,6 +247,21 @@ final class Preferences {
         didSet { save(modelPrices, forKey: Keys.modelPrices) }
     }
 
+    /// Currency the usage stats are shown in.
+    var displayCurrency: Currency {
+        didSet { defaults.set(displayCurrency.rawValue, forKey: Keys.displayCurrency) }
+    }
+
+    /// Exchange rates for showing costs in another currency. Editable.
+    var exchangeRates: ExchangeRates {
+        didSet { save(exchangeRates, forKey: Keys.exchangeRates) }
+    }
+
+    /// `dollars` in the display currency, like "¥0.82".
+    func money(_ dollars: Double) -> String {
+        exchangeRates.format(dollars: dollars, in: displayCurrency)
+    }
+
     func price(for model: String) -> ModelPrice? {
         modelPrices[ModelPricing.normalized(model)] ?? ModelPricing.builtIn(for: model)
     }
@@ -329,6 +344,9 @@ final class Preferences {
         translationAPIPaused = defaults.bool(forKey: Keys.translationAPIPaused)
         translationFolder = defaults.string(forKey: Keys.translationFolder) ?? ""
         modelPrices = Self.load([String: ModelPrice].self, from: defaults, key: Keys.modelPrices) ?? [:]
+        displayCurrency = defaults.string(forKey: Keys.displayCurrency)
+            .flatMap(Currency.init(rawValue:)) ?? Currency.preferred()
+        exchangeRates = Self.load(ExchangeRates.self, from: defaults, key: Keys.exchangeRates) ?? .defaults
         translationStyle = defaults.string(forKey: Keys.translationStyle)
             .flatMap(TranslationStyle.init(rawValue:)) ?? .natural
         hotkeys = Self.load([HotkeyAction: KeyCombo].self, from: defaults, key: Keys.hotkeys) ?? HotkeyAction.defaults
@@ -381,6 +399,8 @@ final class Preferences {
         static let translationAPIPaused = "v2.translation.apiPaused"
         static let translationFolder = "v2.translation.folder"
         static let modelPrices = "v2.translation.prices"
+        static let displayCurrency = "v2.usage.currency"
+        static let exchangeRates = "v2.usage.exchangeRates"
         static let spotifyClientID = "v2.spotify.clientID"
         static let translationStyle = "v2.translation.style"
         static let hotkeys = "v2.hotkeys"

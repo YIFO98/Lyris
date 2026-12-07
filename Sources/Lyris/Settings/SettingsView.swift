@@ -141,26 +141,51 @@ private struct SpotifyAccountSection: View {
                         .disabled(!hasClientID)
                 }
                 Spacer()
-                Link("开发者后台", destination: URL(string: "https://developer.spotify.com/dashboard")!)
             }
-            DisclosureGroup("第一次用：怎么拿 Client ID", isExpanded: $showsSteps) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("1. 点右上方「开发者后台」，用你的 Spotify 账号登录。创建应用的账号需要 Premium。")
-                    Text("2. 点 Create app（创建应用），名字随便填（比如 Lyris）。Redirect URIs 填下面这一行，一字不差；如果要选用到哪些 API，勾 Web API。同意条款后保存。")
-                    HStack {
-                        Text(SpotifyAuth.redirectURI)
-                            .font(.system(.callout, design: .monospaced))
-                            .textSelection(.enabled)
-                        Button(copied ? "已复制" : "复制") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(SpotifyAuth.redirectURI, forType: .string)
-                            copied = true
-                        }
-                        .controlSize(.small)
+            LabeledContent("不登录") {
+                Text("歌词、同步、翻译、播放控制都能用")
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("登录后多出") {
+                Text("♡ 一键加进「喜欢的歌曲」")
+                    .foregroundStyle(.secondary)
+            }
+            DisclosureGroup("第一次用：三步拿到 Client ID", isExpanded: $showsSteps) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label {
+                        Text("创建应用的 Spotify 账号要有 Premium。这是 Spotify 2026 年 2 月起对开发模式应用的规定，免费账号建的应用登录不了。")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.circle")
                     }
-                    Text("3. 在应用页面找到 Client ID，复制粘贴到上面，再点「登录 Spotify」，浏览器里点同意。")
-                    Text("开发模式的应用最多给 5 个账号用，只给自己用不受影响。")
+                    .foregroundStyle(.orange)
+                    SetupStep(number: 1) {
+                        Text("打开开发者后台，用你的 Spotify 账号登录，点「Create app」。")
+                        Link("打开开发者后台 ↗", destination: URL(string: "https://developer.spotify.com/dashboard")!)
+                    }
+                    SetupStep(number: 2) {
+                        Text("App name 填 Lyris，App description 随便写。把下面这行粘进「Redirect URIs」，点「Add」：")
+                        HStack(spacing: 8) {
+                            Text(SpotifyAuth.redirectURI)
+                                .font(.system(.callout, design: .monospaced))
+                                .textSelection(.enabled)
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(SpotifyAuth.redirectURI, forType: .string)
+                                copied = true
+                            } label: {
+                                Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            }
+                            .controlSize(.small)
+                        }
+                        Text("问用哪些 API 时勾「Web API」，勾选同意开发者条款，点「Save」。")
+                    }
+                    SetupStep(number: 3) {
+                        Text("打开刚建的应用 →「Settings」，复制「Client ID」粘到上面，再点「登录 Spotify」，浏览器里点同意。")
+                    }
+                    Text("后台按钮名以 Spotify 网页为准。开发模式的新应用最多 5 个账号能登录，只给自己用不受影响。")
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.callout)
                 .padding(.top, 4)
@@ -168,7 +193,10 @@ private struct SpotifyAccountSection: View {
         } header: {
             Text("Spotify 账号（可选）")
         } footer: {
-            Text("登录后，灵动岛、小卡片、桌面歌词会多一个 ♡，点一下就加进「喜欢的歌曲」。只申请读写歌曲收藏的权限，登录凭证存在钥匙串里。Spotify 规定登录 6 个月后要重新登录一次。")
+            SettingsNote(
+                "只申请读写「喜欢的歌曲」的权限，凭证存在钥匙串里。",
+                details: "Lyris 用你自己的 Client ID 和 PKCE 方式登录，不经过任何第三方服务器，也不需要 Client Secret。Spotify 规定登录 6 个月后要重新登录一次。"
+            )
         }
     }
 
@@ -186,6 +214,25 @@ private struct SpotifyAccountSection: View {
         switch state {
         case .expired, .failed: true
         default: false
+        }
+    }
+}
+
+/// A numbered step in a setup guide.
+private struct SetupStep<Content: View>: View {
+    let number: Int
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(number)")
+                .font(.caption.weight(.bold))
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.quaternary))
+            VStack(alignment: .leading, spacing: 6) {
+                content
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -965,6 +1012,7 @@ private struct TranslationSettings: View {
 
     @ViewBuilder
     private var usageSection: some View {
+        @Bindable var preferences = model.preferences
         let ledger = model.usage.ledger
         Section {
             if ledger.entries.isEmpty {
@@ -975,13 +1023,26 @@ private struct TranslationSettings: View {
                     UsageRow(model: model, entry: entry)
                 }
                 LabeledContent("合计") {
-                    Text("\(ledger.totalSongs) 首 · 约 \(UsageFormat.money(ledger.totalCost))")
+                    Text("\(ledger.totalSongs) 首 · 约 \(preferences.money(ledger.totalCost))")
                 }
             }
             LabeledContent("存档命中") {
                 Text("\(ledger.archiveHits) 次（0 消耗）")
             }
+            Picker("显示货币", selection: $preferences.displayCurrency) {
+                ForEach(Currency.allCases) { currency in
+                    Text("\(currency.title) \(currency.symbol)").tag(currency)
+                }
+            }
+            RatesRow(model: model)
             HStack {
+                Menu("核对官方价格") {
+                    ForEach(ModelPricing.pricePages, id: \.service) { page in
+                        Button(page.service + " 价目页") { NSWorkspace.shared.open(page.url) }
+                    }
+                }
+                .menuStyle(.button)
+                .fixedSize()
                 Spacer()
                 Button("清零统计") { model.usage.reset() }
                     .disabled(ledger.entries.isEmpty && ledger.archiveHits == 0)
@@ -989,7 +1050,10 @@ private struct TranslationSettings: View {
         } header: {
             Text("用量和花费")
         } footer: {
-            Text("按各家官方价目估算（\(ModelPricing.checkedOn) 核对），实际以账单为准。DeepSeek 按白天高峰价算，夜间时段半价；Gemini 3.8 Flash 到 2026 年底是优惠价。点单价可以改成你账单上的价格，只影响之后的统计。")
+            SettingsNote(
+                "按官方价目估算，以账单为准。点单价可以改。",
+                details: "内置单价 \(ModelPricing.checkedOn) 核对。DeepSeek 按白天高峰价算，夜间时段半价；Gemini 3.8 Flash 到 2026 年底是优惠价。点某个模型的单价可以改成你账单上的价格，也可以用人民币等货币填，只影响之后的统计。\n\n各家没有公开的「查价格」接口，网页改版又快，所以 Lyris 不自动联网抓价格：点「核对官方价格」打开价目页，对一下就行。花费按美元记账，换显示货币只换算显示，改汇率不会改动已有记录。"
+            )
         }
     }
 
@@ -1121,13 +1185,13 @@ private struct UsageRow: View {
 
     private var costText: String {
         if entry.unpricedSongs == entry.songs { return "单价未知" }
-        let cost = "约 " + UsageFormat.money(entry.cost)
+        let cost = "约 " + model.preferences.money(entry.cost)
         return entry.unpricedSongs > 0 ? cost + "（\(entry.unpricedSongs) 首没算）" : cost
     }
 
     private var priceText: String {
         guard let price = model.preferences.price(for: entry.model) else { return "设置单价" }
-        return "单价 \(UsageFormat.money(price.inputPerMillion)) / \(UsageFormat.money(price.outputPerMillion)) 每百万 token"
+        return "单价 \(price.currency.format(price.inputPerMillion)) / \(price.currency.format(price.outputPerMillion)) 每百万 token"
     }
 }
 
@@ -1138,11 +1202,18 @@ private struct PriceEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var output = ""
+    @State private var currency = Currency.usd
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(modelName).font(.headline)
-            Text("美元 / 每百万 token").font(.caption).foregroundStyle(.secondary)
+            Picker("货币", selection: $currency) {
+                ForEach(Currency.allCases) { currency in
+                    Text(currency.symbol).tag(currency)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text("\(currency.title) / 每百万 token").font(.caption).foregroundStyle(.secondary)
             LabeledContent("输入") { TextField("", text: $input).frame(width: 90) }
             LabeledContent("输出") { TextField("", text: $output).frame(width: 90) }
             HStack {
@@ -1154,7 +1225,7 @@ private struct PriceEditor: View {
                 Button("保存") {
                     if let inputPrice = Double(input), let outputPrice = Double(output) {
                         model.preferences.modelPrices[ModelPricing.normalized(modelName)] =
-                            ModelPrice(inputPerMillion: inputPrice, outputPerMillion: outputPrice)
+                            ModelPrice(inputPerMillion: inputPrice, outputPerMillion: outputPrice, currency: currency)
                     }
                     dismiss()
                 }
@@ -1163,23 +1234,108 @@ private struct PriceEditor: View {
             }
         }
         .padding(16)
-        .frame(width: 260)
+        .frame(width: 280)
         .onAppear {
             let price = model.preferences.price(for: modelName)
             input = price.map { UsageFormat.plain($0.inputPerMillion) } ?? ""
             output = price.map { UsageFormat.plain($0.outputPerMillion) } ?? ""
+            currency = price?.currency ?? .usd
         }
     }
 }
 
-enum UsageFormat {
-    static func money(_ value: Double) -> String {
-        if value == 0 { return "$0" }
-        if value < 0.01 { return String(format: "$%.4f", value) }
-        if value < 1 { return String(format: "$%.3f", value) }
-        return String(format: "$%.2f", value)
+/// The exchange rate in use, with an editor.
+private struct RatesRow: View {
+    let model: AppModel
+    @State private var edits = false
+
+    var body: some View {
+        let preferences = model.preferences
+        let currency = preferences.displayCurrency
+        LabeledContent("汇率") {
+            HStack(spacing: 6) {
+                if currency == .usd {
+                    Text("按美元记账，不用换算").foregroundStyle(.secondary)
+                } else {
+                    Text("1 $ = \(currency.symbol)\(UsageFormat.plain(preferences.exchangeRates.rate(for: currency)))")
+                        .monospacedDigit()
+                    Text("（\(preferences.exchangeRates.checkedOn)）")
+                        .foregroundStyle(.secondary)
+                }
+                Button("修改") { edits = true }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $edits, arrowEdge: .bottom) {
+                        RatesEditor(model: model)
+                    }
+            }
+        }
+    }
+}
+
+private struct RatesEditor: View {
+    let model: AppModel
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var values: [Currency: String] = [:]
+
+    private static let editable: [Currency] = [.cny, .eur, .jpy]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("1 美元换多少").font(.headline)
+            ForEach(Self.editable) { currency in
+                LabeledContent("\(currency.title) \(currency.symbol)") {
+                    TextField("", text: binding(for: currency)).frame(width: 100)
+                }
+            }
+            Text("默认是 \(ExchangeRates.defaults.checkedOn) 的参考汇率。改了只影响显示。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("恢复默认") {
+                    model.preferences.exchangeRates = .defaults
+                    dismiss()
+                }
+                Spacer()
+                Button("保存") {
+                    var rates = model.preferences.exchangeRates
+                    for currency in Self.editable {
+                        if let value = Double(values[currency] ?? ""), value > 0 {
+                            rates.perDollar[currency.rawValue] = value
+                        }
+                    }
+                    rates.checkedOn = Self.today()
+                    model.preferences.exchangeRates = rates
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(Self.editable.contains { Double(values[$0] ?? "").map { $0 <= 0 } ?? true })
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
+        .onAppear {
+            for currency in Self.editable {
+                values[currency] = UsageFormat.plain(model.preferences.exchangeRates.rate(for: currency))
+            }
+        }
     }
 
+    private func binding(for currency: Currency) -> Binding<String> {
+        Binding { values[currency] ?? "" } set: { values[currency] = $0 }
+    }
+
+    private static func today() -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+}
+
+enum UsageFormat {
     static func plain(_ value: Double) -> String {
         var text = String(format: "%.4f", value)
         while text.hasSuffix("0") { text.removeLast() }

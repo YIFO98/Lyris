@@ -34,6 +34,7 @@ final class UsageTracker {
             model: model,
             usage: usage,
             price: preferences.price(for: model),
+            rates: preferences.exchangeRates,
             kind: kind
         )
         ledger.save(to: url)
