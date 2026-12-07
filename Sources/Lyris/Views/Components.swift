@@ -105,6 +105,18 @@ struct LikeButton: View {
 
 // MARK: Progress
 
+private struct RendersStaticallyKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True while drawing preview images, where AppKit views cannot draw.
+    var rendersStatically: Bool {
+        get { self[RendersStaticallyKey.self] }
+        set { self[RendersStaticallyKey.self] = newValue }
+    }
+}
+
 /// Elapsed / total time with a bar. When interactive it can be dragged or
 /// clicked to seek; it grows and shows a knob under the pointer.
 struct PlaybackProgress: View {
@@ -115,6 +127,7 @@ struct PlaybackProgress: View {
 
     @State private var dragFraction: Double?
     @State private var hovering = false
+    @Environment(\.rendersStatically) private var rendersStatically
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: player.isPlaying ? 0.25 : 1)) { _ in
@@ -122,7 +135,9 @@ struct PlaybackProgress: View {
             let played = min(max(player.position() / duration, 0), 1)
             let fraction = dragFraction ?? played
             VStack(spacing: 4) {
-                if interactive {
+                if interactive && rendersStatically {
+                    ScrubTrack(fraction: fraction, tint: tint, active: false)
+                } else if interactive {
                     ScrubTrack(fraction: fraction, tint: tint, active: hovering || dragFraction != nil)
                         .overlay(
                             ScrubHitArea(

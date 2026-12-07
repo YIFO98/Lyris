@@ -15,7 +15,8 @@ struct IslandView: View {
 
     var body: some View {
         let metrics = metrics
-        let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics) } ?? .zero
+        let lyricWidth = model.preferences.islandFitsLyrics ? state.lyricWidth : nil
+        let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics, lyricWidth: lyricWidth) } ?? .zero
         let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics) } ?? .zero
         let size = state.isExpanded ? expanded : compact
         let ear: CGFloat = state.isExpanded ? 14 : 8
@@ -43,6 +44,7 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: state.isExpanded)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: model.preferences.islandSize)
+        .animation(.spring(response: 0.5, dampingFraction: 0.86), value: lyricWidth)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
     }
@@ -59,7 +61,7 @@ struct IslandView: View {
                     .frame(width: metrics.wingWidth)
             }
             .frame(height: notchHeight)
-            CompactLyricLines(model: model, metrics: metrics)
+            CompactLyricLines(model: model, metrics: metrics, state: state)
                 .padding(.horizontal, 16)
                 .frame(height: metrics.shelfHeight)
                 .padding(.bottom, 2)
@@ -122,21 +124,23 @@ struct IslandView: View {
 private struct CompactLyricLines: View {
     let model: AppModel
     let metrics: IslandMetrics
+    let state: IslandState
 
     var body: some View {
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             let duration = model.lineDuration(moment)
+            let primary = primary(moment)
+            let secondary = moment.current == nil ? "" : model.secondLine(moment)
             ZStack {
                 VStack(spacing: 2) {
                     MarqueeText(
-                        text: primary(moment),
+                        text: primary,
                         font: .system(size: metrics.primaryFontSize, weight: .semibold),
                         duration: duration,
                         sweep: model.sweep(moment)
                     )
                     .foregroundStyle(.white.opacity(moment.current == nil ? 0.7 : 1))
-                    let secondary = moment.current == nil ? "" : model.secondLine(moment)
                     if !secondary.isEmpty {
                         MarqueeText(
                             text: secondary,
@@ -151,6 +155,9 @@ private struct CompactLyricLines: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeOut(duration: 0.25), value: moment.index)
+            .onChange(of: TextWidth.islandLines(primary, secondary, metrics: metrics), initial: true) { _, width in
+                state.lyricWidth = width
+            }
         }
     }
 
@@ -212,5 +219,23 @@ extension Color {
         var alpha: CGFloat = 0
         color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         return Color(hue: hue, saturation: min(saturation, 0.6), brightness: max(brightness, 0.85))
+    }
+}
+
+/// Measures a line in the system font, the way SwiftUI draws it.
+enum TextWidth {
+    /// Width the island's two lines need on one line each, plus the side
+    /// padding, in steps of 8 points so the island does not twitch.
+    static func islandLines(_ primary: String, _ secondary: String, metrics: IslandMetrics) -> CGFloat {
+        let first = of(primary, size: metrics.primaryFontSize, weight: .semibold)
+        let second = of(secondary, size: metrics.secondaryFontSize, weight: .medium)
+        let width = max(first, second) + 32 + 6
+        return (width / 8).rounded(.up) * 8
+    }
+
+    static func of(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let font = NSFont.systemFont(ofSize: size, weight: weight)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 }

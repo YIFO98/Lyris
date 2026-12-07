@@ -11,6 +11,9 @@ final class IslandState {
     var isHovering = false
     /// Display the island is on. Drives notch geometry in the view.
     var display: DisplayDescriptor?
+    /// Width the current lyric lines need; the compact island narrows to
+    /// it when that setting is on.
+    var lyricWidth: CGFloat?
 }
 
 /// Shared with the card and the desktop lyrics.
@@ -257,7 +260,12 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     func pointerMoved(to location: NSPoint) {
         guard style == .island, let display else { return }
         let metrics = model.preferences.islandSize.metrics
-        let area = IslandLayout.islandRect(on: display, metrics: metrics, expanded: island.isExpanded)
+        let area = IslandLayout.islandRect(
+            on: display,
+            metrics: metrics,
+            expanded: island.isExpanded,
+            lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil
+        )
             .insetBy(dx: -4, dy: -4)
         let inside = area.contains(location)
         // Clicks pass through the transparent parts of the panel.

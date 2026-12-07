@@ -186,12 +186,22 @@ public enum IslandLayout {
         )
     }
 
-    public static func compactSize(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGSize {
+    /// Narrowest wing: still room for the cover and the level bars.
+    public static let minimumWingWidth: CGFloat = 36
+
+    /// - Parameter lyricWidth: width the current lines need, padding
+    ///   included. The island then narrows to fit short lines, from the
+    ///   full size down to the camera housing plus two narrow wings. nil
+    ///   keeps the full size.
+    public static func compactSize(on display: DisplayDescriptor, metrics: IslandMetrics, lyricWidth: CGFloat? = nil) -> CGSize {
         let notch = notchSize(on: display)
-        return CGSize(
-            width: notch.width + metrics.wingWidth * 2,
-            height: notch.height + metrics.shelfHeight
-        )
+        let full = notch.width + metrics.wingWidth * 2
+        var width = full
+        if let lyricWidth {
+            let narrowest = notch.width + min(metrics.wingWidth, minimumWingWidth) * 2
+            width = min(full, max(narrowest, lyricWidth.rounded(.up)))
+        }
+        return CGSize(width: width, height: notch.height + metrics.shelfHeight)
     }
 
     public static func expandedSize(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGSize {
@@ -221,8 +231,10 @@ public enum IslandLayout {
     }
 
     /// Screen area covered by the island in the given state.
-    public static func islandRect(on display: DisplayDescriptor, metrics: IslandMetrics, expanded: Bool) -> CGRect {
-        let size = expanded ? expandedSize(on: display, metrics: metrics) : compactSize(on: display, metrics: metrics)
+    public static func islandRect(on display: DisplayDescriptor, metrics: IslandMetrics, expanded: Bool, lyricWidth: CGFloat? = nil) -> CGRect {
+        let size = expanded
+            ? expandedSize(on: display, metrics: metrics)
+            : compactSize(on: display, metrics: metrics, lyricWidth: lyricWidth)
         return CGRect(
             x: display.frame.midX - size.width / 2,
             y: topEdge(on: display) - size.height,

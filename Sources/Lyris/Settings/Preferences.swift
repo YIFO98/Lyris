@@ -158,6 +158,11 @@ final class Preferences {
         didSet { defaults.set(islandSize.rawValue, forKey: Keys.islandSize) }
     }
 
+    /// The collapsed island narrows to fit short lines.
+    var islandFitsLyrics: Bool {
+        didSet { defaults.set(islandFitsLyrics, forKey: Keys.islandFitsLyrics) }
+    }
+
     /// Desktop lyrics ignore the mouse so they never block clicks.
     var desktopLyricsLocked: Bool {
         didSet { defaults.set(desktopLyricsLocked, forKey: Keys.desktopLyricsLocked) }
@@ -181,6 +186,12 @@ final class Preferences {
     /// Show the translation line when the lyrics carry one.
     var showsTranslation: Bool {
         didSet { defaults.set(showsTranslation, forKey: Keys.showsTranslation) }
+    }
+
+    /// How strongly the cover gradient shows behind the menu-bar window;
+    /// 0 leaves the plain dark system look.
+    var popupBackdrop: Double {
+        didSet { defaults.set(popupBackdrop, forKey: Keys.popupBackdrop) }
     }
 
     /// Light the playing line up as it is sung, everywhere lyrics show.
@@ -321,6 +332,7 @@ final class Preferences {
             .flatMap(IslandTrigger.init(rawValue:)) ?? .hover
         islandSize = defaults.string(forKey: Keys.islandSize)
             .flatMap(IslandSize.init(rawValue:)) ?? .standard
+        islandFitsLyrics = defaults.object(forKey: Keys.islandFitsLyrics) as? Bool ?? true
         desktopLyricsLocked = defaults.object(forKey: Keys.desktopLyricsLocked) as? Bool
             ?? defaults.bool(forKey: Keys.legacyClickThrough)
         desktopLyricsWidth = defaults.object(forKey: Keys.desktopLyricsWidth) as? Double
@@ -330,6 +342,7 @@ final class Preferences {
         cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
+        popupBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
@@ -382,6 +395,7 @@ final class Preferences {
         static let showsOverFullScreenApps = "v2.showsOverFullScreenApps"
         static let islandTrigger = "v2.islandTrigger"
         static let islandSize = "v2.island.size"
+        static let islandFitsLyrics = "v2.island.fitsLyrics"
         static let desktopLyricsLocked = "v2.desktopLyrics.locked"
         static let desktopLyricsWidth = "v2.desktopLyrics.width"
         static let appearance = "v2.desktopLyrics.appearance"
@@ -389,6 +403,7 @@ final class Preferences {
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
         static let sweepLyrics = "v2.sweepLyrics"
+        static let popupBackdrop = "v2.popup.backdrop"
         static let translationEnabled = "v2.translation.enabled"
         static let translationTarget = "v2.translation.target"
         static let translationEngine = "v2.translation.engine"

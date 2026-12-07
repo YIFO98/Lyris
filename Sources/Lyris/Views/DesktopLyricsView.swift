@@ -120,7 +120,7 @@ struct DesktopLyricsContent: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor))
+        .background(LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork))
         .padding(8)
     }
 

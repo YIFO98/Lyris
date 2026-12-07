@@ -312,12 +312,13 @@ private struct DisplaySettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                Toggle("短句时收窄", isOn: $preferences.islandFitsLyrics)
             } header: {
                 Text("灵动岛")
             } footer: {
                 SettingsNote(
                     "收起时两行：歌词和翻译，长句会慢慢滚过去。",
-                    details: "没有翻译时第二行是下一句。没有刘海的屏幕上，灵动岛挂在菜单栏正中。"
+                    details: "没有翻译时第二行是下一句。打开「短句时收窄」后，句子短时灵动岛跟着变窄，长句恢复全宽。没有刘海的屏幕上，灵动岛挂在菜单栏正中。"
                 )
             }
 
@@ -331,7 +332,7 @@ private struct DisplaySettings: View {
                 LabeledContent("不透明度") {
                     PercentSlider(value: $preferences.cardAppearance.opacity, range: CardAppearance.opacityRange)
                 }
-                if preferences.cardAppearance.background != .solid {
+                if preferences.cardAppearance.background == .glass || preferences.cardAppearance.background == .frosted {
                     LabeledContent(preferences.cardAppearance.background == .glass ? "玻璃" : "磨砂程度") {
                         HStack(spacing: 8) {
                             Text("通透").font(.caption).foregroundStyle(.secondary)
@@ -341,13 +342,15 @@ private struct DisplaySettings: View {
                         }
                     }
                 }
-                Picker("色调", selection: $preferences.cardAppearance.tint) {
-                    ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
-                        Text(choice.title).tag(choice)
+                if preferences.cardAppearance.background != .artwork {
+                    Picker("色调", selection: $preferences.cardAppearance.tint) {
+                        ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                            Text(choice.title).tag(choice)
+                        }
                     }
-                }
-                if preferences.cardAppearance.tint == .custom {
-                    ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
+                    if preferences.cardAppearance.tint == .custom {
+                        ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
+                    }
                 }
                 HStack {
                     Button("放回右上角") { model.resetPlacements(for: .card) }
@@ -361,6 +364,16 @@ private struct DisplaySettings: View {
                     "卡片背景单独设置，跟桌面歌词互不影响。",
                     details: "为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 50%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。"
                 )
+            }
+
+            Section {
+                LabeledContent("封面背景") {
+                    PercentSlider(value: $preferences.popupBackdrop, range: 0...1)
+                }
+            } header: {
+                Text("菜单栏弹窗")
+            } footer: {
+                SettingsNote("跟歌词窗一样用封面颜色做底；调到 0% 是系统原样的深色弹窗。")
             }
         }
         .formStyle(.grouped)
@@ -448,13 +461,15 @@ private struct DesktopLyricsSettings: View {
                             }
                         }
                     }
-                    Picker("色调", selection: $preferences.appearance.tint) {
-                        ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
-                            Text(choice.title).tag(choice)
+                    if appearance.background != .artwork {
+                        Picker("色调", selection: $preferences.appearance.tint) {
+                            ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                                Text(choice.title).tag(choice)
+                            }
                         }
-                    }
-                    if appearance.tint == .custom {
-                        ColorPicker("色调颜色", selection: colorBinding(\.tintColor), supportsOpacity: false)
+                        if appearance.tint == .custom {
+                            ColorPicker("色调颜色", selection: colorBinding(\.tintColor), supportsOpacity: false)
+                        }
                     }
                 }
             }

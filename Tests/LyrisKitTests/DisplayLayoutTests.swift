@@ -96,6 +96,24 @@ final class DisplayLayoutTests: XCTestCase {
         }
     }
 
+    func testCompactIslandNarrowsToFitShortLines() {
+        let metrics = IslandMetrics.standard
+        let full = 185 + metrics.wingWidth * 2
+        // A short line: down to the housing plus two narrow wings.
+        let short = IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 120)
+        XCTAssertEqual(short.width, 185 + IslandLayout.minimumWingWidth * 2)
+        // In between: exactly what the line needs, rounded up.
+        XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 290.2).width, 291)
+        // A long line keeps the full width and scrolls.
+        XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 900).width, full)
+        XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics).width, full)
+        // Still centered under the housing, and inside the panel.
+        let rect = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: false, lyricWidth: 120)
+        XCTAssertEqual(rect.midX, builtIn.frame.midX)
+        XCTAssertTrue(IslandLayout.panelFrame(on: builtIn, metrics: metrics).contains(rect))
+        XCTAssertEqual(short.height, 32 + metrics.shelfHeight)
+    }
+
     func testIslandOnExternalHangsFromTopEdgeWithMenuBarHeight() {
         let notch = IslandLayout.notchSize(on: external)
         XCTAssertEqual(notch.height, 25)

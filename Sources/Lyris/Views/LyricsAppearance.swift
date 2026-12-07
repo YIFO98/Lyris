@@ -4,6 +4,8 @@ import SwiftUI
 /// Look of the desktop lyrics.
 struct LyricsAppearance: Equatable, Codable {
     enum Background: String, Codable, CaseIterable, Identifiable {
+        /// Colors of the cover in a soft mesh, like the lyrics window.
+        case artwork
         /// Liquid Glass on macOS 26, frosted material before that.
         case glass
         case frosted
@@ -14,6 +16,7 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
+            case .artwork: "封面渐变"
             case .glass: "液态玻璃"
             case .frosted: "磨砂"
             case .solid: "纯色"
@@ -228,6 +231,8 @@ struct LyricsAppearance: Equatable, Codable {
             case .solid:
                 let fill = resolvedTint(artwork: artwork) ?? .black
                 return AnyShapeStyle(fill.isLight ? Color.black : Color.white)
+            case .artwork:
+                return AnyShapeStyle(Color.white)
             case .glass, .frosted:
                 return AnyShapeStyle(.primary)
             }
@@ -257,7 +262,7 @@ struct LyricsAppearance: Equatable, Codable {
         case .custom: return customTextColor.color.isLight
         case .automatic:
             switch background {
-            case .none: return true
+            case .none, .artwork: return true
             case .solid: return !(resolvedTint(artwork: artwork) ?? .black).isLight
             case .glass, .frosted: return colorScheme == .dark
             }
@@ -269,6 +274,7 @@ struct LyricsAppearance: Equatable, Codable {
 /// half opacity, so the card stays readable on any window.
 struct CardAppearance: Equatable, Codable {
     enum Background: String, Codable, CaseIterable, Identifiable {
+        case artwork
         case glass
         case frosted
         case solid
@@ -277,6 +283,7 @@ struct CardAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
+            case .artwork: "封面渐变"
             case .glass: "液态玻璃"
             case .frosted: "磨砂"
             case .solid: "纯色"
@@ -286,18 +293,26 @@ struct CardAppearance: Equatable, Codable {
 
     static let opacityRange: ClosedRange<Double> = 0.5...1
 
-    var background: Background = .glass
+    var background: Background = .artwork
     var frost: Double = 0.5
     var opacity: Double = 0.92
     var tint: LyricsAppearance.ColorChoice = .automatic
     var tintColor = RGBAColor(red: 0.12, green: 0.12, blue: 0.14)
+    /// 2 since round 5, when the cover gradient became the default.
+    var revision = 2
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = CardAppearance()
-        background = (try? container.decodeIfPresent(Background.self, forKey: .background)) ?? defaults.background
+        let revision = (try? container.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
+        // Round 5 testing asked for the lyrics-window look on the card; a
+        // card saved before that switches to it once.
+        background = revision < 2
+            ? defaults.background
+            : (try? container.decodeIfPresent(Background.self, forKey: .background)) ?? defaults.background
+        self.revision = defaults.revision
         frost = (try? container.decodeIfPresent(Double.self, forKey: .frost)) ?? defaults.frost
         opacity = (try? container.decodeIfPresent(Double.self, forKey: .opacity)) ?? defaults.opacity
         tint = (try? container.decodeIfPresent(LyricsAppearance.ColorChoice.self, forKey: .tint)) ?? defaults.tint
@@ -308,6 +323,7 @@ struct CardAppearance: Equatable, Codable {
     var lyrics: LyricsAppearance {
         var look = LyricsAppearance()
         switch background {
+        case .artwork: look.background = .artwork
         case .glass: look.background = .glass
         case .frosted: look.background = .frosted
         case .solid: look.background = .solid
@@ -364,12 +380,21 @@ struct LyricsBackground: View {
     let appearance: LyricsAppearance
     let cornerRadius: CGFloat
     var artworkTint: Color?
+    var artwork: Artwork?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let tint = appearance.resolvedTint(artwork: artworkTint)
         ZStack {
             switch appearance.background {
+            case .artwork:
+                // A thin material underneath keeps the lyrics readable when
+                // the gradient is turned see-through.
+                shape.fill(.ultraThinMaterial)
+                ArtworkBackdrop(artwork: artwork, shade: 0.14)
+                    .clipShape(shape)
+                    .opacity(appearance.backgroundOpacity)
+                shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
             case .glass:
                 glass(shape: shape, tint: tint)
             case .frosted:
@@ -381,7 +406,7 @@ struct LyricsBackground: View {
                 Color.clear
             }
         }
-        .opacity(appearance.background == .none ? 1 : appearance.backgroundOpacity)
+        .opacity(appearance.background == .none || appearance.background == .artwork ? 1 : appearance.backgroundOpacity)
         .allowsHitTesting(false)
     }
 

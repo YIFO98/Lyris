@@ -3,13 +3,15 @@ import LyrisKit
 import SwiftUI
 
 enum CardLayout {
-    static let size = CGSize(width: 340, height: 154)
-    static let cornerRadius: CGFloat = 22
+    /// Panel size; the card itself is 6 points smaller on each side.
+    static let size = CGSize(width: 332, height: 124)
+    static let cornerRadius: CGFloat = 20
 }
 
-/// A small now-playing card: cover, song, the current line and its
-/// translation. Controls replace the song name while the pointer is over it.
-/// Its background has its own settings, apart from the desktop lyrics.
+/// A compact now-playing card: the cover on the left; song, the current
+/// line, its translation and a seek bar beside it. Controls replace the
+/// song name while the pointer is over the card. Its background has its
+/// own settings, apart from the desktop lyrics.
 struct CardView: View {
     let model: AppModel
     let hover: HoverState
@@ -19,49 +21,59 @@ struct CardView: View {
         let artwork = model.artworkColor
         let text = appearance.textStyle(artwork: artwork)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                ArtworkView(artwork: model.player.artwork, size: 40, cornerRadius: 9)
+        HStack(alignment: .center, spacing: 12) {
+            ArtworkView(artwork: model.player.artwork, size: 64, cornerRadius: 12)
+                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            VStack(alignment: .leading, spacing: 3) {
                 ZStack(alignment: .leading) {
                     if hover.isHovering {
                         controls
                             .transition(.opacity)
                     } else {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(model.player.track?.title ?? "")
-                                .font(.system(size: 12.5, weight: .semibold))
-                            Text(model.player.track?.artist ?? "")
-                                .font(.system(size: 11))
-                                .opacity(0.65)
-                        }
-                        .lineLimit(1)
-                        .transition(.opacity)
+                        caption
+                            .transition(.opacity)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !hover.isHovering {
-                    LikeButton(model: model, size: 13)
-                        .buttonStyle(.plain)
-                }
+                .frame(height: 16)
+                CardLyricLines(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                PlaybackProgress(player: model.player, interactive: true, showsTimes: false, tint: appearance.background == .artwork ? .white : artwork ?? .white)
             }
-            CardLyricLines(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            PlaybackProgress(player: model.player, interactive: true, showsTimes: false, tint: artwork ?? .white)
         }
         .foregroundStyle(text)
-        .padding(14)
+        .padding(12)
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
-        .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork))
+        .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork, artwork: model.player.artwork))
+        .environment(\.colorScheme, appearance.background == .artwork ? .dark : colorScheme)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeOut(duration: 0.18), value: hover.isHovering)
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var caption: some View {
+        HStack(spacing: 6) {
+            Group {
+                if let track = model.player.track {
+                    Text(track.title).fontWeight(.semibold) + Text("  ·  " + track.artist)
+                } else {
+                    Text("Lyris")
+                }
+            }
+            .font(.system(size: 11))
+            .lineLimit(1)
+            .opacity(0.68)
+            Spacer(minLength: 0)
+            LikeButton(model: model, size: 11)
+        }
+    }
+
     private var controls: some View {
-        HStack(spacing: 14) {
-            TransportControls(player: model.player, size: 12, spacing: 14)
+        HStack(spacing: 12) {
+            TransportControls(player: model.player, size: 11, spacing: 13)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
-                LikeButton(model: model, size: 12)
+                LikeButton(model: model, size: 11)
                 Button {
                     model.openLyricsWindow()
                 } label: {
@@ -76,8 +88,8 @@ struct CardView: View {
                 .help("设置")
             }
             .labelStyle(.iconOnly)
-            .font(.system(size: 11.5, weight: .semibold))
-            .opacity(0.75)
+            .font(.system(size: 11, weight: .semibold))
+            .opacity(0.8)
             .buttonStyle(.plain)
         }
     }
@@ -92,15 +104,15 @@ private struct CardLyricLines: View {
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 3) {
                     SweepText.make(primary(moment), progress: model.sweep(moment))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .lineLimit(2)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.8)
                         .fixedSize(horizontal: false, vertical: true)
                     let secondary = moment.current == nil ? "" : model.secondLine(moment)
                     if !secondary.isEmpty {
                         Text(secondary)
-                            .font(.system(size: 12, weight: .medium))
-                            .opacity(0.65)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .opacity(0.68)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }

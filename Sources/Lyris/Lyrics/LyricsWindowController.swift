@@ -121,6 +121,8 @@ struct LyricsWindowView: View {
 /// which turned muddy grey on busy covers.
 struct ArtworkBackdrop: View {
     let artwork: Artwork?
+    /// Extra darkening for small surfaces with white text over light covers.
+    var shade: Double = 0
 
     var body: some View {
         let colors = Self.colors(for: artwork)
@@ -133,7 +135,7 @@ struct ArtworkBackdrop: View {
                     .opacity(0.2)
             }
             LinearGradient(
-                colors: [.black.opacity(0.08), .black.opacity(0.32)],
+                colors: [.black.opacity(0.08 + shade), .black.opacity(0.32 + shade)],
                 startPoint: .top,
                 endPoint: .bottom
             )

@@ -24,18 +24,26 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PlayerStatusView(model: model)
-            Divider()
+            HairLine()
             PresentationControls(model: model)
             HideAndImmersiveRow(model: model)
-            Divider()
+            HairLine()
             footer
         }
         .padding(16)
         .frame(width: 340)
+        .foregroundStyle(.white)
+        .tint(.white)
+        .background {
+            PopupBackdrop(artwork: model.player.artwork, strength: model.preferences.popupBackdrop)
+                .ignoresSafeArea()
+        }
+        .environment(\.colorScheme, .dark)
+        .focusEffectDisabled()
     }
 
     private var footer: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 14) {
             Button {
                 model.openLyricsWindow()
             } label: {
@@ -55,9 +63,88 @@ struct MenuBarView: View {
             }
             .keyboardShortcut("q", modifiers: .command)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(QuietButtonStyle())
         .labelStyle(.titleAndIcon)
         .font(.callout)
+    }
+}
+
+/// The lyrics-window gradient behind the menu-bar window. At lower
+/// strength the dark system material shows through.
+private struct PopupBackdrop: View {
+    let artwork: Artwork?
+    let strength: Double
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.25)
+            if strength > 0 {
+                ArtworkBackdrop(artwork: artwork, shade: 0.1)
+                    .opacity(strength)
+            }
+        }
+    }
+}
+
+private struct HairLine: View {
+    var body: some View {
+        Rectangle()
+            .fill(.white.opacity(0.12))
+            .frame(height: 0.5)
+    }
+}
+
+/// Text-and-icon button that brightens under the pointer.
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        QuietButton(configuration: configuration)
+    }
+
+    private struct QuietButton: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(.white.opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.6 : hovering ? 1 : 0.78))
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// Small capsule button in the lyrics look; `selected` fills it.
+struct ChipButtonStyle: ButtonStyle {
+    var selected = false
+    var fills = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Chip(configuration: configuration, selected: selected, fills: fills)
+    }
+
+    private struct Chip: View {
+        let configuration: Configuration
+        let selected: Bool
+        let fills: Bool
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let fill = selected ? 0.26 : configuration.isPressed ? 0.18 : hovering ? 0.14 : 0.08
+            configuration.label
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(maxWidth: fills ? .infinity : nil)
+                .background(Capsule().fill(.white.opacity(fill)))
+                .overlay(Capsule().strokeBorder(.white.opacity(selected ? 0.32 : 0.1), lineWidth: 0.5))
+                .foregroundStyle(.white.opacity(isEnabled ? (selected ? 1 : 0.82) : 0.35))
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: selected)
+        }
     }
 }
 
@@ -132,7 +219,7 @@ private struct NowPlayingSection: View {
                 }
             }
             MenuLyricPreview(model: model)
-            PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .accentColor)
+            PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .white)
             ZStack {
                 TransportControls(player: model.player, size: 16, spacing: 30)
                 HStack {
@@ -149,7 +236,7 @@ private struct MenuLyricPreview: View {
     let model: AppModel
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+        TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             VStack(alignment: .leading, spacing: 6) {
                 if moment.current != nil || moment.next != nil {
@@ -170,7 +257,11 @@ private struct MenuLyricPreview: View {
             .lineLimit(2)
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .padding(12)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                shape.fill(.white.opacity(0.08))
+                shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5)
+            }
             .animation(.easeOut(duration: 0.25), value: moment.index)
         }
     }
@@ -180,7 +271,10 @@ private struct MenuLyricPreview: View {
     @ViewBuilder
     private func line(_ line: LyricLine?, style: LineStyle) -> some View {
         if let line {
-            Text(line.isInterlude ? "♪" : line.text)
+            let sweep = style == .current && !line.isInterlude && model.preferences.sweepLyrics
+                ? model.sweep(model.moment())
+                : nil
+            SweepText.make(line.isInterlude ? "♪" : line.text, progress: sweep)
                 .font(style == .current ? .body.weight(.semibold) : .callout)
                 .foregroundStyle(style == .current ? .primary : .tertiary)
                 .id(line.id)
@@ -213,7 +307,7 @@ private struct PresentationControls: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(displays.count > 1 ? "每块屏幕上显示" : "屏幕上显示")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.6))
             if displays.count > 1 {
                 ForEach(displays, id: \.id) { display in
                     HStack {
@@ -222,53 +316,66 @@ private struct PresentationControls: View {
                                 .lineLimit(1)
                             Text(DisplayLabel.tags(for: display))
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.white.opacity(0.5))
                         }
                         Spacer(minLength: 8)
-                        Picker(display.name, selection: styleBinding(for: display)) {
-                            ForEach(OverlayStyle.allCases) { style in
-                                Text(style.title).tag(style)
-                            }
+                        StyleMenu(selection: model.style(for: display)) { style in
+                            model.setStyle(style, for: display)
                         }
-                        .labelsHidden()
-                        .fixedSize()
                     }
                     .font(.callout)
                 }
             } else {
-                Picker("屏幕上显示", selection: everywhereBinding) {
+                let current = displays.first.map { model.style(for: $0) } ?? preferences.defaultStyle
+                HStack(spacing: 6) {
                     ForEach(OverlayStyle.allCases) { style in
-                        Text(style.title).tag(style)
+                        Button(style.title) { model.setStyleEverywhere(style) }
+                            .buttonStyle(ChipButtonStyle(selected: style == current, fills: true))
+                            .accessibilityAddTraits(style == current ? .isSelected : [])
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
             }
             if preferences.desktopLyricsLocked {
                 Toggle("锁定桌面歌词（鼠标穿透）", isOn: $preferences.desktopLyricsLocked)
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                    .tint(Color(white: 0.6))
                     .font(.callout)
             }
         }
     }
+}
 
-    private func styleBinding(for display: DisplayDescriptor) -> Binding<OverlayStyle> {
-        Binding {
-            model.style(for: display)
-        } set: { style in
-            model.setStyle(style, for: display)
-        }
-    }
+/// A display's style as a capsule that opens a menu.
+private struct StyleMenu: View {
+    let selection: OverlayStyle
+    let onSelect: (OverlayStyle) -> Void
 
-    /// With one display, the picker sets the default so a display plugged
-    /// in later gets the same style.
-    private var everywhereBinding: Binding<OverlayStyle> {
-        Binding {
-            model.displays.displays.first.map { model.style(for: $0) } ?? model.preferences.defaultStyle
-        } set: { style in
-            model.setStyleEverywhere(style)
+    var body: some View {
+        Menu {
+            ForEach(OverlayStyle.allCases) { style in
+                Button {
+                    onSelect(style)
+                } label: {
+                    if style == selection {
+                        Label(style.title, systemImage: "checkmark")
+                    } else {
+                        Text(style.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(selection.title)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(0.7)
+            }
         }
+        .menuStyle(.button)
+        .buttonStyle(ChipButtonStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 }
 
@@ -280,11 +387,11 @@ private struct HideAndImmersiveRow: View {
         HStack(spacing: 8) {
             if let reason = model.hideReason {
                 Label(Self.text(for: reason), systemImage: "eye.slash")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Button("仍然显示") { model.showLyricsAnyway() }
-                    .controlSize(.small)
+                    .buttonStyle(ChipButtonStyle())
             } else {
                 Button {
                     model.lyricsHiddenManually = true
@@ -296,7 +403,7 @@ private struct HideAndImmersiveRow: View {
                 immersiveButton
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(QuietButtonStyle())
         .font(.callout)
     }
 
@@ -314,6 +421,7 @@ private struct HideAndImmersiveRow: View {
                 Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
             }
             .menuStyle(.button)
+            .buttonStyle(QuietButtonStyle())
             .menuIndicator(.hidden)
             .fixedSize()
             .help(hint(for: .immersive, fallback: "选一块屏幕铺满大字歌词"))
@@ -350,16 +458,16 @@ private struct Notice<Actions: View>: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 22))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.65))
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.headline)
                 Text(detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.65))
                     .fixedSize(horizontal: false, vertical: true)
                 actions
-                    .controlSize(.small)
+                    .buttonStyle(ChipButtonStyle())
             }
         }
     }

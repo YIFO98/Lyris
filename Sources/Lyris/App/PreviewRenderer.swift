@@ -55,6 +55,20 @@ enum PreviewRenderer {
         }
         model.preferences.islandSize = .standard
 
+        // A short line: the collapsed island narrows to fit it.
+        model.player.showPreview(track: track, position: 15, artwork: model.player.artwork)
+        for (name, display) in [("notch", notched), ("external", external)] {
+            let state = IslandState()
+            state.display = display
+            state.lyricWidth = TextWidth.islandLines("Hold on", "坚持住", metrics: .standard)
+            let frame = IslandLayout.panelFrame(on: display, metrics: .standard)
+            let view = IslandView(model: model, state: state)
+                .frame(width: frame.width, height: frame.height)
+                .background(menuBarBackdrop(height: IslandLayout.notchSize(on: display).height))
+            write(view, size: frame.size, to: folder.appendingPathComponent("island-\(name)-standard-fit.png"))
+        }
+        model.player.showPreview(track: track, position: 7, artwork: model.player.artwork)
+
         for hovering in [false, true] {
             let hover = HoverState()
             hover.isHovering = hovering
@@ -183,10 +197,26 @@ enum PreviewRenderer {
             .environment(\.colorScheme, .dark)
             write(view, size: screen, to: folder.appendingPathComponent("\(name).png"), scale: 1)
         }
+
+        renderPopup(to: folder)
+    }
+
+    /// The menu-bar window, with full and with no cover background.
+    static func renderPopup(to folder: URL) {
+        let model = AppModel.shared
+        let saved = model.preferences.popupBackdrop
+        for strength in [1.0, 0] {
+            model.preferences.popupBackdrop = strength
+            let view = MenuBarView(model: model)
+                .background(Color(white: 0.16))
+                .frame(maxHeight: .infinity, alignment: .top)
+            write(view, size: CGSize(width: 340, height: 480), to: folder.appendingPathComponent("popup-\(strength > 0 ? "artwork" : "plain").png"))
+        }
+        model.preferences.popupBackdrop = saved
     }
 
     private static func write<V: View>(_ view: V, size: CGSize, to url: URL, scale: CGFloat = 2) {
-        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height).environment(\.rendersStatically, true))
         renderer.scale = scale
         guard let image = renderer.nsImage,
               let tiff = image.tiffRepresentation,
