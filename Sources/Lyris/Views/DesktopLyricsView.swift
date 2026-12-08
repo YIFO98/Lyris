@@ -12,6 +12,7 @@ struct DesktopLyricsView: View {
 
     /// Shown for a few seconds after locking, so it is clear how to undo.
     @State private var showsLockNotice = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let appearance = model.preferences.appearance
@@ -64,6 +65,7 @@ struct DesktopLyricsView: View {
             .frame(maxWidth: .infinity, alignment: appearance.alignment == .center ? .center : .leading)
             .padding(.horizontal, 8)
             .padding(hover.queueAbove ? .top : .bottom, 8)
+            .environment(\.colorScheme, appearance.colorScheme(system: colorScheme))
             .transition(.opacity)
     }
 
@@ -346,6 +348,7 @@ struct DesktopLyricsContent: View {
                 }
         }
         .padding(8)
+        .environment(\.colorScheme, appearance.colorScheme(system: colorScheme))
     }
 
     private var horizontal: HorizontalAlignment {
@@ -356,7 +359,7 @@ struct DesktopLyricsContent: View {
         let style = appearance.textStyle(artwork: artworkColor)
         let primaryFont = LyricFont.font(family: fontName, size: appearance.primaryFontSize, weight: appearance.fontWeight.primary)
         let secondaryFont = LyricFont.font(family: fontName, size: appearance.secondaryFontSize, weight: appearance.fontWeight.secondary)
-        let textIsLight = appearance.textIsLight(artwork: artworkColor, colorScheme: colorScheme)
+        let textIsLight = appearance.textIsLight(artwork: artworkColor, colorScheme: appearance.colorScheme(system: colorScheme))
         return VStack(alignment: horizontal, spacing: 3) {
             if appearance.showsTrackInfo, !trackInfo.isEmpty {
                 Text(trackInfo)

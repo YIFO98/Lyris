@@ -649,6 +649,14 @@ private struct DisplaySettings: View {
                 }
                 if card.background != .artwork && card.background != .brand {
                     DisclosureGroup("更多调节", isExpanded: $showsMoreCard) {
+                        if cardUsesLevel {
+                            Picker("玻璃深浅", selection: $preferences.cardAppearance.shade) {
+                                ForEach(LyricsAppearance.Shade.allCases) { shade in
+                                    Text(shade.title).tag(shade)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
                         Picker("色调", selection: $preferences.cardAppearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                                 Text(choice.title).tag(choice)
@@ -799,6 +807,14 @@ private struct DesktopLyricsSettings: View {
                     LabeledContent("整体不透明度") {
                         PercentSlider(value: $preferences.appearance.overallOpacity, range: LyricsAppearance.overallOpacityRange)
                     }
+                    if appearance.usesLevelSlider {
+                        Picker("玻璃深浅", selection: $preferences.appearance.shade) {
+                            ForEach(LyricsAppearance.Shade.allCases) { shade in
+                                Text(shade.title).tag(shade)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
                     if appearance.background == .glass || appearance.background == .frosted || appearance.background == .solid {
                         Picker("色调", selection: $preferences.appearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
@@ -815,7 +831,7 @@ private struct DesktopLyricsSettings: View {
             } footer: {
                 SettingsNote(
                     "一根滑块管浓淡：左边通透的玻璃，右边实心磨砂。",
-                    details: "液态玻璃滑到最左几乎只剩一圈边光，往右玻璃越来越实，最后三成再加一层色调；用的是系统的常规玻璃，不用「透明」款，因为它在浅色页面上自带一层灰。磨砂往右材质变厚；封面渐变、刘海光和纯色管背景不透明度。「更多调节」里的整体不透明度连字带背景一起变淡，鼠标移上去恢复清晰，锁定（鼠标穿透）时一直变淡。"
+                    details: "液态玻璃滑到最左几乎只剩一圈边光，往右玻璃越来越实，最后三成再加一层色调；用的是系统的常规玻璃，不用「透明」款，因为它在浅色页面上自带一层灰。系统是深色模式时玻璃也是深色的，盖在白色网页上会显得灰；「更多调节」里把「玻璃深浅」改成浅色就好。磨砂往右材质变厚；封面渐变、刘海光和纯色管背景不透明度。「更多调节」里的整体不透明度连字带背景一起变淡，鼠标移上去恢复清晰，锁定（鼠标穿透）时一直变淡。"
                 )
             }
 

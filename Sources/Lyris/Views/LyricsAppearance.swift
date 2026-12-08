@@ -45,6 +45,25 @@ struct LyricsAppearance: Equatable, Codable {
         }
     }
 
+    /// Light or dark glass and frost. Following the system in dark mode
+    /// puts dark glass over light windows, which reads grey toward the
+    /// clear end; picking light keeps it white there.
+    enum Shade: String, Codable, CaseIterable, Identifiable {
+        case system
+        case light
+        case dark
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .system: "跟随系统"
+            case .light: "浅色"
+            case .dark: "深色"
+            }
+        }
+    }
+
     enum SecondLine: String, Codable, CaseIterable, Identifiable {
         /// The translation, or the next line when there is none.
         case translation
@@ -160,6 +179,7 @@ struct LyricsAppearance: Equatable, Codable {
     /// The whole bar, words included, for watching or working behind it.
     /// Full again while the pointer is over it.
     var overallOpacity: Double = 1
+    var shade: Shade = .system
     /// 2 since round 3, when the cover became off by default.
     var revision = 2
 
@@ -200,6 +220,7 @@ struct LyricsAppearance: Equatable, Codable {
             : (try? container.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? defaults.showsArtwork
         showsTrackInfo = (try? container.decodeIfPresent(Bool.self, forKey: .showsTrackInfo)) ?? defaults.showsTrackInfo
         overallOpacity = (try? container.decodeIfPresent(Double.self, forKey: .overallOpacity)) ?? defaults.overallOpacity
+        shade = (try? container.decodeIfPresent(Shade.self, forKey: .shade)) ?? defaults.shade
         self.revision = defaults.revision
     }
 
@@ -266,6 +287,17 @@ struct LyricsAppearance: Equatable, Codable {
     /// glass or frost level, or the background opacity.
     var usesLevelSlider: Bool { background == .glass || background == .frosted }
 
+    /// The color scheme the background and automatic text follow: the
+    /// chosen shade for glass and frost, the system's otherwise.
+    func colorScheme(system: ColorScheme) -> ColorScheme {
+        guard background == .glass || background == .frosted else { return system }
+        switch shade {
+        case .system: return system
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
     /// The choice with `automatic` worked out.
     var resolvedLegibility: Legibility {
         guard legibility == .automatic else { return legibility }
@@ -317,6 +349,7 @@ struct CardAppearance: Equatable, Codable {
     var opacity: Double = 0.92
     var tint: LyricsAppearance.ColorChoice = .automatic
     var tintColor = RGBAColor(red: 0.12, green: 0.12, blue: 0.14)
+    var shade: LyricsAppearance.Shade = .system
     /// 2 since round 5, when the cover gradient became the default.
     var revision = 2
 
@@ -336,6 +369,7 @@ struct CardAppearance: Equatable, Codable {
         opacity = (try? container.decodeIfPresent(Double.self, forKey: .opacity)) ?? defaults.opacity
         tint = (try? container.decodeIfPresent(LyricsAppearance.ColorChoice.self, forKey: .tint)) ?? defaults.tint
         tintColor = (try? container.decodeIfPresent(RGBAColor.self, forKey: .tintColor)) ?? defaults.tintColor
+        shade = (try? container.decodeIfPresent(LyricsAppearance.Shade.self, forKey: .shade)) ?? defaults.shade
     }
 
     /// The same settings in the form `LyricsBackground` draws.
@@ -352,6 +386,7 @@ struct CardAppearance: Equatable, Codable {
         look.backgroundOpacity = min(max(opacity, Self.opacityRange.lowerBound), Self.opacityRange.upperBound)
         look.tint = tint
         look.tintColor = tintColor
+        look.shade = shade
         return look
     }
 }
@@ -447,12 +482,16 @@ struct LyricsBackground: View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let level = GlassLevel(appearance.frost)
-            // Automatic tint: neutral, matching light or dark mode.
-            let color = tint ?? (colorScheme == .dark ? Color.black : Color.white)
+            let chosen = level.tintOpacity > 0 ? tint?.opacity(level.tintOpacity) : nil
             ZStack {
                 Color.clear
-                    .glassEffect(Glass.regular.tint(level.tintOpacity > 0 ? color.opacity(level.tintOpacity) : nil), in: shape)
+                    .glassEffect(Glass.regular.tint(chosen), in: shape)
                     .opacity(level.layerOpacity)
+                // Automatic: a plain white or black layer. A white glass
+                // tint comes out grey, which is what this slider avoids.
+                if tint == nil && level.tintOpacity > 0 {
+                    shape.fill((colorScheme == .dark ? Color.black : Color.white).opacity(level.tintOpacity))
+                }
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [

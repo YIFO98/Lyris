@@ -549,6 +549,21 @@ enum PreviewRenderer {
                 }
             }
         }
+        // Dark mode with the shade set to light: white glass again.
+        for level in [0.0, 0.25, 0.5] {
+            var look = LyricsAppearance()
+            look.background = .glass
+            look.frost = level
+            look.shade = .light
+            model.preferences.appearance = look
+            let size = CGSize(width: 600, height: look.desktopHeight)
+            let view = DesktopLyricsView(model: model, hover: HoverState())
+                .environment(\.switchOverlayStyle, { _ in })
+                .environment(\.colorScheme, .dark)
+                .frame(width: size.width, height: size.height)
+                .background(lightWindow)
+            screenCapture(view, size: size, dark: true, to: folder.appendingPathComponent("desktop-glass-dark-shade-light-\(Int(level * 100))-screen.png"))
+        }
         model.preferences.desktopFitsLyrics = savedFits
         glassProbe(to: folder)
     }

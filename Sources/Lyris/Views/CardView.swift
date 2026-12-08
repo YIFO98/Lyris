@@ -40,7 +40,7 @@ struct CardView: View {
             .frame(width: CardLayout.size.width - 12, height: CardLayout.queueHeight - 6)
             .background(LyricsBackground(appearance: appearance, cornerRadius: 16, artworkTint: artwork, artwork: model.player.artwork))
             .background(OuterShadow(cornerRadius: 16, opacity: 0.28, radius: 4, y: 2))
-            .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : colorScheme)
+            .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : appearance.colorScheme(system: colorScheme))
             .transition(.opacity)
     }
 
@@ -80,7 +80,7 @@ struct CardView: View {
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
         .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork, artwork: model.player.artwork))
         .background(OuterShadow(cornerRadius: CardLayout.cornerRadius, opacity: 0.28, radius: 4, y: 2))
-        .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : colorScheme)
+        .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : appearance.colorScheme(system: colorScheme))
         .overlay(alignment: .bottomTrailing) {
             VolumeFlash(model: model)
                 .padding(.trailing, 14)
