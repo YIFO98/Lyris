@@ -229,6 +229,11 @@ extension OverlayStyle: Identifiable {
         }
     }
 
+    /// Short enough for the four chips in the menu-bar window.
+    var chipTitle: String {
+        self == .desktopLyrics ? tr("桌面歌词", "Desktop") : title
+    }
+
     var detail: String {
         switch self {
         case .island: tr("挂在屏幕顶部正中，悬停或点击展开；有刘海自动黑顶溶彩，无刘海整块渐变", "Sits at the top center of the screen and expands on hover or click; black top with a notch, full gradient without one")

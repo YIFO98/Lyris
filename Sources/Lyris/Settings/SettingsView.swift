@@ -1525,15 +1525,29 @@ private struct TranslationSettings: View {
         }
     }
 
+    /// The language the download button offers a pack for: the current
+    /// song's, or English when nothing is playing. Nil when that is already
+    /// the target language, so nobody is offered "English → English".
+    private var languagePackSource: String? {
+        let target = model.preferences.translationTarget
+        let source = model.lyrics.lyricsLanguage ?? "en"
+        func base(_ code: String) -> String {
+            String(code.split(separator: "-").first ?? Substring(code)).lowercased()
+        }
+        if source.lowercased() == target.lowercased() { return nil }
+        if base(source) == base(target), base(source) != "zh" { return nil }
+        return source
+    }
+
     @ViewBuilder
     private var systemSection: some View {
         Section {
             if SystemTranslator.isSupported {
                 LabeledContent(tr("状态", "Status")) { Text(tr("可用，离线翻译，不花钱", "Available; translates offline at no cost")) }
                 #if canImport(Translation)
-                if #available(macOS 15.0, *) {
+                if #available(macOS 15.0, *), let source = languagePackSource {
                     TranslationDownloadButton(
-                        sourceLanguage: model.lyrics.lyricsLanguage ?? "en",
+                        sourceLanguage: source,
                         targetLanguage: model.preferences.translationTarget
                     )
                 }

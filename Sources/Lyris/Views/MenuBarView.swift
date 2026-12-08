@@ -60,7 +60,7 @@ struct MenuBarView: View {
             Button {
                 model.openLyricsWindow()
             } label: {
-                Label(tr("歌词窗口", "Lyrics window"), systemImage: "quote.bubble")
+                Label(tr("歌词窗口", "Lyrics"), systemImage: "quote.bubble")
             }
             Spacer()
             PopupStyleMenu(model: model)
@@ -80,6 +80,7 @@ struct MenuBarView: View {
         .buttonStyle(QuietButtonStyle())
         .labelStyle(.titleAndIcon)
         .font(.callout)
+        .lineLimit(1)
     }
 }
 
@@ -134,7 +135,7 @@ private struct PopupStyleMenu: View {
                 .pickerStyle(.inline)
             }
         } label: {
-            Label(tr("外观", "Appearance"), systemImage: "paintpalette")
+            Label(tr("外观", "Skin"), systemImage: "paintpalette")
         }
         .menuStyle(.button)
         .buttonStyle(QuietButtonStyle())
@@ -416,7 +417,7 @@ private struct PresentationControls: View {
                     Spacer(minLength: 2)
                     ForEach(OverlayStyle.allCases) { style in
                         let selected = shared == [style]
-                        Button(style.title) { model.setStyleEverywhere(style) }
+                        Button(style.chipTitle) { model.setStyleEverywhere(style) }
                             .buttonStyle(ChipButtonStyle(selected: selected))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                     }
@@ -441,7 +442,7 @@ private struct PresentationControls: View {
                 let current = displays.first.map { model.style(for: $0) } ?? preferences.defaultStyle
                 HStack(spacing: 4) {
                     ForEach(OverlayStyle.allCases) { style in
-                        Button(style.title) { model.setStyleEverywhere(style) }
+                        Button(style.chipTitle) { model.setStyleEverywhere(style) }
                             .buttonStyle(ChipButtonStyle(selected: style == current, fills: true))
                             .accessibilityAddTraits(style == current ? .isSelected : [])
                     }
@@ -491,10 +492,10 @@ private struct PresentationControls: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "lock.fill")
-                        Text(tr("桌面歌词已锁定，鼠标会穿透", "Desktop lyrics are locked; clicks pass through"))
+                        Text(tr("桌面歌词已锁定，鼠标会穿透", "Desktop lyrics are locked"))
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(tr("点这里解锁", "Click here to unlock"))
+                        Text(tr("点这里解锁", "Unlock"))
                             .fontWeight(.semibold)
                     }
                     .font(.callout)
