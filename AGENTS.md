@@ -11,6 +11,7 @@
 
 - `Sources/LyrisKit`：与界面无关的核心，只依赖 Foundation，必须能在 Linux 上编译和测试。新逻辑优先放这里并配测试。
 - `Sources/Lyris`：macOS 应用层，只做系统桥接、状态编排和视图。
+- 界面文案两种语言一起写：`tr("中文", "English")`（见 `LyrisKit/Localization/L10n.swift`），不用 `.strings` 资源。写进文件的名字（服务名、存档文件夹名、歌词来源）不跟界面语言变，显示时再用 `L10n.service` 转。
 - 选屏和摆放规则在 `LyrisKit/Display/DisplayLayout.swift`；改多屏行为先改这里的测试。
 
 ## 数据

@@ -1,6 +1,6 @@
 name: Release package
 
-# Builds the universal Lyris.app on GitHub's own macOS runner, checks it, and
+# Builds Lyris.app (Apple Silicon) on GitHub's own macOS runner, checks it, and
 # publishes it on GitHub Releases with the notes in docs/release-notes/<tag>.md.
 # A tag with a hyphen (v2.0.0-beta.1) becomes a pre-release.
 #
@@ -43,7 +43,7 @@ jobs:
           echo "Building $(git rev-parse --short HEAD) for $TAG"
           test -f "docs/release-notes/$TAG.md" || { echo "Missing docs/release-notes/$TAG.md" >&2; exit 1; }
 
-      - name: Build (Apple Silicon + Intel)
+      - name: Build (Apple Silicon)
         run: scripts/build-app.sh --zip
 
       - name: Check the package
@@ -52,8 +52,7 @@ jobs:
           BIN="$APP/Contents/MacOS/Lyris"
           echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           echo "Architectures: $(lipo -archs "$BIN")"
-          lipo -archs "$BIN" | grep -q x86_64
-          lipo -archs "$BIN" | grep -q arm64
+          test "$(lipo -archs "$BIN")" = "arm64"
           codesign -dv "$APP" 2>&1 | tee codesign.txt
           grep -q "Signature=adhoc" codesign.txt
           if grep -q "Authority=" codesign.txt; then echo "Signed with a personal identity" >&2; exit 1; fi

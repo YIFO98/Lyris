@@ -193,11 +193,11 @@ private struct CardLyricLines: View {
             return line.isInterlude ? "♪" : line.text
         }
         switch model.lyrics.state {
-        case .loading: return "正在找歌词…"
-        case .notFound: return "没有找到歌词"
+        case .loading: return tr("正在找歌词…", "Looking for lyrics…")
+        case .notFound: return tr("没有找到歌词", "No lyrics found")
         case .failed(let message): return message
-        case .loaded(let document) where document.kind == .instrumental: return "纯音乐，请欣赏"
-        case .loaded(let document) where document.kind == .unsynced: return "这份歌词没有时间轴"
+        case .loaded(let document) where document.kind == .instrumental: return tr("纯音乐，请欣赏", "Instrumental. Enjoy")
+        case .loaded(let document) where document.kind == .unsynced: return tr("这份歌词没有时间轴", "These lyrics have no timing")
         default: return "♪"
         }
     }

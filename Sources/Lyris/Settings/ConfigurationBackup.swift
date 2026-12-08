@@ -216,7 +216,7 @@ struct ConfigurationBackup: Codable {
                 prefs.islandSize = value
             }
             prefs.islandFitsLyrics = section.islandFitsLyrics
-            applied.append("外观与皮肤")
+            applied.append(tr("外观与皮肤", "Appearance and skins"))
         }
 
         if selection.displayAndControls, let section = displayAndControls {
@@ -249,7 +249,7 @@ struct ConfigurationBackup: Codable {
             prefs.sweepLyrics = section.sweepLyrics
             prefs.lyricOffset = min(max(section.lyricOffset, -5), 5)
             model.relayoutOverlays()
-            applied.append("屏幕布局与快捷键")
+            applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))
         }
 
         if selection.translation, let section = translation {
@@ -275,7 +275,7 @@ struct ConfigurationBackup: Codable {
             }
             prefs.exchangeRates = section.exchangeRates
             model.lyrics.translationSettingsChanged()
-            applied.append("翻译偏好与单价")
+            applied.append(tr("翻译偏好与单价", "Translation preferences and prices"))
         }
 
         if selection.credentials, let section = credentials {
@@ -288,7 +288,7 @@ struct ConfigurationBackup: Codable {
                 }
             }
             model.lyrics.translationSettingsChanged()
-            applied.append("API Key 与 Client ID")
+            applied.append(tr("API Key 与 Client ID", "API keys and Client ID"))
         }
 
         return applied
@@ -325,7 +325,7 @@ struct ConfigurationBackup: Codable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "America/Los_Angeles")
         formatter.dateFormat = "yyyy-MM-dd"
-        return "Lyris-配置-\(formatter.string(from: Date())).json"
+        return tr("Lyris-配置-\(formatter.string(from: Date())).json", "Lyris-config-\(formatter.string(from: Date())).json")
     }
 }
 
@@ -340,24 +340,24 @@ struct ConfigurationExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("导出 Lyris 配置")
+            Text(tr("导出 Lyris 配置", "Export Lyris Configuration"))
                 .font(.headline)
-            Text("选择要写入备份文件的模块，方便换电脑或调乱后随时恢复：")
+            Text(tr("选择要写入备份文件的模块，方便换电脑或调乱后随时恢复：", "Choose what goes into the backup file, so you can restore it on a new Mac or after things get messy:"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("外观与皮肤（桌面歌词、小卡片、灵动岛、弹窗与设置透明度、字体）", isOn: $selection.appearance)
-                Toggle("屏幕布局与快捷键（各屏样式、位置吸附、菜单栏歌词、快捷键）", isOn: $selection.displayAndControls)
-                Toggle("翻译偏好与单价（目标语言、翻译风格、按歌手归档、自定义单价）", isOn: $selection.translation)
+                Toggle(tr("外观与皮肤（桌面歌词、小卡片、灵动岛、弹窗与设置透明度、字体）", "Appearance and skins (Desktop lyrics, Card, Island, popup and settings opacity, fonts)"), isOn: $selection.appearance)
+                Toggle(tr("屏幕布局与快捷键（各屏样式、位置吸附、菜单栏歌词、快捷键）", "Display layout and shortcuts (style per display, positions and snapping, menu bar lyrics, shortcuts)"), isOn: $selection.displayAndControls)
+                Toggle(tr("翻译偏好与单价（目标语言、翻译风格、按歌手归档、自定义单价）", "Translation preferences and prices (target language, style, artist folders, custom prices)"), isOn: $selection.translation)
                 Divider()
-                Toggle("包含 API Key 与 Spotify Client ID（默认不勾选）", isOn: $selection.credentials)
+                Toggle(tr("包含 API Key 与 Spotify Client ID（默认不勾选）", "Include API keys and Spotify Client ID (off by default)"), isOn: $selection.credentials)
             }
             .font(.callout)
 
             if selection.credentials {
                 Label(
-                    "导出的 JSON 会明文包含钥匙串里的翻译 API Key 与 Spotify Client ID，仅限你本人迁移设备使用，请勿发给他人或上传公开仓库（Spotify 登录令牌不会导出）。",
+                    tr("导出的 JSON 会明文包含钥匙串里的翻译 API Key 与 Spotify Client ID，仅限你本人迁移设备使用，请勿发给他人或上传公开仓库（Spotify 登录令牌不会导出）。", "The exported JSON will contain your translation API keys from the Keychain and your Spotify Client ID in plain text. Use it only to move to another Mac of your own; do not send it to others or upload it to a public repository. (The Spotify sign-in token is never exported.)"),
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.caption)
@@ -366,9 +366,9 @@ struct ConfigurationExportSheet: View {
             }
 
             HStack {
-                Button("取消", role: .cancel) { dismiss() }
+                Button(tr("取消", "Cancel"), role: .cancel) { dismiss() }
                 Spacer()
-                Button("导出文件…") { saveToFile() }
+                Button(tr("导出文件…", "Export File…")) { saveToFile() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(selection.isEmpty)
             }
@@ -381,8 +381,8 @@ struct ConfigurationExportSheet: View {
     private func saveToFile() {
         let backup = ConfigurationBackup.capture(from: model, selection: selection)
         let panel = NSSavePanel()
-        panel.title = "导出 Lyris 配置文件"
-        panel.prompt = "导出"
+        panel.title = tr("导出 Lyris 配置文件", "Export Lyris Configuration File")
+        panel.prompt = tr("导出", "Export")
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = ConfigurationBackup.defaultFilename()
         panel.canCreateDirectories = true
@@ -395,10 +395,10 @@ struct ConfigurationExportSheet: View {
                 // Owner-only, like ~/.ssh: the file holds API keys in plain text.
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             }
-            onFinish("已导出配置到「\(url.lastPathComponent)」。")
+            onFinish(tr("已导出配置到「\(url.lastPathComponent)」。", "Configuration exported to “\(url.lastPathComponent)”."))
             dismiss()
         } catch {
-            onFinish("导出失败：\(error.localizedDescription)")
+            onFinish(tr("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)"))
             dismiss()
         }
     }
@@ -434,26 +434,26 @@ struct ConfigurationImportSheet: View, Identifiable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("导入配置：\(fileName)")
+            Text(tr("导入配置：\(fileName)", "Import configuration: \(fileName)"))
                 .font(.headline)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text("备份版本：Lyris \(backup.appVersion) · 勾选要覆盖到当前电脑的模块：")
+            Text(tr("备份版本：Lyris \(backup.appVersion) · 勾选要覆盖到当前电脑的模块：", "Backup from Lyris \(backup.appVersion) · tick what should replace the settings on this Mac:"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("外观与皮肤", isOn: $selection.appearance)
+                Toggle(tr("外观与皮肤", "Appearance and skins"), isOn: $selection.appearance)
                     .disabled(backup.appearance == nil)
-                Toggle("屏幕布局与快捷键", isOn: $selection.displayAndControls)
+                Toggle(tr("屏幕布局与快捷键", "Display layout and shortcuts"), isOn: $selection.displayAndControls)
                     .disabled(backup.displayAndControls == nil)
-                Toggle("翻译偏好与单价", isOn: $selection.translation)
+                Toggle(tr("翻译偏好与单价", "Translation preferences and prices"), isOn: $selection.translation)
                     .disabled(backup.translation == nil)
                 if !changedEndpoints.isEmpty, selection.translation {
-                    Toggle("同时改用备份里的翻译接口地址", isOn: $selection.endpoints)
+                    Toggle(tr("同时改用备份里的翻译接口地址", "Also switch to the translation API addresses in the backup"), isOn: $selection.endpoints)
                         .padding(.leading, 18)
                     Label(
-                        "备份会把接口改到：\(changedEndpoints.joined(separator: "，"))。之后这些服务的 API Key 会发到新地址，只在确认备份是你自己的时勾选。",
+                        tr("备份会把接口改到：\(changedEndpoints.joined(separator: "，"))。之后这些服务的 API Key 会发到新地址，只在确认备份是你自己的时勾选。", "The backup would change these addresses: \(changedEndpoints.joined(separator: ", ")). The API keys for those services would then be sent to the new addresses. Tick this only if the backup is your own."),
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
@@ -462,14 +462,14 @@ struct ConfigurationImportSheet: View, Identifiable {
                     .padding(.leading, 18)
                 }
                 Divider()
-                Toggle("API Key 与 Spotify Client ID\(backup.credentials == nil ? "（此备份未包含）" : "")", isOn: $selection.credentials)
+                Toggle(tr("API Key 与 Spotify Client ID\(backup.credentials == nil ? "（此备份未包含）" : "")", "API keys and Spotify Client ID\(backup.credentials == nil ? " (not in this backup)" : "")"), isOn: $selection.credentials)
                     .disabled(backup.credentials == nil)
             }
             .font(.callout)
 
             if selection.credentials, backup.credentials != nil {
                 Label(
-                    "将用备份中的非空 API Key 与 Client ID 更新本机钥匙串与设置。",
+                    tr("将用备份中的非空 API Key 与 Client ID 更新本机钥匙串与设置。", "Non-empty API keys and the Client ID from the backup will replace those in this Mac’s Keychain and settings."),
                     systemImage: "key.fill"
                 )
                 .font(.caption)
@@ -477,11 +477,11 @@ struct ConfigurationImportSheet: View, Identifiable {
             }
 
             HStack {
-                Button("取消", role: .cancel) { dismiss() }
+                Button(tr("取消", "Cancel"), role: .cancel) { dismiss() }
                 Spacer()
-                Button("立即应用") {
+                Button(tr("立即应用", "Apply Now")) {
                     let applied = backup.apply(to: model, selection: selection)
-                    let summary = applied.isEmpty ? "没有勾选要导入的模块。" : "已导入：\(applied.joined(separator: "、"))。"
+                    let summary = applied.isEmpty ? tr("没有勾选要导入的模块。", "Nothing was ticked to import.") : tr("已导入：\(applied.joined(separator: "、"))。", "Imported: \(applied.joined(separator: ", ")).")
                     onFinish(summary)
                     dismiss()
                 }

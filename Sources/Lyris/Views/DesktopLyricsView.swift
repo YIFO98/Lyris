@@ -24,7 +24,7 @@ struct DesktopLyricsView: View {
         }
         .overlay(alignment: .top) {
             if showsLockNotice && !hover.isHovering {
-                Text("已锁定，鼠标会穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 图标，都能解锁")
+                Text(tr("已锁定，鼠标会穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 图标，都能解锁", "Locked: clicks pass through. Hold ⌥ and move the pointer here, or click the Lyris icon in the menu bar, to unlock"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -149,7 +149,7 @@ struct DesktopLyricsView: View {
                     }
                 }
                 .padding(8)
-                .help("拖动可以移动；不想挡住鼠标就锁定")
+                .help(tr("拖动可以移动；不想挡住鼠标就锁定", "Drag to move. Lock it to keep it out of the pointer’s way"))
         }
     }
 
@@ -221,10 +221,10 @@ struct DesktopLyricsView: View {
                 Button {
                     model.preferences.desktopLyricsLocked.toggle()
                 } label: {
-                    Label(locked ? "解锁" : "锁定（鼠标穿透）", systemImage: locked ? "lock.open" : "lock")
+                    Label(locked ? tr("解锁", "Unlock") : tr("锁定（鼠标穿透）", "Lock (click-through)"), systemImage: locked ? "lock.open" : "lock")
                         .foregroundStyle(locked ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.primary))
                 }
-                .help(locked ? "解锁：可以拖动、点按" : "锁定：鼠标穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 都能解锁")
+                .help(locked ? tr("解锁：可以拖动、点按", "Unlock: drag and click again") : tr("锁定：鼠标穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 都能解锁", "Lock: clicks pass through. Hold ⌥ and move the pointer here, or click Lyris in the menu bar, to unlock"))
                 SettingsGearButton(model: model, surface: .desktopLyrics, size: 12)
             }
             .labelStyle(.iconOnly)

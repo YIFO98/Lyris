@@ -1,3 +1,4 @@
+import LyrisKit
 import SwiftUI
 
 /// Section footer: one short, left-aligned line. A longer explanation, when
@@ -37,11 +38,11 @@ struct InfoButton: View {
             isShowing.toggle()
         } label: {
             Image(systemName: "info.circle")
-                .accessibilityLabel("详细说明")
+                .accessibilityLabel(tr("详细说明", "More details"))
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .help("详细说明")
+        .help(tr("详细说明", "More details"))
         .popover(isPresented: $isShowing, arrowEdge: .bottom) {
             Text(text)
                 .font(.callout)

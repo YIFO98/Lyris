@@ -235,7 +235,7 @@ public struct CompatibleProvider: Equatable, Sendable {
 
     /// Any other compatible service; the user fills in address and model.
     public static let custom = CompatibleProvider(
-        name: "OpenAI 兼容接口",
+        name: tr("OpenAI 兼容接口", "OpenAI-compatible API"),
         baseURL: "https://api.openai.com/v1",
         defaultModel: "",
         jsonMode: .jsonObject,
@@ -279,9 +279,9 @@ public struct OpenAICompatibleTranslator: LyricsTranslator, LyricsExplainer {
 
     public func explain(_ request: ExplanationRequest) async throws -> Explanation {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
-        guard !model.isEmpty else { throw TranslationError.unavailable("请填写模型名称") }
+        guard !model.isEmpty else { throw TranslationError.unavailable(tr("请填写模型名称", "Enter a model name")) }
         guard let url = URL(string: baseURL + "/chat/completions") else {
-            throw TranslationError.unavailable("接口地址不正确")
+            throw TranslationError.unavailable(tr("接口地址不正确", "The API address is not valid"))
         }
         var body: [String: Any] = [
             "model": model,
@@ -333,9 +333,9 @@ public struct OpenAICompatibleTranslator: LyricsTranslator, LyricsExplainer {
 
     public func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
-        guard !model.isEmpty else { throw TranslationError.unavailable("请填写模型名称") }
+        guard !model.isEmpty else { throw TranslationError.unavailable(tr("请填写模型名称", "Enter a model name")) }
         guard let url = URL(string: baseURL + "/chat/completions") else {
-            throw TranslationError.unavailable("接口地址不正确")
+            throw TranslationError.unavailable(tr("接口地址不正确", "The API address is not valid"))
         }
         do {
             return try await send(request, to: url, relaxed: false)

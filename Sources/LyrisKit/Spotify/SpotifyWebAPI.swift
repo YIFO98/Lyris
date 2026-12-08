@@ -139,13 +139,13 @@ public enum SpotifyAuth {
     /// callback, for the sign-in error: "https", "空连接" or its method and
     /// path without the query.
     public static func describeRequest(_ data: Data) -> String {
-        guard let first = data.first else { return "空连接" }
+        guard let first = data.first else { return tr("空连接", "empty connection") }
         // A TLS ClientHello starts with 0x16: the browser tried https.
         if first == 0x16 { return "https" }
         let line = String(decoding: data.prefix(512), as: UTF8.self)
             .components(separatedBy: "\r\n").first ?? ""
         let parts = line.split(separator: " ")
-        guard parts.count >= 2 else { return "看不懂的请求" }
+        guard parts.count >= 2 else { return tr("看不懂的请求", "unreadable request") }
         let target = parts[1].split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
         return "\(parts[0]) \(target.prefix(80))"
     }

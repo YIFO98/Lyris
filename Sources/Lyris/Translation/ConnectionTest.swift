@@ -15,7 +15,7 @@ enum ConnectionTest {
     @MainActor
     static func run(engine: TranslationEngine, apiKey: String, preferences: Preferences) async -> Outcome {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return .failed("还没有填 API Key") }
+        guard !key.isEmpty else { return .failed(tr("还没有填 API Key", "No API key yet")) }
         let model = preferences.model(for: engine)
         let baseURL = preferences.baseURL(for: engine)
         let target = preferences.translationTarget

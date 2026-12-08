@@ -27,6 +27,26 @@ enum PreviewRenderer {
         model.player.showPreview(track: track, position: 7, artwork: sampleArtwork())
         model.lyrics.showPreview(document, for: track)
 
+        // `LYRIS_PREVIEW_SET=english` (with `LYRIS_LANGUAGE=en`): only the
+        // pages that are mostly text, saved with an "en-" prefix.
+        if ProcessInfo.processInfo.environment["LYRIS_PREVIEW_SET"] == "english" {
+            let scratch = folder.appendingPathComponent("en-scratch", isDirectory: true)
+            try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            renderPopup(to: scratch)
+            renderRound7(to: scratch)
+            renderSettings(to: scratch)
+            checkSettingsWindow(to: scratch)
+            let files = (try? FileManager.default.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.pathExtension == "png" {
+                let target = folder.appendingPathComponent("en-" + file.lastPathComponent)
+                try? FileManager.default.removeItem(at: target)
+                try? FileManager.default.moveItem(at: file, to: target)
+            }
+            try? FileManager.default.removeItem(at: scratch)
+            print("ENGLISH-PREVIEWS language=\(L10n.language.rawValue) files=\(files.count)")
+            return
+        }
+
         let notched = DisplayDescriptor(
             id: 1, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
             visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950), notch: CGSize(width: 185, height: 32),
@@ -281,6 +301,8 @@ enum PreviewRenderer {
             ("settings-window-display", "display", savedStyle),
             ("settings-window-desktop", "desktopLyrics", savedStyle),
             ("settings-window-lyrics", "lyrics", savedStyle),
+            ("settings-window-translation", "translation", savedStyle),
+            ("settings-window-controls", "controls", savedStyle),
             ("settings-window-brand", "general", .brand),
             ("settings-window-solid", "general", .solid),
         ]
