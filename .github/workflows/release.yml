@@ -1,0 +1,65 @@
+name: Release package
+
+# Builds the universal Lyris.app from a release tag on GitHub's own macOS
+# runner, checks it and attaches the zip and its SHA-256 to that release.
+# Create the release (a draft is fine) first, then push its tag, or run this
+# by hand with the tag name.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已有 Release 的标签，例如 v2.0.0-beta.1
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    name: Build and attach Lyris.zip
+    runs-on: macos-26
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build (Apple Silicon + Intel)
+        run: scripts/build-app.sh --zip
+
+      - name: Check the package
+        run: |
+          APP=.build/Lyris.app
+          BIN="$APP/Contents/MacOS/Lyris"
+          echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          echo "Architectures: $(lipo -archs "$BIN")"
+          lipo -archs "$BIN" | grep -q x86_64
+          lipo -archs "$BIN" | grep -q arm64
+          codesign -dv "$APP" 2>&1 | tee codesign.txt
+          grep -q "Signature=adhoc" codesign.txt
+          if grep -q "Authority=" codesign.txt; then echo "Signed with a personal identity" >&2; exit 1; fi
+          otool -l "$BIN" | grep -B3 "Translation.framework" | grep -q LC_LOAD_WEAK_DYLIB
+          # Only this runner's own build paths may appear in the binary.
+          strings -a "$BIN" | grep -oE "/Users/[A-Za-z0-9._-]+" | sort -u > users.txt || true
+          echo "Home folders in binary: $(tr '\n' ' ' < users.txt)"
+          if grep -vqx "/Users/runner" users.txt; then echo "Unexpected home folder in binary" >&2; exit 1; fi
+          echo "Addresses in binary:"
+          strings -a "$BIN" | grep -oE "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}" | sort -u || true
+          echo "Files in the package:"
+          zipinfo -1 .build/Lyris.zip
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAME="Lyris-${TAG#v}.zip"
+          cp .build/Lyris.zip "$NAME"
+          shasum -a 256 "$NAME" | tee "$NAME.sha256"
+          gh release upload "$TAG" "$NAME" "$NAME.sha256" --clobber --repo "$GITHUB_REPOSITORY"
