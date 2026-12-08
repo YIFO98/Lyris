@@ -6,6 +6,8 @@ enum CardLayout {
     /// Panel size; the card itself is 6 points smaller on each side.
     static let size = CGSize(width: 348, height: 134)
     static let cornerRadius: CGFloat = 20
+    /// Extra panel height while the queue list shows under the card.
+    static let queueHeight: CGFloat = 196
 }
 
 /// A compact now-playing card: the cover on the left; song, the current
@@ -17,11 +19,37 @@ struct CardView: View {
     let hover: HoverState
 
     var body: some View {
+        VStack(spacing: 6) {
+            if hover.showsQueue && hover.queueAbove { queuePanel }
+            card
+            if hover.showsQueue && !hover.queueAbove { queuePanel }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.18), value: hover.isHovering)
+    }
+
+    /// "队列" under the card (above it when the card sits low), on the same
+    /// background.
+    private var queuePanel: some View {
+        let appearance = model.preferences.cardAppearance.lyrics
+        let artwork = model.artworkColor
+        return UpNextList(model: model, rowHeight: 22, fontSize: 11.5)
+            .foregroundStyle(appearance.textStyle(artwork: artwork))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(width: CardLayout.size.width - 12, height: CardLayout.queueHeight - 6)
+            .background(LyricsBackground(appearance: appearance, cornerRadius: 16, artworkTint: artwork, artwork: model.player.artwork))
+            .background(OuterShadow(cornerRadius: 16, opacity: 0.28, radius: 4, y: 2))
+            .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : colorScheme)
+            .transition(.opacity)
+    }
+
+    private var card: some View {
         let appearance = model.preferences.cardAppearance.lyrics
         let artwork = model.artworkColor
         let text = appearance.textStyle(artwork: artwork)
 
-        HStack(alignment: .center, spacing: 12) {
+        return HStack(alignment: .center, spacing: 12) {
             ArtworkView(artwork: model.player.artwork, size: 64, cornerRadius: 12)
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
             VStack(alignment: .leading, spacing: 3) {
@@ -41,7 +69,9 @@ struct CardView: View {
                     player: model.player,
                     interactive: true,
                     showsTimes: true,
-                    tint: (appearance.background == .artwork || appearance.background == .brand) ? .white : artwork ?? .white
+                    tint: (appearance.background == .artwork || appearance.background == .brand) ? .white : artwork ?? .white,
+                    // Under the pointer the volume bar sits between the times.
+                    accessory: hover.isHovering ? AnyView(VolumeBar(model: model, width: 70, size: 10)) : nil
                 )
             }
         }
@@ -49,14 +79,13 @@ struct CardView: View {
         .padding(12)
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
         .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork, artwork: model.player.artwork))
+        .background(OuterShadow(cornerRadius: CardLayout.cornerRadius, opacity: 0.28, radius: 4, y: 2))
         .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : colorScheme)
         .overlay(alignment: .bottomTrailing) {
             VolumeFlash(model: model)
                 .padding(.trailing, 14)
                 .padding(.bottom, 10)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeOut(duration: 0.18), value: hover.isHovering)
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -86,18 +115,19 @@ struct CardView: View {
         }
     }
 
+    /// Spotify's order: shuffle, previous, play, next, repeat; then the
+    /// song (heart, playlists), the queue, the device and the style menu
+    /// (lyrics window, full screen, settings). The volume bar is in the
+    /// row of times below.
     private var controls: some View {
-        HStack(spacing: 12) {
-            TransportControls(player: model.player, size: 11, spacing: 13)
-            VolumeButton(model: model, size: 11)
-                .opacity(0.8)
+        HStack(spacing: 10) {
+            FullTransport(model: model, size: 11, spacing: 10)
             Spacer(minLength: 0)
-            // Three buttons, so the small card does not feel crowded; the
-            // lyrics window, full screen and settings are in the last one.
-            // Shuffle and repeat are in the menu bar and the lyrics window.
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 LikeButton(model: model, size: 11)
                 PlaylistMenu(model: model, size: 11)
+                QueueButton(isOn: Binding(get: { hover.showsQueue }, set: { hover.showsQueue = $0 }), size: 11)
+                DevicesMenu(model: model, size: 11)
                 StyleSwitchMenu(model: model, current: .card, size: 11)
             }
             .labelStyle(.iconOnly)

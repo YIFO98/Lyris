@@ -21,6 +21,11 @@ final class IslandState {
 @Observable
 final class HoverState {
     var isHovering = false
+    /// The queue list shows under (or above) the card or the bar.
+    var showsQueue = false
+    /// The panel grew upward for the queue because it sits low on the
+    /// screen; the list is then drawn above.
+    var queueAbove = false
 }
 
 /// Shows the chosen style on every connected display and keeps each one in
@@ -144,6 +149,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     private var isPeeking = false
     /// Scroll left over after whole volume points.
     private var scrollRemainder: CGFloat = 0
+    /// Height the panel has grown by for the queue list right now.
+    private var appliedQueueExtra: CGFloat = 0
+    private var snapTask: Task<Void, Never>?
 
     init(model: AppModel) {
         self.model = model
@@ -153,6 +161,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         // island never triggers a full re-layout.
         Task { @MainActor [weak self] in
             trackChanges { [weak self] in self?.applyIslandExpansion() }
+            trackChanges { [weak self] in self?.applyQueueExpansion() }
         }
     }
 
@@ -195,16 +204,17 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
                 defaultCenter: FloatingLayout.defaultCenter(for: newStyle)
             )
             panel.level = .floating
-            // Fitted desktop lyrics change shape every line, and a window
-            // shadow would keep the old shape; the bar draws its own.
-            panel.hasShadow = newStyle == .card
-                || (preferences.appearance.background != .none && !preferences.desktopFitsLyrics)
+            // The card and the bar draw their own shadow, outside their
+            // shape only: a window shadow shows through see-through glass
+            // and greys it, and fitted lyrics change shape every line.
+            panel.hasShadow = false
             panel.isMovable = !locked
             panel.isMovableByWindowBackground = !locked
             if !locked { isPeeking = false }
             panel.ignoresMouseEvents = locked && !isPeeking
             if locked && !isPeeking { hover.isHovering = false }
-            panel.setFrame(frame, display: true)
+            appliedQueueExtra = queueExtra(for: newStyle)
+            panel.setFrame(expanded(frame), display: true)
         case .hidden:
             close()
             return
@@ -215,9 +225,12 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     func close() {
         hoverTask?.cancel()
+        snapTask?.cancel()
         island.isExpanded = false
         island.isHovering = false
         hover.isHovering = false
+        hover.showsQueue = false
+        appliedQueueExtra = 0
         panel.orderOut(nil)
     }
 
@@ -234,6 +247,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     private func setContent(for newStyle: OverlayStyle) {
         guard newStyle != style else { return }
         style = newStyle
+        hover.showsQueue = false
         let root: AnyView
         let switcher: (OverlayStyle) -> Void = { [weak self] style in self?.switchStyle(to: style) }
         switch newStyle {
@@ -366,17 +380,94 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         Task { [weak self] in self?.pointerMoved(to: NSEvent.mouseLocation) }
     }
 
+    // MARK: Queue list
+
+    /// Extra height for the queue list under the card or the bar.
+    private func queueExtra(for style: OverlayStyle?) -> CGFloat {
+        guard hover.showsQueue else { return 0 }
+        switch style {
+        case .card: return CardLayout.queueHeight
+        case .desktopLyrics: return DesktopQueueLayout.height
+        default: return 0
+        }
+    }
+
+    /// The panel without the queue: what placements are stored from.
+    private func collapsed(_ frame: CGRect) -> CGRect {
+        guard appliedQueueExtra > 0 else { return frame }
+        var rect = frame
+        rect.size.height -= appliedQueueExtra
+        if !hover.queueAbove { rect.origin.y += appliedQueueExtra }
+        return rect
+    }
+
+    /// `frame` grown by the queue now applied: downward, or upward when
+    /// the panel sits in the lower half of the screen.
+    private func expanded(_ frame: CGRect) -> CGRect {
+        guard appliedQueueExtra > 0 else { return frame }
+        var rect = frame
+        rect.size.height += appliedQueueExtra
+        if !hover.queueAbove { rect.origin.y -= appliedQueueExtra }
+        return rect
+    }
+
+    private func applyQueueExpansion() {
+        let wanted = queueExtra(for: style)
+        guard wanted != appliedQueueExtra, let style, style == .card || style == .desktopLyrics, panel.isVisible else { return }
+        let base = collapsed(panel.frame)
+        if wanted > 0 {
+            let visible = panel.screen?.visibleFrame ?? display?.visibleFrame ?? base
+            hover.queueAbove = base.midY < visible.midY
+        }
+        appliedQueueExtra = wanted
+        isApplyingLayout = true
+        panel.setFrame(expanded(base), display: true)
+        isApplyingLayout = false
+    }
+
     // MARK: NSWindowDelegate
 
     func windowDidMove(_ notification: Notification) {
         rememberPlacement()
+        scheduleSnap()
     }
 
     private func rememberPlacement() {
         guard let style, style == .card || style == .desktopLyrics, !isApplyingLayout, let display else { return }
         let displays = model.displays.displays
-        let placement = FloatingLayout.placement(for: panel.frame, style: style, on: display)
+        let placement = FloatingLayout.placement(for: collapsed(panel.frame), style: style, on: display)
         model.preferences.placements = FloatingLayout.storing(placement, among: displays, in: model.preferences.placements)
+    }
+
+    // MARK: Snapping
+
+    /// Once a drag ends near an edge of the screen or its center line, the
+    /// panel slides the last few points into place.
+    private func scheduleSnap() {
+        guard model.preferences.snapsToEdges, !isApplyingLayout, style == .card || style == .desktopLyrics else { return }
+        snapTask?.cancel()
+        snapTask = Task { [weak self] in
+            // The drag is over when the button is up.
+            while NSEvent.pressedMouseButtons & 1 != 0 {
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                if Task.isCancelled { return }
+            }
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            guard !Task.isCancelled else { return }
+            self?.snap()
+        }
+    }
+
+    private func snap() {
+        guard let visible = panel.screen?.visibleFrame, panel.isVisible else { return }
+        let move = EdgeSnap.offset(for: panel.frame, in: visible)
+        guard move != .zero else { return }
+        let target = panel.frame.offsetBy(dx: move.width, dy: move.height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+        }
     }
 }
 

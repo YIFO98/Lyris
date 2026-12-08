@@ -231,9 +231,52 @@ final class AppModel {
         player.source == .spotify && spotify.isSignedIn
     }
 
+    // MARK: Up next
+
+    /// The lyrics window shows the queue in place of the cover.
+    var lyricsWindowShowsQueue = false
+
+    /// Spotify's queue (signed in) or the songs after this one in the
+    /// Music app's playlist.
+    var upNext: [UpNextItem] {
+        if let previewUpNext { return previewUpNext }
+        return player.source == .appleMusic ? player.upNext : spotify.queue.map(\.upNext)
+    }
+
+    /// Sample songs for the CI previews, which have no player to ask.
+    var previewUpNext: [UpNextItem]?
+
+    /// Why the list is empty, or a caveat about its order.
+    var upNextNote: String? {
+        if previewUpNext != nil { return nil }
+        if player.source == .appleMusic {
+            if player.isShuffling == true { return "随机播放中，实际顺序以「音乐」为准" }
+            return player.upNext.isEmpty ? "当前歌单后面没有歌了" : nil
+        }
+        if !spotify.isSignedIn { return "在「设置 › 通用」登录 Spotify 后能看队列" }
+        if spotify.playbackAccess == .needsSignIn { return "要在设置里重新登录 Spotify 一次才能看队列" }
+        if spotify.queue.isEmpty { return spotify.playerMessage ?? "队列是空的" }
+        return nil
+    }
+
+    func refreshUpNext() {
+        guard previewUpNext == nil else { return }
+        if player.source == .appleMusic {
+            player.refreshUpNext()
+        } else {
+            spotify.refreshPlaybackExtras(force: true)
+        }
+    }
+
+    func playUpNext(_ item: UpNextItem) {
+        guard player.source == .appleMusic, let index = item.playlistIndex else { return }
+        player.playPlaylistTrack(at: index)
+    }
+
     // MARK: Windows
 
-    func openLyricsWindow() {
+    func openLyricsWindow(showingQueue: Bool = false) {
+        if showingQueue { lyricsWindowShowsQueue = true }
         if lyricsWindow == nil {
             lyricsWindow = LyricsWindowController(model: self)
         }

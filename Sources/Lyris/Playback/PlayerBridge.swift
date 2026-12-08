@@ -22,6 +22,8 @@ enum PlayerCommand: Sendable {
     case setFavorite(Bool)
     /// Spotify only: starts a playlist or album URI in the local app.
     case playContext(String)
+    /// Music only: plays the track at this place in the playing playlist.
+    case playPlaylistTrack(Int)
 }
 
 /// Talks to Spotify or the Music app through their public AppleScript
@@ -97,7 +99,20 @@ struct PlayerBridge: Sendable {
         case .playContext(let uri):
             guard source == .spotify else { return }
             _ = try await run(commandScript("play track (item 1 of argv)"), arguments: [uri])
+        case .playPlaylistTrack(let index):
+            guard source == .appleMusic else { return }
+            _ = try await run(
+                commandScript("play track ((item 1 of argv) as integer) of current playlist"),
+                arguments: [String(index)]
+            )
         }
+    }
+
+    /// Music only: the songs after the playing one in its playlist, as
+    /// lines for `MusicUpNextOutput`. Empty when there is no playlist.
+    func readUpNext(limit: Int) async -> String {
+        guard source == .appleMusic else { return "" }
+        return (try? await run(Self.musicUpNextScript, arguments: [String(limit)])) ?? ""
     }
 
     /// Writes the playing song's cover to `path`. Music has no cover
@@ -207,6 +222,35 @@ struct PlayerBridge: Sendable {
                 set favoriteText to (favorited of t) as text
             end try
             return output & sep & favoriteText
+        end tell
+    end run
+    """
+
+    private static let musicUpNextScript = safeTextHandler + """
+
+    on run argv
+        if application id "\(PlayerSource.appleMusic.bundleIdentifier)" is not running then return ""
+        set maxCount to (item 1 of argv) as integer
+        tell application id "\(PlayerSource.appleMusic.bundleIdentifier)"
+            try
+                set pl to current playlist
+                set currentIndex to index of current track
+                set total to count of tracks of pl
+            on error
+                return ""
+            end try
+            set sep to ASCII character 31
+            set output to ""
+            set lastIndex to currentIndex + maxCount
+            if lastIndex > total then set lastIndex to total
+            if lastIndex is less than or equal to currentIndex then return ""
+            repeat with k from (currentIndex + 1) to lastIndex
+                try
+                    set t to track k of pl
+                    set output to output & my safeText(name of t) & sep & my safeText(artist of t) & sep & my safeText(duration of t) & sep & (k as text) & linefeed
+                end try
+            end repeat
+            return output
         end tell
     end run
     """

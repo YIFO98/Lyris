@@ -32,6 +32,9 @@ final class PlayerController {
     private(set) var repeatMode: RepeatMode?
     /// Apple Music's favorite flag for the playing song.
     private(set) var isFavorite: Bool?
+    /// Apple Music: the songs after this one in the playing playlist, read
+    /// when a queue list asks for them.
+    private(set) var upNext: [UpNextItem] = []
 
     var isPlaying: Bool { clock.isPlaying }
 
@@ -62,6 +65,7 @@ final class PlayerController {
     @ObservationIgnored private var pendingVolume: Int?
     @ObservationIgnored private var volumeBeforeMute: Int?
     @ObservationIgnored private var exportedArtworkPath: String?
+    @ObservationIgnored private var upNextTask: Task<Void, Never>?
 
     private var bridge: PlayerBridge { PlayerBridge(source: source) }
 
@@ -201,6 +205,27 @@ final class PlayerController {
     func playContext(_ uri: String) {
         guard source == .spotify else { return }
         send(.playContext(uri))
+    }
+
+    /// Reads the Music app's next songs; Spotify's queue comes from the
+    /// Web API instead.
+    func refreshUpNext() {
+        guard source == .appleMusic else {
+            upNext = []
+            return
+        }
+        upNextTask?.cancel()
+        let bridge = self.bridge
+        upNextTask = Task {
+            let output = await bridge.readUpNext(limit: 20)
+            guard !Task.isCancelled else { return }
+            upNext = MusicUpNextOutput.parse(output)
+        }
+    }
+
+    func playPlaylistTrack(at index: Int) {
+        guard source == .appleMusic else { return }
+        send(.playPlaylistTrack(index))
     }
 
     func open(_ source: PlayerSource) {

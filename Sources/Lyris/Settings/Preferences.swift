@@ -367,6 +367,12 @@ final class Preferences {
         didSet { defaults.set(scrollAdjustsVolume, forKey: Keys.scrollAdjustsVolume) }
     }
 
+    /// A dropped card or desktop lyrics bar settles against a nearby screen
+    /// edge or the center line.
+    var snapsToEdges: Bool {
+        didSet { defaults.set(snapsToEdges, forKey: Keys.snapsToEdges) }
+    }
+
     /// Client ID of the user's own Spotify app. Not a secret with PKCE.
     var spotifyClientID: String {
         didSet { defaults.set(spotifyClientID, forKey: Keys.spotifyClientID) }
@@ -451,6 +457,7 @@ final class Preferences {
         playerSource = defaults.string(forKey: Keys.playerSource)
             .flatMap(PlayerSourcePreference.init(rawValue:)) ?? .automatic
         scrollAdjustsVolume = defaults.object(forKey: Keys.scrollAdjustsVolume) as? Bool ?? true
+        snapsToEdges = defaults.object(forKey: Keys.snapsToEdges) as? Bool ?? true
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
             save(hotkeys, forKey: Keys.hotkeys)
@@ -524,6 +531,7 @@ final class Preferences {
         static let knownHotkeyActions = "v2.hotkeys.known"
         static let playerSource = "v2.player.source"
         static let scrollAdjustsVolume = "v2.volume.scroll"
+        static let snapsToEdges = "v2.overlay.snap"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

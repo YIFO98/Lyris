@@ -555,6 +555,8 @@ private enum StyleChoice: Hashable {
 private struct DisplaySettings: View {
     let model: AppModel
 
+    @State private var showsMoreCard = false
+
     var body: some View {
         @Bindable var preferences = model.preferences
         let displays = model.displays.displays
@@ -637,29 +639,27 @@ private struct DisplaySettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                LabeledContent("不透明度") {
-                    PercentSlider(value: $preferences.cardAppearance.opacity, range: CardAppearance.opacityRange)
+                let card = preferences.cardAppearance
+                let cardUsesLevel = card.background == .glass || card.background == .frosted
+                LabeledContent("浓淡") {
+                    BackgroundLevelSlider(
+                        value: cardUsesLevel ? $preferences.cardAppearance.frost : $preferences.cardAppearance.opacity,
+                        range: cardUsesLevel ? 0...1 : CardAppearance.opacityRange
+                    )
                 }
-                if preferences.cardAppearance.background == .glass || preferences.cardAppearance.background == .frosted {
-                    LabeledContent(preferences.cardAppearance.background == .glass ? "玻璃" : "磨砂程度") {
-                        HStack(spacing: 8) {
-                            Text("通透").font(.caption).foregroundStyle(.secondary)
-                            Slider(value: $preferences.cardAppearance.frost, in: 0...1)
-                                .frame(width: 160)
-                            Text("磨砂").font(.caption).foregroundStyle(.secondary)
+                if card.background != .artwork && card.background != .brand {
+                    DisclosureGroup("更多调节", isExpanded: $showsMoreCard) {
+                        Picker("色调", selection: $preferences.cardAppearance.tint) {
+                            ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                                Text(choice.title).tag(choice)
+                            }
+                        }
+                        if card.tint == .custom {
+                            ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
                         }
                     }
                 }
-                if preferences.cardAppearance.background != .artwork && preferences.cardAppearance.background != .brand {
-                    Picker("色调", selection: $preferences.cardAppearance.tint) {
-                        ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
-                            Text(choice.title).tag(choice)
-                        }
-                    }
-                    if preferences.cardAppearance.tint == .custom {
-                        ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
-                    }
-                }
+                Toggle("拖动后松手，吸附到屏幕边缘或正中", isOn: $preferences.snapsToEdges)
                 HStack {
                     Button("放回右上角") { model.resetPlacements(for: .card) }
                     Button("恢复默认外观") { preferences.cardAppearance = CardAppearance() }
@@ -669,8 +669,8 @@ private struct DisplaySettings: View {
                 Text("小卡片")
             } footer: {
                 SettingsNote(
-                    "卡片背景单独设置，跟桌面歌词一样支持封面渐变、液态玻璃、磨砂、刘海光和纯色。",
-                    details: "为了在任何窗口上都看得清，卡片没有「无背景」，不透明度最低 35%。卡片可以拖到屏幕任意位置，每块屏幕各记各的。右键卡片可以在这块屏幕上隐藏它。"
+                    "一根滑块管浓淡：左边通透，右边实心。",
+                    details: "液态玻璃往右先加一层色调，过了中间换成更厚的系统玻璃；磨砂往右材质变厚；封面渐变、刘海光和纯色管背景不透明度，最低 35%，卡片在任何窗口上都看得清。卡片可以拖到屏幕任意位置，每块屏幕各记各的；吸附距离约 18 点，贴边时留 12 点空隙。右键卡片可以在这块屏幕上隐藏它。"
                 )
             }
 
@@ -761,6 +761,8 @@ enum DisplayLabel {
 private struct DesktopLyricsSettings: View {
     let model: AppModel
 
+    @State private var showsMore = false
+
     var body: some View {
         @Bindable var preferences = model.preferences
         let appearance = preferences.appearance
@@ -774,19 +776,6 @@ private struct DesktopLyricsSettings: View {
             }
 
             Section {
-                LabeledContent("整体不透明度") {
-                    PercentSlider(value: $preferences.appearance.overallOpacity, range: LyricsAppearance.overallOpacityRange)
-                }
-            } header: {
-                Text("整体")
-            } footer: {
-                SettingsNote(
-                    "连字带背景一起变淡，看视频或干活时不抢眼。",
-                    details: "鼠标移到歌词上时会恢复清晰，方便点按；锁定（鼠标穿透）时一直保持变淡。下面的「不透明度」只管背景。"
-                )
-            }
-
-            Section("背景") {
                 Picker("样式", selection: $preferences.appearance.background) {
                     ForEach(LyricsAppearance.Background.allCases) { background in
                         Text(background.title).tag(background)
@@ -799,20 +788,18 @@ private struct DesktopLyricsSettings: View {
                         .foregroundStyle(.secondary)
                 }
                 if appearance.background != .none {
-                    LabeledContent("不透明度") {
-                        PercentSlider(value: $preferences.appearance.backgroundOpacity, range: 0.1...1)
+                    LabeledContent("浓淡") {
+                        BackgroundLevelSlider(
+                            value: appearance.usesLevelSlider ? $preferences.appearance.frost : $preferences.appearance.backgroundOpacity,
+                            range: appearance.usesLevelSlider ? 0...1 : 0.1...1
+                        )
                     }
-                    if appearance.background == .glass || appearance.background == .frosted {
-                        LabeledContent(appearance.background == .glass ? "玻璃" : "磨砂程度") {
-                            HStack(spacing: 8) {
-                                Text("通透").font(.caption).foregroundStyle(.secondary)
-                                Slider(value: $preferences.appearance.frost, in: 0...1)
-                                    .frame(width: 160)
-                                Text("磨砂").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                }
+                DisclosureGroup("更多调节", isExpanded: $showsMore) {
+                    LabeledContent("整体不透明度") {
+                        PercentSlider(value: $preferences.appearance.overallOpacity, range: LyricsAppearance.overallOpacityRange)
                     }
-                    if appearance.background != .artwork && appearance.background != .brand {
+                    if appearance.background == .glass || appearance.background == .frosted || appearance.background == .solid {
                         Picker("色调", selection: $preferences.appearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                                 Text(choice.title).tag(choice)
@@ -823,6 +810,13 @@ private struct DesktopLyricsSettings: View {
                         }
                     }
                 }
+            } header: {
+                Text("背景")
+            } footer: {
+                SettingsNote(
+                    "一根滑块管浓淡：左边通透的玻璃，右边实心磨砂。",
+                    details: "液态玻璃滑到最左只剩一圈边光，往右先加一层色调，过了中间换成更厚的系统玻璃；磨砂往右材质变厚；封面渐变、刘海光和纯色管背景不透明度。「更多调节」里的整体不透明度连字带背景一起变淡，鼠标移上去恢复清晰，锁定（鼠标穿透）时一直变淡。"
+                )
             }
 
             Section {
@@ -885,6 +879,7 @@ private struct DesktopLyricsSettings: View {
                         .frame(width: 220)
                 }
                 Toggle("锁定位置，鼠标可以穿透", isOn: $preferences.desktopLyricsLocked)
+                Toggle("拖动后松手，吸附到屏幕边缘或正中", isOn: $preferences.snapsToEdges)
                 HStack {
                     Button("放回默认位置") { model.resetPlacements(for: .desktopLyrics) }
                     Button("恢复默认外观") { preferences.appearance = LyricsAppearance() }
@@ -930,6 +925,36 @@ private struct PercentSlider: View {
                 .monospacedDigit()
                 .frame(width: 48, alignment: .trailing)
         }
+    }
+}
+
+/// The one main slider for a background, after the transparency slider in
+/// System Settings: clear glass on the left, a solid plate on the right.
+/// The end icons jump to either end.
+private struct BackgroundLevelSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { value = range.lowerBound } label: {
+                Image(systemName: "rectangle.on.rectangle")
+            }
+            .help("最通透")
+            .accessibilityLabel("最通透")
+            Slider(value: $value, in: range)
+                .frame(width: 170)
+            Button { value = range.upperBound } label: {
+                Image(systemName: "rectangle.fill.on.rectangle.fill")
+            }
+            .help("最实心")
+            .accessibilityLabel("最实心")
+            Text("\(Int((value * 100).rounded()))%")
+                .monospacedDigit()
+                .frame(width: 40, alignment: .trailing)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
     }
 }
 

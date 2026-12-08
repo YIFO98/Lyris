@@ -249,6 +249,7 @@ enum PreviewRenderer {
 
         renderPopup(to: folder)
         renderRound7(to: folder)
+        renderRound8(to: folder)
         renderBrand(to: folder)
         renderSettings(to: folder)
         checkSettingsWindow(to: folder)
@@ -439,17 +440,6 @@ enum PreviewRenderer {
                 .background(wallpaper)
             write(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
-        // Glass below 90%: the glass itself fades, the words stay.
-        for percent in [90, 50, 20] {
-            var appearance = LyricsAppearance()
-            appearance.background = .glass
-            appearance.backgroundOpacity = Double(percent) / 100
-            model.preferences.appearance = appearance
-            let view = DesktopLyricsView(model: model, hover: HoverState())
-                .frame(width: size.width, height: size.height)
-                .background(wallpaper)
-            write(view, size: size, to: folder.appendingPathComponent("desktop-glass-\(percent).png"))
-        }
         model.preferences.appearance = savedAppearance
         model.preferences.desktopLyricsLocked = lockedBefore
 
@@ -472,6 +462,82 @@ enum PreviewRenderer {
             .frame(width: 340, height: 560, alignment: .top)
             .background(Color(white: 0.16))
         snapshot(popup, size: CGSize(width: 340, height: 560), to: folder.appendingPathComponent("popup-controls-window.png"))
+    }
+
+    /// Round 8: the Spotify-style control bars, the queue list on the card
+    /// and the desktop lyrics, and the one-slider glass levels. Menus and
+    /// sliders only draw in a real window, so these use `snapshot`; glass
+    /// itself is composited by the window server and still comes out flat.
+    static func renderRound8(to folder: URL) {
+        let model = AppModel.shared
+        let savedAppearance = model.preferences.appearance
+        let savedCard = model.preferences.cardAppearance
+        let lockedBefore = model.preferences.desktopLyricsLocked
+        model.preferences.desktopLyricsLocked = false
+        model.previewUpNext = [
+            UpNextItem(id: "p1", title: "Golden Hour Drive", artist: "Lyris Preview", duration: 214),
+            UpNextItem(id: "p2", title: "海边的风", artist: "示例歌手", duration: 247),
+            UpNextItem(id: "p3", title: "Paper Planes and Satellites", artist: "The Long Name Band", duration: 301),
+            UpNextItem(id: "p4", title: "Slow Morning", artist: "Lyris Preview", duration: 188),
+            UpNextItem(id: "p5", title: "夜航", artist: "示例歌手", duration: 262),
+            UpNextItem(id: "p6", title: "Last Train Home", artist: "Lyris Preview", duration: 233),
+            UpNextItem(id: "p7", title: "Afterglow", artist: "Lyris Preview", duration: 199),
+        ]
+        defer {
+            model.previewUpNext = nil
+            model.preferences.appearance = savedAppearance
+            model.preferences.cardAppearance = savedCard
+            model.preferences.desktopLyricsLocked = lockedBefore
+        }
+
+        // The card under the pointer: full transport, volume bar between
+        // the times, then like, playlist, queue, devices and styles.
+        for (name, showsQueue, above) in [("card-controls", false, false), ("card-queue-below", true, false), ("card-queue-above", true, true)] {
+            let hover = HoverState()
+            hover.isHovering = true
+            hover.showsQueue = showsQueue
+            hover.queueAbove = above
+            let size = CGSize(width: CardLayout.size.width, height: CardLayout.size.height + (showsQueue ? CardLayout.queueHeight : 0))
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+
+        // The desktop bar under the pointer, wide and at its narrowest,
+        // then with the queue open under it.
+        var appearance = LyricsAppearance()
+        appearance.background = .artwork
+        model.preferences.appearance = appearance
+        let barHeight = appearance.desktopHeight
+        for (name, width, showsQueue) in [("desktop-controls", 760.0, false), ("desktop-controls-narrow", 440.0, false), ("desktop-queue", 760.0, true)] {
+            let hover = HoverState()
+            hover.isHovering = true
+            hover.showsQueue = showsQueue
+            let size = CGSize(width: width, height: barHeight + (showsQueue ? DesktopQueueLayout.height : 0))
+            let view = DesktopLyricsView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+
+        // One slider for glass and frost, from clear to solid.
+        for background in [LyricsAppearance.Background.glass, .frosted] {
+            for level in [0.0, 0.35, 0.7, 1.0] {
+                var look = LyricsAppearance()
+                look.background = background
+                look.frost = level
+                model.preferences.appearance = look
+                let size = CGSize(width: LyricsAppearance.defaultWidth, height: look.desktopHeight)
+                let view = DesktopLyricsView(model: model, hover: HoverState())
+                    .environment(\.switchOverlayStyle, { _ in })
+                    .frame(width: size.width, height: size.height)
+                    .background(lightWindow)
+                snapshot(view, size: size, to: folder.appendingPathComponent("desktop-\(background.rawValue)-level-\(Int(level * 100)).png"))
+            }
+        }
     }
 
     private static func write<V: View>(_ view: V, size: CGSize, to url: URL, scale: CGFloat = 2) {

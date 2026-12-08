@@ -15,52 +15,11 @@ struct DesktopLyricsView: View {
 
     var body: some View {
         let appearance = model.preferences.appearance
-        TimelineView(model.lyricTimeline) { _ in
-            let moment = model.moment()
-            let primary = primary(moment)
-            let secondary = secondary(moment, appearance: appearance)
-            // Fitted to the line, the bar has no empty glass on either side;
-            // the panel stays full width and is clear around it.
-            let fit = model.preferences.desktopFitsLyrics
-                ? DesktopFit.width(
-                    primary: primary,
-                    secondary: secondary,
-                    trackInfo: trackInfo,
-                    fontName: model.preferences.lyricFontName,
-                    appearance: appearance,
-                    maximum: model.preferences.desktopLyricsWidth
-                )
-                : nil
-            DesktopLyricsContent(
-                appearance: appearance,
-                artwork: model.player.artwork,
-                artworkColor: model.artworkColor,
-                primary: primary,
-                secondary: secondary,
-                sweep: model.sweep(moment),
-                lineID: moment.index ?? -1,
-                isLyric: moment.current.map { !$0.isInterlude } ?? false,
-                castsShadow: fit != nil,
-                trackInfo: trackInfo,
-                fontName: model.preferences.lyricFontName
-            )
-            // Faded to stay out of the way; clear again under the pointer.
-            .opacity(hover.isHovering ? 1 : appearance.overallOpacity)
-            .animation(.easeOut(duration: 0.2), value: hover.isHovering)
-            .overlay(alignment: .bottom) {
-                VolumeFlash(model: model)
-                    .padding(.bottom, 2)
-            }
-            .background { grabArea(appearance) }
-            .overlay(alignment: .topTrailing) {
-                if hover.isHovering {
-                    controls
-                        .transition(.opacity)
-                }
-            }
-            .frame(width: fit)
-            .frame(maxWidth: .infinity, alignment: appearance.alignment == .center ? .center : .leading)
-            .animation(.spring(response: 0.45, dampingFraction: 0.88), value: fit)
+        VStack(spacing: 0) {
+            if hover.showsQueue && hover.queueAbove { queuePanel(appearance) }
+            lyricsBar(appearance)
+                .frame(height: appearance.desktopHeight)
+            if hover.showsQueue && !hover.queueAbove { queuePanel(appearance) }
         }
         .overlay(alignment: .top) {
             if showsLockNotice && !hover.isHovering {
@@ -88,6 +47,86 @@ struct DesktopLyricsView: View {
         }
     }
 
+    /// "队列" under the bar, or above it when the bar sits low.
+    private func queuePanel(_ appearance: LyricsAppearance) -> some View {
+        let width = min(model.preferences.desktopLyricsWidth, DesktopQueueLayout.maximumWidth)
+        return UpNextList(model: model, rowHeight: 24, fontSize: 12.5)
+            .foregroundStyle(appearance.background == .none ? AnyShapeStyle(Color.white) : appearance.textStyle(artwork: model.artworkColor))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(width: width - 16, height: DesktopQueueLayout.height - 8)
+            .background {
+                // With no background the list still needs one to be read.
+                let look = appearance.background == .none ? Self.queueFallback : appearance
+                LyricsBackground(appearance: look, cornerRadius: 18, artworkTint: model.artworkColor, artwork: model.player.artwork)
+                    .background(OuterShadow(cornerRadius: 18, opacity: 0.22, radius: 5, y: 2))
+            }
+            .frame(maxWidth: .infinity, alignment: appearance.alignment == .center ? .center : .leading)
+            .padding(.horizontal, 8)
+            .padding(hover.queueAbove ? .top : .bottom, 8)
+            .transition(.opacity)
+    }
+
+    private static var queueFallback: LyricsAppearance {
+        var look = LyricsAppearance()
+        look.background = .solid
+        look.backgroundOpacity = 0.82
+        return look
+    }
+
+    private func lyricsBar(_ appearance: LyricsAppearance) -> some View {
+        TimelineView(model.lyricTimeline) { _ in
+            let moment = model.moment()
+            let primary = primary(moment)
+            let secondary = secondary(moment, appearance: appearance)
+            // Fitted to the line, the bar has no empty glass on either side;
+            // the panel stays full width and is clear around it.
+            let fit = model.preferences.desktopFitsLyrics
+                ? DesktopFit.width(
+                    primary: primary,
+                    secondary: secondary,
+                    trackInfo: trackInfo,
+                    fontName: model.preferences.lyricFontName,
+                    appearance: appearance,
+                    maximum: model.preferences.desktopLyricsWidth
+                )
+                : nil
+            DesktopLyricsContent(
+                appearance: appearance,
+                artwork: model.player.artwork,
+                artworkColor: model.artworkColor,
+                primary: primary,
+                secondary: secondary,
+                sweep: model.sweep(moment),
+                lineID: moment.index ?? -1,
+                isLyric: moment.current.map { !$0.isInterlude } ?? false,
+                castsShadow: true,
+                trackInfo: trackInfo,
+                fontName: model.preferences.lyricFontName
+            )
+            // Faded to stay out of the way; clear again under the pointer.
+            .opacity(hover.isHovering ? 1 : appearance.overallOpacity)
+            .animation(.easeOut(duration: 0.2), value: hover.isHovering)
+            .overlay(alignment: .bottom) {
+                VolumeFlash(model: model)
+                    .padding(.bottom, 2)
+            }
+            .background { grabArea(appearance) }
+            .overlay(alignment: .topTrailing) {
+                if hover.isHovering {
+                    controls
+                        .transition(.opacity)
+                }
+            }
+            // Under the pointer a fitted bar widens so the whole control
+            // bar fits, up to the width set in settings.
+            .frame(width: hover.isHovering ? fit.map { max($0, min(Self.controlBarWidth, model.preferences.desktopLyricsWidth)) } : fit)
+            .frame(maxWidth: .infinity, alignment: appearance.alignment == .center ? .center : .leading)
+            .animation(.spring(response: 0.45, dampingFraction: 0.88), value: fit)
+            .animation(.spring(response: 0.4, dampingFraction: 0.9), value: hover.isHovering)
+        }
+    }
+
     /// With no background, clicks between the letters fall through to the
     /// window below, so the bar could hardly be grabbed. While unlocked an
     /// almost invisible layer covers the bar and catches them; on hover it
@@ -111,27 +150,52 @@ struct DesktopLyricsView: View {
         }
     }
 
-    /// Three groups with room between them: playback, the song (like and
-    /// playlists), and the bar itself (style, lock, lyrics window, look).
+    /// Like Spotify's player bar: shuffle, previous, play, next, repeat;
+    /// the volume bar; the song (heart, playlists), the queue, the device
+    /// and more playback; then the bar itself (style, lock, look). On a
+    /// narrow bar a shorter set shows instead.
     private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            controlBar(full: true)
+            controlBar(full: false)
+        }
+        .padding(.top, 10)
+        .padding(.horizontal, 18)
+    }
+
+    /// About what the full control bar needs.
+    static let controlBarWidth: CGFloat = 610
+
+    private func controlBar(full: Bool) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 14) {
-                TransportControls(player: model.player, size: 12, spacing: 16)
-                VolumeButton(model: model, size: 12)
+                if full {
+                    FullTransport(model: model, size: 12, spacing: 14)
+                } else {
+                    TransportControls(player: model.player, size: 12, spacing: 14)
+                    VolumeButton(model: model, size: 12)
+                }
+            }
+            .padding(.horizontal, 14)
+            if full && model.player.volume != nil {
+                Divider().frame(height: 16)
+                VolumeBar(model: model, width: 76, size: 12)
+                    .padding(.horizontal, 14)
+            }
+            Divider().frame(height: 16)
+            // The heart and playlists show only when they work (signed in
+            // to Spotify, or Apple Music); the rest always.
+            HStack(spacing: 14) {
+                if model.player.track != nil {
+                    LikeButton(model: model, size: 13)
+                    if full { PlaylistMenu(model: model, size: 12) }
+                }
+                QueueButton(isOn: Binding(get: { hover.showsQueue }, set: { hover.showsQueue = $0 }), size: 12)
+                if full { DevicesMenu(model: model, size: 12) }
+                PlaybackMenu(model: model, size: 12)
             }
             .padding(.horizontal, 14)
             Divider().frame(height: 16)
-            // The heart and playlists show only when they work (signed in
-            // to Spotify, or Apple Music); the play options always.
-            if model.player.track != nil {
-                HStack(spacing: 14) {
-                    LikeButton(model: model, size: 13)
-                    PlaylistMenu(model: model, size: 12)
-                    PlaybackMenu(model: model, size: 12)
-                }
-                .padding(.horizontal, 14)
-                Divider().frame(height: 16)
-            }
             HStack(spacing: 16) {
                 StyleSwitchMenu(model: model, current: .desktopLyrics, size: 12)
                 // Locked, the bar only shows while ⌥ is held over it.
@@ -157,8 +221,8 @@ struct DesktopLyricsView: View {
         .font(.system(size: 12, weight: .semibold))
         .padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .padding(.top, 10)
-        .padding(.trailing, 18)
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var trackInfo: String {
@@ -187,6 +251,12 @@ struct DesktopLyricsView: View {
 /// line each, the cover and the padding, at least wide enough for the hover
 /// bar and at most the width set in settings. In steps of 16 points so the
 /// bar does not twitch between similar lines.
+enum DesktopQueueLayout {
+    /// Extra panel height while the queue list shows.
+    static let height: CGFloat = 228
+    static let maximumWidth: CGFloat = 520
+}
+
 enum DesktopFit {
     static let minimumWidth: CGFloat = 360
 
@@ -236,8 +306,8 @@ struct DesktopLyricsContent: View {
     let sweep: Double?
     let lineID: Int
     var isLyric = true
-    /// Fitted to the line the panel has no window shadow (its shape keeps
-    /// changing), so the bar draws its own.
+    /// The bar draws its own shadow, outside its shape only (the panel has
+    /// none); the settings preview leaves it out.
     var castsShadow = false
     /// "Song · Artist" above the line, empty when off.
     var trackInfo = ""
@@ -267,10 +337,14 @@ struct DesktopLyricsContent: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
+        .background {
             LyricsBackground(appearance: appearance, cornerRadius: 24, artworkTint: artworkColor, artwork: artwork)
-                .shadow(color: .black.opacity(castsShadow && appearance.background != .none ? 0.22 : 0), radius: 5, y: 2)
-        )
+                .background {
+                    if castsShadow && appearance.background != .none {
+                        OuterShadow(cornerRadius: 24, opacity: 0.22, radius: 5, y: 2)
+                    }
+                }
+        }
         .padding(8)
     }
 

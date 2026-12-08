@@ -90,14 +90,22 @@ struct IslandView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                TransportControls(player: model.player, size: 14, spacing: 16)
-                VolumeButton(model: model, size: 13)
-                    .foregroundStyle(.secondary)
+                FullTransport(model: model, size: 14, spacing: 14)
                 Divider().frame(height: 22).overlay(Color.white.opacity(0.15))
                 HStack(spacing: 12) {
                     LikeButton(model: model, size: 13)
                     PlaylistMenu(model: model, size: 13)
-                    // Shuffle, repeat, devices, up next, playlists.
+                    // The island has no room for the list; the lyrics
+                    // window shows it in place of the cover.
+                    Button {
+                        model.openLyricsWindow(showingQueue: true)
+                    } label: {
+                        Label("在歌词窗口看队列", systemImage: "list.bullet")
+                    }
+                    .noKeyboardFocus()
+                    .help("在歌词窗口看队列")
+                    DevicesMenu(model: model, size: 13)
+                    // Devices, up next, playlists.
                     PlaybackMenu(model: model, size: 13)
                     // Lyrics window, full screen and settings are in here too.
                     StyleSwitchMenu(model: model, current: .island, size: 13)
@@ -109,7 +117,13 @@ struct IslandView: View {
             }
             ExpandedLyricLines(model: model)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            PlaybackProgress(player: model.player, interactive: true, showsTimes: true, tint: .white)
+            PlaybackProgress(
+                player: model.player,
+                interactive: true,
+                showsTimes: true,
+                tint: .white,
+                accessory: AnyView(VolumeBar(model: model, width: 110, size: 11, tint: .white))
+            )
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 14)

@@ -144,32 +144,6 @@ struct VolumeButton: View {
     }
 }
 
-/// Speaker icon and a slider, for the menu bar popover and the lyrics
-/// window where there is room.
-struct VolumeSlider: View {
-    let model: AppModel
-    var width: CGFloat = 110
-
-    var body: some View {
-        if let volume = model.player.volume {
-            HStack(spacing: 6) {
-                VolumeButton(model: model, size: 12)
-                Slider(
-                    value: Binding(
-                        get: { Double(model.player.volume ?? volume) },
-                        set: { model.player.setVolume(Int($0.rounded())) }
-                    ),
-                    in: 0...100
-                )
-                .controlSize(.mini)
-                .frame(width: width)
-                .noKeyboardFocus()
-                .help("音量 \(volume)%")
-            }
-        }
-    }
-}
-
 struct ShuffleButton: View {
     let model: AppModel
     var size: CGFloat = 12
@@ -611,6 +585,8 @@ struct PlaybackProgress: View {
     var interactive = true
     var showsTimes = true
     var tint: Color = .primary
+    /// Shown between the two times, such as the volume bar.
+    var accessory: AnyView?
 
     @State private var dragFraction: Double?
     @State private var hovering = false
@@ -649,11 +625,16 @@ struct PlaybackProgress: View {
                 if showsTimes {
                     HStack {
                         Text(TimeFormatter.string(fraction * duration))
+                            .opacity(0.6)
                         Spacer()
+                        if let accessory {
+                            accessory
+                            Spacer()
+                        }
                         Text("-" + TimeFormatter.string(max(0, duration - fraction * duration)))
+                            .opacity(0.6)
                     }
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .opacity(0.6)
                 }
             }
             .disabled(player.track == nil)
@@ -662,7 +643,7 @@ struct PlaybackProgress: View {
 }
 
 /// The drawn part of the seek bar.
-private struct ScrubTrack: View {
+struct ScrubTrack: View {
     let fraction: Double
     let tint: Color
     let active: Bool
@@ -696,7 +677,7 @@ private struct ScrubTrack: View {
 
 /// Mouse handling for the seek bar. It is a real AppKit view so a drag here
 /// seeks instead of moving a floating window that can be dragged around.
-private struct ScrubHitArea: NSViewRepresentable {
+struct ScrubHitArea: NSViewRepresentable {
     var onHover: (Bool) -> Void
     var onDrag: (Double) -> Void
     var onRelease: (Double) -> Void

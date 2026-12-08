@@ -141,7 +141,8 @@ struct LyricsAppearance: Equatable, Codable {
     static let overallOpacityRange: ClosedRange<Double> = 0.2...1
 
     var background: Background = .glass
-    /// 0 is clear glass or the thinnest material, 1 the thickest.
+    /// The one slider for glass and frosted: 0 is the clearest glass or
+    /// the thinnest material, 1 a solid plate (`GlassLevel`, `FrostLevel`).
     var frost: Double = 0.25
     var backgroundOpacity: Double = 0.9
     var tint: ColorChoice = .automatic
@@ -251,14 +252,18 @@ struct LyricsAppearance: Equatable, Codable {
     }
 
     var material: Material {
-        switch frost {
-        case ..<0.2: .ultraThinMaterial
-        case ..<0.4: .thinMaterial
-        case ..<0.6: .regularMaterial
-        case ..<0.8: .thickMaterial
+        switch FrostLevel(frost).materialStep {
+        case 0: .ultraThinMaterial
+        case 1: .thinMaterial
+        case 2: .regularMaterial
+        case 3: .thickMaterial
         default: .ultraThickMaterial
         }
     }
+
+    /// What the main slider in Settings moves for this background: the
+    /// glass or frost level, or the background opacity.
+    var usesLevelSlider: Bool { background == .glass || background == .frosted }
 
     /// The choice with `automatic` worked out.
     var resolvedLegibility: Legibility {
@@ -396,6 +401,8 @@ struct LyricsBackground: View {
     var artworkTint: Color?
     var artwork: Artwork?
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let tint = appearance.resolvedTint(artwork: artworkTint)
@@ -426,47 +433,32 @@ struct LyricsBackground: View {
                 Color.clear
             }
         }
-        .opacity(
-            appearance.background == .none
-                || appearance.background == .artwork
-                || appearance.background == .brand
-                || appearance.background == .glass
-                ? 1
-                : appearance.backgroundOpacity
-        )
+        .opacity(appearance.background == .solid ? appearance.backgroundOpacity : 1)
         .allowsHitTesting(false)
     }
 
+    /// One level from see-through to solid (`GlassLevel`): the clearest end
+    /// fades the glass itself, past the middle it turns into the frostier
+    /// glass with a tint building up. No white haze and no shadow under it,
+    /// which is what made the glass look grey over light windows.
     @ViewBuilder
-    /// Glass fades with the opacity slider below 90% (the default), so the
-    /// slider does something there too; at 90% and up it is full glass.
     private func glass(shape: RoundedRectangle, tint: Color?) -> some View {
-        glassLayer(shape: shape, tint: tint)
-            .opacity(min(1, appearance.backgroundOpacity / 0.9))
-    }
-
-    @ViewBuilder
-    private func glassLayer(shape: RoundedRectangle, tint: Color?) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            // Keep `.clear` across the lower/middle frost range so macOS Liquid
-            // Glass preserves crisp refraction; scale only the subtle tint with
-            // opacity instead of dimming the glass effect layer itself.
-            let base: Glass = appearance.frost < 0.55 ? .clear : .regular
-            let tintStrength = 0.28
+            let level = GlassLevel(appearance.frost)
+            let base: Glass = level.variant == .clear ? .clear : .regular
+            // Automatic tint: neutral, matching light or dark mode.
+            let color = tint ?? (colorScheme == .dark ? Color.black : Color.white)
             ZStack {
                 Color.clear
-                    .glassEffect(base.tint(tint?.opacity(tintStrength)), in: shape)
-                if appearance.frost > 0.15 {
-                    let mist = (appearance.frost - 0.15) * 0.14
-                    shape.fill(.white.opacity(mist))
-                }
+                    .glassEffect(base.tint(level.tintOpacity > 0 ? color.opacity(level.tintOpacity) : nil), in: shape)
+                    .opacity(level.layerOpacity)
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [
-                            .white.opacity(0.45),
-                            .white.opacity(0.14),
-                            .white.opacity(0.28),
+                            .white.opacity(level.rimOpacity * 1.6),
+                            .white.opacity(level.rimOpacity * 0.4),
+                            .white.opacity(level.rimOpacity),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -482,12 +474,17 @@ struct LyricsBackground: View {
         #endif
     }
 
+    /// The material gets thicker and the plate more solid along the slider.
     @ViewBuilder
     private func frosted(shape: RoundedRectangle, tint: Color?) -> some View {
-        shape.fill(appearance.material)
-        if let tint {
-            shape.fill(tint.opacity(0.3))
+        let level = FrostLevel(appearance.frost)
+        ZStack {
+            shape.fill(appearance.material)
+            if let tint {
+                shape.fill(tint.opacity(0.3))
+            }
         }
+        .opacity(level.opacity)
         shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
     }
 }

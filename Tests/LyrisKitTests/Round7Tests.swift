@@ -178,7 +178,7 @@ final class SpotifyPlayerTests: XCTestCase {
         client.route("GET /v1/me/player/queue", json: """
         {"currently_playing":{"uri":"spotify:track:now","name":"Now"},
          "queue":[
-          {"uri":"spotify:track:1","name":"一路向北","artists":[{"name":"周杰倫"}]},
+          {"uri":"spotify:track:1","name":"一路向北","duration_ms":295000,"artists":[{"name":"周杰倫"}]},
           {"uri":"spotify:episode:2","name":"第 12 期","show":{"name":"播客"}},
           {"uri":"spotify:track:3","name":"Duet","artists":[{"name":"A"},{"name":"B"}]}
         ]}
@@ -186,6 +186,8 @@ final class SpotifyPlayerTests: XCTestCase {
         let queue = try await SpotifyPlayer(client: client).queue(limit: 2, accessToken: "t")
         XCTAssertEqual(queue.map(\.title), ["一路向北", "第 12 期"])
         XCTAssertEqual(queue.map(\.artist), ["周杰倫", "播客"])
+        XCTAssertEqual(queue.map(\.duration), [295, nil])
+        XCTAssertEqual(queue[0].upNext, UpNextItem(id: "spotify:track:1", title: "一路向北", artist: "周杰倫", duration: 295))
     }
 
     func testRepeatShuffleAndPlayRequests() async throws {

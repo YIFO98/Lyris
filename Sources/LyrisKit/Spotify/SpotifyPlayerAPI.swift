@@ -42,12 +42,14 @@ public struct SpotifyQueueItem: Equatable, Hashable, Sendable, Identifiable {
     public var uri: String
     public var title: String
     public var artist: String
+    public var duration: TimeInterval?
     public var id: String { uri }
 
-    public init(uri: String, title: String, artist: String) {
+    public init(uri: String, title: String, artist: String, duration: TimeInterval? = nil) {
         self.uri = uri
         self.title = title
         self.artist = artist
+        self.duration = duration
     }
 }
 
@@ -111,7 +113,7 @@ public struct SpotifyPlayer: Sendable {
     }
 
     /// Up to `limit` items after the current one.
-    public func queue(limit: Int = 8, accessToken: String) async throws -> [SpotifyQueueItem] {
+    public func queue(limit: Int = 20, accessToken: String) async throws -> [SpotifyQueueItem] {
         let response = try await client.send(Self.request("GET", path: "me/player/queue", accessToken: accessToken))
         try SpotifyLibrary.checkStatus(response)
         return Array(try Self.parseQueue(response.data).prefix(limit))
@@ -218,7 +220,13 @@ public struct SpotifyPlayer: Sendable {
             let artists = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
             // Podcast episodes name their show instead of artists.
             let show = (item["show"] as? [String: Any])?["name"] as? String
-            return SpotifyQueueItem(uri: uri, title: name, artist: artists.isEmpty ? (show ?? "") : artists.joined(separator: ", "))
+            let milliseconds = (item["duration_ms"] as? NSNumber)?.doubleValue
+            return SpotifyQueueItem(
+                uri: uri,
+                title: name,
+                artist: artists.isEmpty ? (show ?? "") : artists.joined(separator: ", "),
+                duration: milliseconds.map { $0 / 1000 }
+            )
         }
     }
 }

@@ -295,7 +295,7 @@ private struct NowPlayingSection: View {
                 ShuffleButton(model: model, size: 12)
                 RepeatButton(model: model, size: 12)
                 Spacer()
-                VolumeSlider(model: model, width: 120)
+                VolumeBar(model: model, width: 110, size: 12, tint: .white)
                 PlaybackMenu(model: model, size: 13)
             }
             .foregroundStyle(.white.opacity(0.85))

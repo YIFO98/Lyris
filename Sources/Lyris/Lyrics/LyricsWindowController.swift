@@ -205,8 +205,21 @@ private struct NowPlayingColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Spacer(minLength: 0)
-            ArtworkView(artwork: model.player.artwork, size: 260, cornerRadius: 14)
-                .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+            // The queue takes the cover's place, like Spotify's mini player.
+            if model.lyricsWindowShowsQueue {
+                UpNextList(model: model, rowHeight: 26, fontSize: 13)
+                    .padding(14)
+                    .frame(width: 260, height: 260)
+                    .background {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(.black.opacity(0.28))
+                    }
+                    .transition(.opacity)
+            } else {
+                ArtworkView(artwork: model.player.artwork, size: 260, cornerRadius: 14)
+                    .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+                    .transition(.opacity)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.player.track?.title ?? "没有在播放")
                     .font(.title2.weight(.semibold))
@@ -239,7 +252,9 @@ private struct NowPlayingColumn: View {
                     ShuffleButton(model: model, size: 13)
                     RepeatButton(model: model, size: 13)
                     Spacer()
-                    VolumeSlider(model: model, width: 110)
+                    VolumeBar(model: model, width: 84, size: 12, tint: .white)
+                    QueueButton(isOn: Binding(get: { model.lyricsWindowShowsQueue }, set: { model.lyricsWindowShowsQueue = $0 }), size: 13)
+                    DevicesMenu(model: model, size: 13)
                     PlaybackMenu(model: model, size: 14)
                 }
                 .frame(width: 260)
@@ -249,6 +264,7 @@ private struct NowPlayingColumn: View {
                 .frame(width: 260, alignment: .leading)
         }
         .frame(maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.2), value: model.lyricsWindowShowsQueue)
     }
 }
 
