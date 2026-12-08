@@ -74,6 +74,10 @@ struct ConfigurationBackup: Codable {
         var translation = true
         /// Off by default so secrets are never exported by accident.
         var credentials = false
+        /// Custom translation endpoints in the backup. The import sheet turns
+        /// this off when the backup would point a provider somewhere new,
+        /// because the keychain API key is sent to that address.
+        var endpoints = true
 
         var isEmpty: Bool {
             !appearance && !displayAndControls && !translation && !credentials
@@ -258,7 +262,9 @@ struct ConfigurationBackup: Codable {
                 prefs.translationStyle = value
             }
             prefs.translationModels = section.translationModels
-            prefs.translationBaseURLs = section.translationBaseURLs
+            if selection.endpoints {
+                prefs.translationBaseURLs = section.translationBaseURLs
+            }
             prefs.translationTwoStage = section.translationTwoStage
             prefs.translationSkipsOtherChinese = section.translationSkipsOtherChinese
             prefs.translationNeverLanguages = section.translationNeverLanguages
@@ -286,6 +292,21 @@ struct ConfigurationBackup: Codable {
         }
 
         return applied
+    }
+
+    /// Providers whose address this backup would change to a new, non-empty
+    /// value, as "Name → host" lines. Resetting to the built-in address is
+    /// not listed: only a new address can carry an API key somewhere else.
+    @MainActor
+    func changedEndpoints(comparedWith prefs: Preferences) -> [String] {
+        guard let section = translation else { return [] }
+        return TranslationEngine.allCases.compactMap { engine in
+            let incoming = section.translationBaseURLs[engine.rawValue]?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !incoming.isEmpty, incoming != prefs.baseURL(for: engine) else { return nil }
+            let host = URL(string: incoming)?.host ?? incoming
+            return "\(engine.shortName) → \(host)"
+        }
     }
 
     func encodedData() throws -> Data {
@@ -370,6 +391,10 @@ struct ConfigurationExportSheet: View {
         do {
             let data = try backup.encodedData()
             try data.write(to: url, options: .atomic)
+            if backup.credentials != nil {
+                // Owner-only, like ~/.ssh: the file holds API keys in plain text.
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
             onFinish("已导出配置到「\(url.lastPathComponent)」。")
             dismiss()
         } catch {
@@ -388,17 +413,22 @@ struct ConfigurationImportSheet: View, Identifiable {
 
     @Environment(\.dismiss) private var dismiss
     @State private var selection: ConfigurationBackup.Selection
+    private let changedEndpoints: [String]
 
+    @MainActor
     init(model: AppModel, backup: ConfigurationBackup, fileName: String, onFinish: @escaping (String) -> Void) {
         self.model = model
         self.backup = backup
         self.fileName = fileName
         self.onFinish = onFinish
+        let changed = backup.changedEndpoints(comparedWith: model.preferences)
+        changedEndpoints = changed
         _selection = State(initialValue: ConfigurationBackup.Selection(
             appearance: backup.appearance != nil,
             displayAndControls: backup.displayAndControls != nil,
             translation: backup.translation != nil,
-            credentials: backup.credentials != nil
+            credentials: backup.credentials != nil,
+            endpoints: changed.isEmpty
         ))
     }
 
@@ -419,6 +449,18 @@ struct ConfigurationImportSheet: View, Identifiable {
                     .disabled(backup.displayAndControls == nil)
                 Toggle("翻译偏好与单价", isOn: $selection.translation)
                     .disabled(backup.translation == nil)
+                if !changedEndpoints.isEmpty, selection.translation {
+                    Toggle("同时改用备份里的翻译接口地址", isOn: $selection.endpoints)
+                        .padding(.leading, 18)
+                    Label(
+                        "备份会把接口改到：\(changedEndpoints.joined(separator: "，"))。之后这些服务的 API Key 会发到新地址，只在确认备份是你自己的时勾选。",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 18)
+                }
                 Divider()
                 Toggle("API Key 与 Spotify Client ID\(backup.credentials == nil ? "（此备份未包含）" : "")", isOn: $selection.credentials)
                     .disabled(backup.credentials == nil)

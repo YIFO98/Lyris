@@ -116,7 +116,7 @@ final class AppModel {
             Task {
                 await self.lyrics.store.setGroupTranslationsByArtist(groupByArtist)
                 if groupByArtist {
-                    _ = await self.lyrics.store.organizeTranslationsByArtist()
+                    _ = await self.lyrics.store.organizeTranslationsByArtist(looseFilesOnly: true)
                 }
             }
         }

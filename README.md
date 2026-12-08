@@ -1,39 +1,84 @@
+<p align="center"><img src="docs/images/icon.webp" alt="Lyris 图标，浅色和深色" width="560"></p>
+
 # Lyris
 
-常驻菜单栏的歌词，跟着 Spotify 或 Apple Music（「音乐」App），原生 macOS 应用（SwiftUI + AppKit）。
+常驻菜单栏的 macOS 歌词应用：跟着 Spotify 或 Apple Music（「音乐」App）逐句同步，外语歌自动翻成中文。原生 SwiftUI + AppKit，开源免费。
 
-- **灵动岛**：在带刘海的屏幕上贴着摄像头两侧显示封面和当前歌词，短句时自动收窄，悬停或点击展开播放控制。
-- **小卡片和桌面歌词**：可拖动的紧凑卡片（封面、歌词、翻译、可拖的进度条）或一条大号歌词条，位置按显示器分别记住；背景可选封面渐变、液态玻璃、磨砂、纯色。
-- **歌词窗口**：封面颜色做的渐变背景，整页歌词跟着播放滚动，点任意一句跳过去。
-- **唱到哪亮到哪**：正在唱的一句从左到右柔和亮起来。LRC 没有逐字时间，按这句大概要唱多久推进，句后长间奏不会拖慢。
-- **自动翻译**：外语歌词一加载就整首翻成简体中文，译文跟原句共用时间轴。可选 macOS 26 自带的离线翻译（免费），或填自己的 Claude / OpenAI 兼容 API Key；翻过的歌存在本地。中文歌（含繁体、粤语）默认不翻，也可以设哪些语言不翻、单独翻某一首。
-- **多显示器**：自动选屏（刘海屏 → 内建屏 → 有菜单栏的屏），也可以指定某一台；显示器插拔或重新排列后按同一规则重新摆放。
-- **翻译风格和解释**：API 翻译可选直译、意译、诗意押韵，各自存档；歌词窗里右键一句「解释这一句」，让同一个模型讲讲意思、俚语和梗，每句只付一次费。
-- **沉浸全屏**：选一块屏进系统全屏，大字歌词居中滚动；Esc 退出，空格暂停，鼠标不动几秒后控件和指针自动隐藏。
-- **播放来源和音量**：自动跟着正在放歌的那个 App（Spotify 或「音乐」），两个都在放时不来回跳，也可以固定一个。灵动岛、卡片、桌面歌词上有喇叭按钮（点一下静音），鼠标停在上面滚动滚轮调音量；菜单栏和歌词窗里有音量条、随机和循环。
+**[下载 2.0 测试版](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0-beta.1)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon 和 Intel 通用
+
+<p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
+
+## 亮点
+
+### 1. Spotify 和 Apple Music 都能用
+
+自动跟着正在放歌的那个 App，两个都在放时不来回跳，也可以固定一个。歌词、同步、翻译、播放暂停切歌、音量、随机和循环都不用登录。
+
+登录 Spotify 是可选的，登录后多出：一键收藏到「喜欢的歌曲」、加到自己的歌单；Premium 账号还能换播放设备、单曲循环，在「接下来播放」里点一首直接切过去（后台切歌，不会把 Spotify 弹到前面）。登录用你自己创建的 Client ID，按 Spotify 2026 年 2 月起的规定，创建它的账号需要 Premium。Apple Music 的「接下来播放」来自当前歌单，不用登录。
+
+<p align="center"><img src="docs/images/card-queue.webp" alt="小卡片：悬停出现控制条，展开接下来播放" width="420"></p>
+
+### 2. 五种形态，每块屏幕各选各的
+
+- **灵动岛**：刘海屏上顶部纯黑、接住摄像头，往下溶进封面渐变；外接屏上整块铺满。展开后有控制条和内嵌队列。
+- **小卡片和桌面歌词**：随手拖，松手吸附屏幕边缘和正中；悬停出现控制条、音量条和队列。背景可选封面渐变、液态玻璃（macOS 26 的真玻璃，浅色网页上不发灰）、磨砂或纯色，一根「浓淡」滑块调到顺眼，`↺` 一键复位。
+- **沉浸全屏**：大封面加双语大字，正在唱的一句从左到右亮起来。Esc 退出，空格暂停。
+- **菜单栏实时歌词**：顶部菜单栏直接滚动当前一句，可选双语滚动、优先译文或只显示原文，能限宽避开刘海。
+- **多屏独立**：每块屏幕单独选灵动岛、小卡片、桌面歌词或不显示；换形态默认只改当前这块屏。
+
+<p align="center"><img src="docs/images/island.webp" alt="刘海屏上的灵动岛" width="720"></p>
+<p align="center"><img src="docs/images/desktop-queue.webp" alt="桌面歌词：控制条和内嵌队列" width="760"></p>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/popup.webp" alt="菜单栏弹窗：播放控制、每块屏幕的形态、菜单栏歌词开关" width="340"></td>
+    <td width="50%" align="center"><img src="docs/images/glass.webp" alt="液态玻璃背景的桌面歌词，盖在浅色页面上" width="340"><br><sub>液态玻璃盖在浅色页面上，不发灰</sub><br><br><img src="docs/images/appearance-settings.webp" alt="外观设置：实时预览、浓淡滑块和一键复位" width="340"><br><sub>外观设置：实时预览，一根滑块，<code>↺</code> 复位</sub></td>
+  </tr>
+</table>
+
+### 3. AI 翻译和逐句解读，翻过的不再花钱
+
+- **引擎随你选**：macOS 26 自带的离线翻译（免费），或者填自己的 Claude、DeepSeek、通义千问、Gemini、任意 OpenAI 兼容接口的 Key。Key 存在系统钥匙串里。
+- **整首一次翻**：外语歌一加载就整首翻成简体中文，译文和原句共用时间轴，不会错位。中文歌（含繁体、粤语）默认不翻，也可以设哪些语言不翻。
+- **解释这一句**：歌词窗里右键一句，让同一个模型讲讲意思、俚语和梗。
+- **本地存档，不重复扣费**：翻过、解释过的都存在本机，按歌手分文件夹放，按歌词内容的指纹匹配。同一首歌在 Spotify 和 Apple Music 里时长差一两秒也认得出，再听 0 消耗。设置里能看每个模型翻了多少首、用了多少 token、大概花了多少钱，也能一键暂停付费翻译。
+
+<p align="center"><img src="docs/images/explain.webp" alt="逐句解读卡片，标着本地存档、0 消耗" width="620"></p>
+<p align="center"><img src="docs/images/translation-settings.webp" alt="翻译设置：引擎、哪些歌要翻、接口地址和模型" width="580"></p>
+
+### 4. 配置按模块导出导入
+
+「设置 › 通用」里可以把外观与皮肤、屏幕布局与快捷键、翻译偏好与单价分别勾选，导出成一个 JSON，换电脑或调乱了随时恢复。
+
+- API Key 和 Spotify Client ID **默认不导出**；手动勾上才会写进文件，文件权限设成只有你自己能读。Spotify 登录令牌从不导出。
+- 导入别人给的配置时，如果它会把翻译接口改到新的地址，Lyris 会列出新地址并默认不改，免得你的 Key 被发到别处。
+
+## 下载和第一次打开
+
+1. 到 [Releases](https://github.com/YIFO98/Lyris/releases) 下载最新的 `Lyris-….zip`，双击解压，把 `Lyris.app` 拖进「应用程序」文件夹。
+2. 第一次双击时 macOS 会说无法验证开发者（测试版没有经过 Apple 公证）。先点「完成」，再打开「系统设置 › 隐私与安全性」，往下滚到「安全性」，点「仍要打开」，输入登录密码。这个按钮在你尝试打开后一小时内有效，之后就能正常双击打开。（[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)）
+3. Lyris 不在程序坞里显示，打开后到屏幕右上角菜单栏找音符图标。
+4. 在 Spotify 或「音乐」里放一首歌，macOS 会问「Lyris 想要控制 Spotify」（或「音乐」），点「好」。点错了可以到「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面对应的开关。
+5. 可选：用 API 翻译时在「设置 › 翻译」填 Key；要收藏、歌单和队列时在「设置 › 通用」登录 Spotify，那里有拿 Client ID 的三步说明。
+
+测试版是临时签名（ad hoc）的，装了新版本后 macOS 可能会再问一次自动化权限，再点一次「好」即可。
+
+## 其他功能
+
+- **歌词窗口**：封面颜色做的渐变背景，整页歌词跟着播放滚动，点任意一句跳过去；可以导入、导出 LRC，手动校准时间。
+- **唱到哪亮到哪**：LRC 没有逐字时间，按这句大概要唱多久推进，句后长间奏不会拖慢。
 - **快捷键和自动隐藏**：全局快捷键（默认 ⌃⌥⌘ 加 L / S / ← / → / F）显示隐藏、收藏、校准、沉浸全屏；指定的应用（默认 OBS）运行时自动隐藏屏幕上的歌词；`lyris://hide` 等链接可以交给「快捷指令」按专注模式自动隐藏。
+- **选屏**：自动选屏（刘海屏 → 内建屏 → 有菜单栏的屏），显示器插拔或重新排列后按同一规则重新摆放。
 
-> 2.0 是从零重写的版本。Spotify 账号登录是可选的，用来一键收藏到「喜欢的歌曲」、把当前歌加到自己的歌单；Premium 账号还能单曲循环、换播放设备、看接下来播放、直接放歌单。歌词、同步、翻译、播放暂停切歌、音量、随机都不需要登录。用自己的 Client ID 登录时，创建它的 Spotify 账号需要 Premium（Spotify 2026 年 2 月起的规定）。
+## 从源码编译
 
-## 系统要求
-
-- macOS 14 或更新
-- Spotify 桌面版或「音乐」App（至少一个）
-- 编译需要 Xcode 16 以上，或对应版本的 Command Line Tools（Swift 6）
-
-## 安装和运行
-
-最简单：双击仓库根目录的 `启动 Lyris.command`，它会编译、装到「应用程序」并打开。
-
-或者在终端里：
+需要 Xcode 16 以上，或对应版本的 Command Line Tools（Swift 6）。双击仓库根目录的 `启动 Lyris.command`，或者在终端里：
 
 ```bash
 scripts/build-app.sh --install
 ```
 
-第一次运行时 macOS 会问「Lyris 想要控制 Spotify」（用 Apple Music 时是「音乐」），点「好」。点错了可以到「系统设置 › 隐私与安全性 › 自动化」里打开。
-
-钥匙串里有 Apple Development 证书时脚本会自动用它签名，这样重新编译后不用再授权一次；没有证书就用临时签名，每次重新编译后可能要再允许一次。
+钥匙串里有 Apple Development 证书时脚本会自动用它签名，重新编译后不用再授权；没有证书就用临时签名。
 
 ## 工作方式
 
@@ -45,7 +90,7 @@ scripts/build-app.sh --install
 - 解释一句：先读本地存档，没有才问模型，结果存在翻译存档旁的 `Explanations/`；暂停 API 时只读存档。用量统计里单独记次数。
 - 快捷键用系统公开的 `RegisterEventHotKey`，不需要辅助功能权限，也看不到其他按键。macOS 没有公开接口判断「是否正在录屏」，所以自动隐藏按指定应用是否在运行来判断。
 - 链接：`lyris://hide`、`lyris://show`、`lyris://toggle`、`lyris://immersive`、`lyris://like`。终端里 `open lyris://toggle` 也行。
-- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译存档（可以在设置里改到 iCloud 云盘），`usage.json` 是用量统计。文件名是「歌名 - 歌手 [语言·引擎·短哈希].json」，在访达里能直接认出是哪首；旧版的纯哈希文件照样读，读到时自动改成新名字。
+- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译存档，按歌手分文件夹（可以在设置里改到 iCloud 云盘），`usage.json` 是用量统计。文件名是「歌名 - 歌手 [语言·引擎·短哈希].json」，在访达里能直接认出是哪首；旧版的纯哈希文件照样读，读到时自动改成新名字。
 
 ## 代码结构
 
@@ -80,6 +125,7 @@ scripts/icon/        从母版生成 Lyris.icns
 swift test                      # 核心测试
 swift build                     # 编译（macOS 上包含应用）
 scripts/build-app.sh            # 打包到 .build/Lyris.app
+scripts/build-app.sh --zip      # 另外打一个 Apple Silicon + Intel 通用的 .build/Lyris.zip
 python3 scripts/icon/make-icns.py  # 改了图标母版后重新生成 Lyris.icns（要 Node、Playwright 和 Pillow）
 ```
 
@@ -91,8 +137,9 @@ python3 scripts/icon/make-icns.py  # 改了图标母版后重新生成 Lyris.icn
 - [x] 翻译风格、解释一句、沉浸全屏、全局快捷键、自动隐藏
 - [x] 唱到哪亮到哪、封面渐变卡片和菜单栏弹窗、紧凑卡片、灵动岛短句收窄、可读的存档文件名、多币种用量
 - [x] Spotify 加到歌单、翻译语言规则、形态直接互切、弹窗和设置界面新外观
-- [ ] Apple Music（谁在放跟谁）
+- [x] Apple Music（谁在放跟谁）
 - [ ] 每首歌单独的时间校准
 - [ ] macOS 15 上的系统翻译
 - [x] 新图标「刘海里的光」和菜单栏图标，名字保留 Lyris
+- [x] 菜单栏实时歌词、灵动岛内嵌队列、Spotify 后台切歌、存档按歌手分文件夹、配置导出导入
 - [ ] 签名公证的正式发布包

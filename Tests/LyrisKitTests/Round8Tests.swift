@@ -177,6 +177,42 @@ final class ArtistArchiveAndWallpaperTests: XCTestCase {
         XCTAssertEqual(hit2, ["Unforgiven": "不可原谅"])
     }
 
+    func testLaunchOrganizeMovesOnlyLooseFilesAndLeavesUserFoldersAlone() async throws {
+        let store = LyricsStore(rootDirectory: directory, groupByArtist: false)
+        for (title, artist, key) in [("Flowers", "Miley Cyrus", "flowers|mileycyrus|200"), ("Seven", "Jung Kook", "seven|jungkook|184")] {
+            await store.storeTranslations(
+                [title: title + "（译）"],
+                lyricsKey: key,
+                identity: "anthropic|claude-haiku-5-5",
+                targetLanguage: "zh-Hans",
+                fingerprint: "fp-" + key,
+                title: title,
+                artist: artist
+            )
+        }
+        let fm = FileManager.default
+        let root = LyricsStore.defaultTranslationDirectory(in: directory)
+        let loose = try fm.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".json") }
+        XCTAssertEqual(loose.count, 2)
+        // The user keeps one song in a folder of their own.
+        let picks = root.appendingPathComponent("My Picks", isDirectory: true)
+        try fm.createDirectory(at: picks, withIntermediateDirectories: true)
+        let kept = try XCTUnwrap(loose.first { $0.hasPrefix("Seven") })
+        try fm.moveItem(at: root.appendingPathComponent(kept), to: picks.appendingPathComponent(kept))
+
+        let launchMoved = await store.organizeTranslationsByArtist(looseFilesOnly: true)
+        XCTAssertEqual(launchMoved, 1)
+        XCTAssertTrue(fm.fileExists(atPath: picks.appendingPathComponent(kept).path))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("Miley Cyrus").path))
+
+        // The full pass from settings still files it under the artist.
+        let fullMoved = await store.organizeTranslationsByArtist()
+        XCTAssertEqual(fullMoved, 1)
+        XCTAssertFalse(fm.fileExists(atPath: picks.path), "the emptied folder is tidied away")
+        let hit = await store.archivedTranslations(lyricsKey: "seven|jungkook|184", targetLanguage: "zh-Hans", fingerprint: "fp-seven|jungkook|184")
+        XCTAssertEqual(hit.first?.translations, ["Seven": "Seven（译）"])
+    }
+
     func testArchivedTranslationsMatchAcrossPlayerDurationDifferenceWhenFingerprintMatches() async {
         let store = LyricsStore(rootDirectory: directory, groupByArtist: true)
         await store.storeTranslations(

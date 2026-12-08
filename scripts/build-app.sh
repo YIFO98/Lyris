@@ -3,7 +3,8 @@
 #
 #   scripts/build-app.sh            build .build/Lyris.app
 #   scripts/build-app.sh --install  also copy it to /Applications and open it
-#   scripts/build-app.sh --zip      also write .build/Lyris.zip
+#   scripts/build-app.sh --zip      also write .build/Lyris.zip, built for
+#                                   both Apple Silicon and Intel (for sharing)
 #
 # Signing: set LYRIS_SIGN_IDENTITY, or the first "Apple Development" or
 # "Developer ID Application" identity in the keychain is used. Without one
@@ -27,14 +28,26 @@ if [[ "$(uname)" != "Darwin" ]]; then
   exit 1
 fi
 
-echo "› 编译（release）"
-swift build -c release --product Lyris
-BIN_DIR="$(swift build -c release --show-bin-path)"
-
 APP=".build/Lyris.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/Lyris" "$APP/Contents/MacOS/Lyris"
+
+if [[ "$ZIP" == 1 ]]; then
+  # A package for other people: one app that runs on Apple Silicon and Intel.
+  SLICES=()
+  for ARCH in arm64 x86_64; do
+    echo "› 编译（release，$ARCH）"
+    swift build -c release --arch "$ARCH" --product Lyris
+    SLICES+=("$(swift build -c release --arch "$ARCH" --show-bin-path)/Lyris")
+  done
+  lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/Lyris"
+else
+  echo "› 编译（release）"
+  swift build -c release --product Lyris
+  BIN_DIR="$(swift build -c release --show-bin-path)"
+  cp "$BIN_DIR/Lyris" "$APP/Contents/MacOS/Lyris"
+fi
+echo "› 架构：$(lipo -archs "$APP/Contents/MacOS/Lyris")"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
 cp Packaging/Lyris.icns "$APP/Contents/Resources/Lyris.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"

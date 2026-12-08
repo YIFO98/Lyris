@@ -427,11 +427,16 @@ public actor LyricsStore {
 
     /// Moves stored translations into `<Artist>/<Title - Artist […]>.json`
     /// subfolders without altering their contents or keys. Returns how many
-    /// files moved.
+    /// files moved. `looseFilesOnly` looks only at files lying directly in the
+    /// archive folder: cheap enough for every launch, and it leaves folders
+    /// the user arranged alone. The full pass is for the settings button.
     @discardableResult
-    public func organizeTranslationsByArtist() -> Int {
+    public func organizeTranslationsByArtist(looseFilesOnly: Bool = false) -> Int {
         var moved = 0
-        for file in translationFiles(in: translationDirectory) {
+        let files = looseFilesOnly
+            ? flatJSONFiles(in: translationDirectory).map(\.standardizedFileURL)
+            : translationFiles(in: translationDirectory)
+        for file in files {
             guard let record = readTranslationRecord(at: file) else { continue }
             let name = Self.translationFileName(for: record)
             let folder = translationDirectory.appendingPathComponent(Self.artistFolderName(for: record), isDirectory: true)
@@ -606,7 +611,8 @@ public actor LyricsStore {
     private func cleanEmptyArtistDirectory(_ directory: URL) {
         let parent = directory.standardizedFileURL
         let root = translationDirectory.standardizedFileURL
-        guard parent != root, parent.path.hasPrefix(root.path) else { return }
+        // "Translations-old" also starts with "Translations": compare whole components.
+        guard parent != root, parent.path.hasPrefix(root.path + "/") else { return }
         let remaining = (try? fileManager.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         if remaining.isEmpty {
             try? fileManager.removeItem(at: parent)
