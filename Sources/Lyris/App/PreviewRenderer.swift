@@ -546,28 +546,44 @@ enum PreviewRenderer {
         glassProbe(to: folder)
     }
 
-    /// Plain glass in each variant, tinted or not, so a preview that comes
-    /// out blank can be traced to the capture rather than to the look.
+    /// Plain glass over a white page, light and dark, through the window
+    /// server: which variants add a grey haze and which stay clean.
     private static func glassProbe(to folder: URL) {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            let variants: [(String, Glass)] = [
-                ("clear", .clear),
-                ("clear-tint", .clear.tint(.black.opacity(0.1))),
-                ("regular", .regular),
-                ("regular-tint", .regular.tint(.black.opacity(0.3))),
+            let variants: [(String, Glass, Double)] = [
+                ("clear", .clear, 1),
+                ("clear+white25", .clear.tint(.white.opacity(0.25)), 1),
+                ("clear+white50", .clear.tint(.white.opacity(0.5)), 1),
+                ("regular", .regular, 1),
+                ("regular 50%", .regular, 0.5),
+                ("regular 25%", .regular, 0.25),
             ]
-            for (name, glass) in variants {
+            for dark in [false, true] {
+                let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
                 let view = ZStack {
                     lightWindow
-                    Color.clear
-                        .glassEffect(glass, in: shape)
-                        .padding(20)
+                    VStack(spacing: 0) {
+                        ForEach(0..<2, id: \.self) { row in
+                            HStack(spacing: 0) {
+                                ForEach(0..<3, id: \.self) { column in
+                                    let variant = variants[row * 3 + column]
+                                    ZStack {
+                                        Color.clear
+                                            .glassEffect(variant.1, in: shape)
+                                            .opacity(variant.2)
+                                        Text(variant.0)
+                                            .font(.system(size: 15, weight: .semibold))
+                                    }
+                                    .padding(14)
+                                    .frame(width: 300, height: 100)
+                                }
+                            }
+                        }
+                    }
                 }
-                let size = CGSize(width: 300, height: 110)
-                snapshot(view, size: size, to: folder.appendingPathComponent("probe-glass-\(name).png"))
-                screenCapture(view, size: size, to: folder.appendingPathComponent("probe-glass-\(name)-screen.png"))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                screenCapture(view, size: CGSize(width: 900, height: 200), dark: dark, to: folder.appendingPathComponent("probe-glass-\(dark ? "dark" : "light")-screen.png"))
             }
         }
         #endif
@@ -577,7 +593,7 @@ enum PreviewRenderer {
     /// screen with `screencapture`, which goes through the window server,
     /// so glass looks as it really does. Needs screen recording access;
     /// prints one SCREEN-CAPTURE line saying whether it worked.
-    private static func screenCapture<V: View>(_ view: V, size: CGSize, to url: URL) {
+    private static func screenCapture<V: View>(_ view: V, size: CGSize, dark: Bool = false, to url: URL) {
         guard let screen = NSScreen.screens.first else { return }
         let topLeft = CGPoint(x: 80, y: 140)
         let hosting = NSHostingView(rootView: view)
@@ -589,6 +605,7 @@ enum PreviewRenderer {
         window.backgroundColor = .clear
         window.hasShadow = false
         window.level = .statusBar
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.orderFrontRegardless()
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
         defer { window.orderOut(nil) }
