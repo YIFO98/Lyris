@@ -1,0 +1,683 @@
+import Foundation
+import LyrisKit
+import Observation
+
+enum IslandTrigger: String, CaseIterable, Identifiable {
+    case hover
+    case click
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .hover: "鼠标悬停"
+        case .click: "点击"
+        }
+    }
+}
+
+enum TranslationEngine: String, CaseIterable, Identifiable {
+    case system
+    case claude
+    case deepSeek
+    case qwen
+    case gemini
+    case openAI
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: "系统翻译（免费）"
+        case .claude: "Claude"
+        case .deepSeek: "DeepSeek"
+        case .qwen: "通义千问"
+        case .gemini: "Gemini"
+        case .openAI: "其他 OpenAI 兼容接口"
+        }
+    }
+
+    /// Short name for status lines.
+    var shortName: String {
+        switch self {
+        case .system: "系统翻译"
+        case .openAI: "OpenAI 兼容接口"
+        default: title
+        }
+    }
+
+    /// Settings for engines that use the OpenAI Chat Completions format.
+    var compatibleProvider: CompatibleProvider? {
+        switch self {
+        case .system, .claude: nil
+        case .deepSeek: .deepSeek
+        case .qwen: .qwen
+        case .gemini: .gemini
+        case .openAI: .custom
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .system: ""
+        case .claude: AnthropicTranslator.defaultModel
+        default: compatibleProvider?.defaultModel ?? ""
+        }
+    }
+
+    var keychainAccount: KeychainStore.Account? {
+        switch self {
+        case .system: nil
+        case .claude: .claude
+        case .deepSeek: .deepSeek
+        case .qwen: .qwen
+        case .gemini: .gemini
+        case .openAI: .openAI
+        }
+    }
+}
+
+enum IslandSize: String, CaseIterable, Identifiable {
+    case standard
+    case large
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .standard: "标准"
+        case .large: "大字"
+        }
+    }
+
+    var metrics: IslandMetrics {
+        switch self {
+        case .standard: .standard
+        case .large: .large
+        }
+    }
+}
+
+enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
+    case artwork
+    case brand
+    case glass
+    case black
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .artwork: "封面渐变"
+        case .brand: "刘海光"
+        case .glass: "液态玻璃"
+        case .black: "纯黑"
+        }
+    }
+}
+
+enum IslandNotchMode: String, CaseIterable, Identifiable, Codable {
+    case automatic
+    case notched
+    case notchless
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .automatic: "自动（按屏幕刘海）"
+        case .notched: "有刘海（黑顶溶彩）"
+        case .notchless: "无刘海（整块铺满）"
+        }
+    }
+}
+
+enum MenuBarLyricsContent: String, CaseIterable, Identifiable, Codable {
+    case bilingualScroll
+    case translationFirst
+    case originalOnly
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .bilingualScroll: "双语跟随滚动"
+        case .translationFirst: "优先显示译文"
+        case .originalOnly: "仅显示原文"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .bilingualScroll: "双语滚动"
+        case .translationFirst: "优先译文"
+        case .originalOnly: "仅原文"
+        }
+    }
+}
+
+extension OverlayStyle: Identifiable {
+    public var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .island: "灵动岛"
+        case .card: "小卡片"
+        case .desktopLyrics: "桌面歌词"
+        case .hidden: "不显示"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .island: "挂在屏幕顶部正中，悬停或点击展开；有刘海自动黑顶溶彩，无刘海整块渐变"
+        case .card: "角落里的小卡片，封面、歌词和翻译都在，可以拖动"
+        case .desktopLyrics: "大号歌词条，玻璃、透明度、字号都能调"
+        case .hidden: "这块屏幕不显示"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .island: "capsule.tophalf.filled"
+        case .card: "rectangle.inset.topright.filled"
+        case .desktopLyrics: "text.bubble"
+        case .hidden: "eye.slash"
+        }
+    }
+}
+
+/// User settings, stored in UserDefaults under the `v2.` prefix so values
+/// left by the old app are never misread.
+@MainActor
+@Observable
+final class Preferences {
+    private let defaults: UserDefaults
+
+    /// Style for displays the user has not set one for.
+    var defaultStyle: OverlayStyle {
+        didSet { defaults.set(defaultStyle.rawValue, forKey: Keys.defaultStyle) }
+    }
+
+    /// Styles the user picked for individual displays.
+    var displayRules: [DisplayStyleRule] {
+        didSet { save(displayRules, forKey: Keys.displayRules) }
+    }
+
+    var showsOverFullScreenApps: Bool {
+        didSet { defaults.set(showsOverFullScreenApps, forKey: Keys.showsOverFullScreenApps) }
+    }
+
+    var islandTrigger: IslandTrigger {
+        didSet { defaults.set(islandTrigger.rawValue, forKey: Keys.islandTrigger) }
+    }
+
+    var islandSize: IslandSize {
+        didSet { defaults.set(islandSize.rawValue, forKey: Keys.islandSize) }
+    }
+
+    /// Switching style from the island, card or desktop lyrics changes
+    /// every display (hidden ones stay hidden), so nothing old stays behind.
+    var styleSwitchEverywhere: Bool {
+        didSet { defaults.set(styleSwitchEverywhere, forKey: Keys.styleSwitchEverywhere) }
+    }
+
+    /// The collapsed island narrows to fit short lines.
+    var islandFitsLyrics: Bool {
+        didSet { defaults.set(islandFitsLyrics, forKey: Keys.islandFitsLyrics) }
+    }
+
+    /// Skin of the Dynamic Island (cover gradient, brand light, glass, or pure black).
+    var islandBackdrop: IslandBackdropStyle {
+        didSet { defaults.set(islandBackdrop.rawValue, forKey: Keys.islandBackdrop) }
+    }
+
+    /// How the Dynamic Island blends with the top camera notch (auto-detect or manual override).
+    var islandNotchMode: IslandNotchMode {
+        didSet { defaults.set(islandNotchMode.rawValue, forKey: Keys.islandNotchMode) }
+    }
+
+    /// Show the current lyric line directly in the macOS top menu bar alongside the Lyris icon.
+    var showsMenuBarLyrics: Bool {
+        didSet { defaults.set(showsMenuBarLyrics, forKey: Keys.showsMenuBarLyrics) }
+    }
+
+    /// Maximum width in points for the live lyric text shown in the top menu bar.
+    var menuBarLyricsWidth: Double {
+        didSet { defaults.set(menuBarLyricsWidth, forKey: Keys.menuBarLyricsWidth) }
+    }
+
+    /// Whether the top menu bar shows bilingual follow-scrolling lyrics, translation first, or original only.
+    var menuBarLyricsContent: MenuBarLyricsContent {
+        didSet { defaults.set(menuBarLyricsContent.rawValue, forKey: Keys.menuBarLyricsContent) }
+    }
+
+    /// Automatically stores new translations inside `<Artist>/` subfolders.
+    var organizesArchiveByArtist: Bool {
+        didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
+    }
+
+    /// Desktop lyrics only as wide as the current line needs, up to
+    /// `desktopLyricsWidth`.
+    var desktopFitsLyrics: Bool {
+        didSet { defaults.set(desktopFitsLyrics, forKey: Keys.desktopFitsLyrics) }
+    }
+
+    /// Desktop lyrics ignore the mouse so they never block clicks.
+    var desktopLyricsLocked: Bool {
+        didSet { defaults.set(desktopLyricsLocked, forKey: Keys.desktopLyricsLocked) }
+    }
+
+    var desktopLyricsWidth: Double {
+        didSet { defaults.set(desktopLyricsWidth, forKey: Keys.desktopLyricsWidth) }
+    }
+
+    /// Look of the desktop lyrics.
+    var appearance: LyricsAppearance {
+        didSet { save(appearance, forKey: Keys.appearance) }
+    }
+
+    /// Background of the card, kept apart from the desktop lyrics so a
+    /// transparent desktop look never leaves the card unreadable.
+    var cardAppearance: CardAppearance {
+        didSet { save(cardAppearance, forKey: Keys.cardAppearance) }
+    }
+
+    /// Show the translation line when the lyrics carry one.
+    var showsTranslation: Bool {
+        didSet { defaults.set(showsTranslation, forKey: Keys.showsTranslation) }
+    }
+
+    /// How strongly the cover gradient shows behind the menu-bar window;
+    /// 0 leaves the plain dark system look.
+    /// Background of the menu-bar window.
+    var popupStyle: PopupStyle {
+        didSet { defaults.set(popupStyle.rawValue, forKey: Keys.popupStyle) }
+    }
+
+    /// Strength of the cover or brand glow behind the menu-bar window.
+    var popupBackdrop: Double {
+        didSet { defaults.set(popupBackdrop, forKey: Keys.popupBackdrop) }
+    }
+
+    /// Background skin of the Settings window.
+    var settingsStyle: PopupStyle {
+        didSet { defaults.set(settingsStyle.rawValue, forKey: Keys.settingsStyle) }
+    }
+
+    /// Strength of the cover or brand glow behind the Settings window.
+    var settingsBackdrop: Double {
+        didSet { defaults.set(settingsBackdrop, forKey: Keys.settingsBackdrop) }
+    }
+
+    /// Custom font family name for lyrics across all views. Empty uses the system font.
+    var lyricFontName: String {
+        didSet { defaults.set(lyricFontName, forKey: Keys.lyricFontName) }
+    }
+
+    /// Light the playing line up as it is sung, everywhere lyrics show.
+    var sweepLyrics: Bool {
+        didSet { defaults.set(sweepLyrics, forKey: Keys.sweepLyrics) }
+    }
+
+    /// Seconds added to every lyric time. Positive shows lyrics later.
+    var lyricOffset: Double {
+        didSet { defaults.set(lyricOffset, forKey: Keys.lyricOffset) }
+    }
+
+    /// Translate lyrics in other languages as soon as they load.
+    var translationEnabled: Bool {
+        didSet { defaults.set(translationEnabled, forKey: Keys.translationEnabled) }
+    }
+
+    /// Language code lyrics are translated into.
+    var translationTarget: String {
+        didSet { defaults.set(translationTarget, forKey: Keys.translationTarget) }
+    }
+
+    var translationEngine: TranslationEngine {
+        didSet { defaults.set(translationEngine.rawValue, forKey: Keys.translationEngine) }
+    }
+
+    /// Model chosen per engine, keyed by `TranslationEngine.rawValue`.
+    /// Missing entries use the engine's default.
+    var translationModels: [String: String] {
+        didSet { defaults.set(translationModels, forKey: Keys.translationModels) }
+    }
+
+    /// API address per engine, for regions and self-hosted gateways.
+    var translationBaseURLs: [String: String] {
+        didSet { defaults.set(translationBaseURLs, forKey: Keys.translationBaseURLs) }
+    }
+
+    /// Models found by the last connection test, per engine.
+    var translationModelLists: [String: [String]] {
+        didSet { defaults.set(translationModelLists, forKey: Keys.translationModelLists) }
+    }
+
+    /// With an API engine, show system translation at once and replace it
+    /// when the API answers.
+    /// For a simplified Chinese reader, leave traditional Chinese (often
+    /// Cantonese) untranslated; the other way round for traditional.
+    var translationSkipsOtherChinese: Bool {
+        didSet { defaults.set(translationSkipsOtherChinese, forKey: Keys.translationSkipsOtherChinese) }
+    }
+
+    /// Base language codes never translated, such as "en".
+    var translationNeverLanguages: [String] {
+        didSet { defaults.set(translationNeverLanguages, forKey: Keys.translationNeverLanguages) }
+    }
+
+    /// Songs (lyrics keys) translated whatever the rules above say, from
+    /// "翻译这首" in the lyrics window.
+    var forcedTranslationSongs: [String] {
+        didSet { defaults.set(forcedTranslationSongs, forKey: Keys.forcedTranslationSongs) }
+    }
+
+    var translationSkipRules: TranslationSkipRules {
+        TranslationSkipRules(
+            skipsOtherChineseScript: translationSkipsOtherChinese,
+            neverTranslate: Set(translationNeverLanguages)
+        )
+    }
+
+    var translationTwoStage: Bool {
+        didSet { defaults.set(translationTwoStage, forKey: Keys.translationTwoStage) }
+    }
+
+    /// Make no new API calls: stored translations and system translation
+    /// only.
+    var translationAPIPaused: Bool {
+        didSet { defaults.set(translationAPIPaused, forKey: Keys.translationAPIPaused) }
+    }
+
+    /// Folder for stored translations; empty means the default inside
+    /// Application Support.
+    var translationFolder: String {
+        didSet { defaults.set(translationFolder, forKey: Keys.translationFolder) }
+    }
+
+    /// Prices the user entered, keyed by model name. They win over the
+    /// built-in list.
+    var modelPrices: [String: ModelPrice] {
+        didSet { save(modelPrices, forKey: Keys.modelPrices) }
+    }
+
+    /// Currency the usage stats are shown in.
+    var displayCurrency: Currency {
+        didSet { defaults.set(displayCurrency.rawValue, forKey: Keys.displayCurrency) }
+    }
+
+    /// Exchange rates for showing costs in another currency. Editable.
+    var exchangeRates: ExchangeRates {
+        didSet { save(exchangeRates, forKey: Keys.exchangeRates) }
+    }
+
+    /// `dollars` in the display currency, like "¥0.82".
+    func money(_ dollars: Double) -> String {
+        exchangeRates.format(dollars: dollars, in: displayCurrency)
+    }
+
+    func price(for model: String) -> ModelPrice? {
+        modelPrices[ModelPricing.normalized(model)] ?? ModelPricing.builtIn(for: model)
+    }
+
+    /// How freely API engines translate.
+    var translationStyle: TranslationStyle {
+        didSet { defaults.set(translationStyle.rawValue, forKey: Keys.translationStyle) }
+    }
+
+    /// Global shortcuts. An action missing here has no shortcut.
+    var hotkeys: [HotkeyAction: KeyCombo] {
+        didSet { save(hotkeys, forKey: Keys.hotkeys) }
+    }
+
+    var hotkeysEnabled: Bool {
+        didSet { defaults.set(hotkeysEnabled, forKey: Keys.hotkeysEnabled) }
+    }
+
+    /// Apps that hide the lyrics while they run.
+    var watchedApps: [WatchedApp] {
+        didSet { save(watchedApps, forKey: Keys.watchedApps) }
+    }
+
+    var autoHideEnabled: Bool {
+        didSet { defaults.set(autoHideEnabled, forKey: Keys.autoHideEnabled) }
+    }
+
+    /// Which app the lyrics follow: whichever plays, Spotify, or Apple Music.
+    var playerSource: PlayerSourcePreference {
+        didSet { defaults.set(playerSource.rawValue, forKey: Keys.playerSource) }
+    }
+
+    /// Scrolling over the island, card or desktop lyrics changes the volume.
+    var scrollAdjustsVolume: Bool {
+        didSet { defaults.set(scrollAdjustsVolume, forKey: Keys.scrollAdjustsVolume) }
+    }
+
+    /// A dropped card or desktop lyrics bar settles against a nearby screen
+    /// edge or the center line.
+    var snapsToEdges: Bool {
+        didSet { defaults.set(snapsToEdges, forKey: Keys.snapsToEdges) }
+    }
+
+    /// Client ID of the user's own Spotify app. Not a secret with PKCE.
+    var spotifyClientID: String {
+        didSet { defaults.set(spotifyClientID, forKey: Keys.spotifyClientID) }
+    }
+
+    func model(for engine: TranslationEngine) -> String {
+        let value = translationModels[engine.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? engine.defaultModel : value
+    }
+
+    func baseURL(for engine: TranslationEngine) -> String {
+        let value = translationBaseURLs[engine.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? (engine.compatibleProvider?.baseURL ?? "") : value
+    }
+
+    /// Written while the user drags a card or the desktop lyrics. Not
+    /// observed, so a drag never feeds back into a re-layout.
+    @ObservationIgnored
+    var placements: [OverlayPlacement] {
+        didSet { save(placements, forKey: Keys.placements) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let storedDefaultStyle = defaults.string(forKey: Keys.defaultStyle)
+        if storedDefaultStyle == "wallpaper" {
+            defaultStyle = .card
+        } else {
+            defaultStyle = storedDefaultStyle.flatMap(OverlayStyle.init(rawValue:)) ?? Self.migratedDefaultStyle(defaults)
+        }
+        displayRules = Self.load([DisplayStyleRule].self, from: defaults, key: Keys.displayRules) ?? []
+        showsOverFullScreenApps = defaults.bool(forKey: Keys.showsOverFullScreenApps)
+        islandTrigger = defaults.string(forKey: Keys.islandTrigger)
+            .flatMap(IslandTrigger.init(rawValue:)) ?? .hover
+        islandSize = defaults.string(forKey: Keys.islandSize)
+            .flatMap(IslandSize.init(rawValue:)) ?? .standard
+        islandFitsLyrics = defaults.object(forKey: Keys.islandFitsLyrics) as? Bool ?? true
+        desktopFitsLyrics = defaults.object(forKey: Keys.desktopFitsLyrics) as? Bool ?? true
+        styleSwitchEverywhere = defaults.object(forKey: Keys.styleSwitchEverywhere) as? Bool ?? false
+        desktopLyricsLocked = defaults.object(forKey: Keys.desktopLyricsLocked) as? Bool
+            ?? defaults.bool(forKey: Keys.legacyClickThrough)
+        desktopLyricsWidth = defaults.object(forKey: Keys.desktopLyricsWidth) as? Double
+            ?? defaults.object(forKey: Keys.legacyFloatingWidth) as? Double
+            ?? LyricsAppearance.defaultWidth
+        appearance = Self.load(LyricsAppearance.self, from: defaults, key: Keys.appearance) ?? LyricsAppearance()
+        cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
+        showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
+        sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
+        // Round 5 had only the strength; 0% meant the plain system window.
+        let storedBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
+        popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(rawValue:))
+            ?? (storedBackdrop == 0 ? .glass : .artwork)
+        popupBackdrop = storedBackdrop == 0 ? 1 : storedBackdrop
+        settingsStyle = defaults.string(forKey: Keys.settingsStyle).flatMap(PopupStyle.init(rawValue:)) ?? .artwork
+        settingsBackdrop = defaults.object(forKey: Keys.settingsBackdrop) as? Double ?? 1
+        lyricFontName = defaults.string(forKey: Keys.lyricFontName) ?? ""
+        lyricOffset = defaults.double(forKey: Keys.lyricOffset)
+        placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
+        translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
+        translationTarget = defaults.string(forKey: Keys.translationTarget) ?? TranslationTarget.defaultCode
+        translationEngine = defaults.string(forKey: Keys.translationEngine)
+            .flatMap(TranslationEngine.init(rawValue:)) ?? .system
+        translationModels = defaults.dictionary(forKey: Keys.translationModels) as? [String: String] ?? [:]
+        translationBaseURLs = defaults.dictionary(forKey: Keys.translationBaseURLs) as? [String: String] ?? [:]
+        translationModelLists = defaults.dictionary(forKey: Keys.translationModelLists) as? [String: [String]] ?? [:]
+        spotifyClientID = defaults.string(forKey: Keys.spotifyClientID) ?? ""
+        translationTwoStage = defaults.object(forKey: Keys.translationTwoStage) as? Bool ?? true
+        translationSkipsOtherChinese = defaults.object(forKey: Keys.translationSkipsOtherChinese) as? Bool ?? true
+        translationNeverLanguages = defaults.stringArray(forKey: Keys.translationNeverLanguages) ?? []
+        forcedTranslationSongs = defaults.stringArray(forKey: Keys.forcedTranslationSongs) ?? []
+        translationAPIPaused = defaults.bool(forKey: Keys.translationAPIPaused)
+        translationFolder = defaults.string(forKey: Keys.translationFolder) ?? ""
+        modelPrices = Self.load([String: ModelPrice].self, from: defaults, key: Keys.modelPrices) ?? [:]
+        displayCurrency = defaults.string(forKey: Keys.displayCurrency)
+            .flatMap(Currency.init(rawValue:)) ?? Currency.preferred()
+        exchangeRates = Self.load(ExchangeRates.self, from: defaults, key: Keys.exchangeRates) ?? .defaults
+        translationStyle = defaults.string(forKey: Keys.translationStyle)
+            .flatMap(TranslationStyle.init(rawValue:)) ?? .natural
+        let storedHotkeys = Self.load([HotkeyAction: KeyCombo].self, from: defaults, key: Keys.hotkeys)
+        let knownActions = defaults.stringArray(forKey: Keys.knownHotkeyActions)
+            .map { Set($0.compactMap(HotkeyAction.init(rawValue:))) } ?? HotkeyAction.round6Actions
+        hotkeys = storedHotkeys.map { HotkeyAction.addingNewDefaults(to: $0, known: knownActions) } ?? HotkeyAction.defaults
+        hotkeysEnabled = defaults.object(forKey: Keys.hotkeysEnabled) as? Bool ?? true
+        watchedApps = Self.load([WatchedApp].self, from: defaults, key: Keys.watchedApps) ?? WatchedApp.defaults
+        autoHideEnabled = defaults.object(forKey: Keys.autoHideEnabled) as? Bool ?? true
+        playerSource = defaults.string(forKey: Keys.playerSource)
+            .flatMap(PlayerSourcePreference.init(rawValue:)) ?? .automatic
+        scrollAdjustsVolume = defaults.object(forKey: Keys.scrollAdjustsVolume) as? Bool ?? true
+        snapsToEdges = defaults.object(forKey: Keys.snapsToEdges) as? Bool ?? true
+        islandBackdrop = defaults.string(forKey: Keys.islandBackdrop)
+            .flatMap(IslandBackdropStyle.init(rawValue:)) ?? .artwork
+        islandNotchMode = defaults.string(forKey: Keys.islandNotchMode)
+            .flatMap(IslandNotchMode.init(rawValue:)) ?? .automatic
+        showsMenuBarLyrics = defaults.object(forKey: Keys.showsMenuBarLyrics) as? Bool ?? false
+        let storedMenuWidth = defaults.double(forKey: Keys.menuBarLyricsWidth)
+        menuBarLyricsWidth = storedMenuWidth > 0 ? min(max(storedMenuWidth, 100), 340) : 190
+        menuBarLyricsContent = defaults.string(forKey: Keys.menuBarLyricsContent)
+            .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
+        organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
+        // New shortcuts join saved ones once; later clears are respected.
+        if let storedHotkeys, storedHotkeys != hotkeys {
+            save(hotkeys, forKey: Keys.hotkeys)
+        }
+        defaults.set(HotkeyAction.allCases.map(\.rawValue), forKey: Keys.knownHotkeyActions)
+    }
+
+    /// Carries over the single style from the first 2.0 builds.
+    private static func migratedDefaultStyle(_ defaults: UserDefaults) -> OverlayStyle {
+        switch defaults.string(forKey: Keys.legacyPresentationStyle) {
+        case "hidden": .hidden
+        case "floating": .desktopLyrics
+        default: .island
+        }
+    }
+
+    private func save<T: Encodable>(_ value: T, forKey key: String) {
+        if let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private static func load<T: Decodable>(_ type: T.Type, from defaults: UserDefaults, key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private enum Keys {
+        static let defaultStyle = "v2.display.defaultStyle"
+        static let displayRules = "v2.display.rules"
+        static let placements = "v2.display.placements"
+        static let showsOverFullScreenApps = "v2.showsOverFullScreenApps"
+        static let islandTrigger = "v2.islandTrigger"
+        static let islandSize = "v2.island.size"
+        static let islandFitsLyrics = "v2.island.fitsLyrics"
+        static let desktopFitsLyrics = "v2.desktop.fitsLyrics"
+        static let styleSwitchEverywhere = "v2.style.switchEverywhere.perDisplay"
+        static let desktopLyricsLocked = "v2.desktopLyrics.locked"
+        static let desktopLyricsWidth = "v2.desktopLyrics.width"
+        static let appearance = "v2.desktopLyrics.appearance"
+        static let cardAppearance = "v2.card.appearance"
+        static let showsTranslation = "v2.showsTranslation"
+        static let lyricOffset = "v2.lyricOffset"
+        static let sweepLyrics = "v2.sweepLyrics"
+        static let popupBackdrop = "v2.popup.backdrop"
+        static let popupStyle = "v2.popup.style"
+        static let settingsStyle = "v2.settings.style"
+        static let settingsBackdrop = "v2.settings.backdrop"
+        static let lyricFontName = "v2.lyric.fontName"
+        static let translationEnabled = "v2.translation.enabled"
+        static let translationTarget = "v2.translation.target"
+        static let translationEngine = "v2.translation.engine"
+        static let translationModels = "v2.translation.models"
+        static let translationBaseURLs = "v2.translation.baseURLs"
+        static let translationModelLists = "v2.translation.modelLists"
+        static let translationTwoStage = "v2.translation.twoStage"
+        static let translationSkipsOtherChinese = "v2.translation.skipsOtherChinese"
+        static let translationNeverLanguages = "v2.translation.neverLanguages"
+        static let forcedTranslationSongs = "v2.translation.forcedSongs"
+        static let translationAPIPaused = "v2.translation.apiPaused"
+        static let translationFolder = "v2.translation.folder"
+        static let modelPrices = "v2.translation.prices"
+        static let displayCurrency = "v2.usage.currency"
+        static let exchangeRates = "v2.usage.exchangeRates"
+        static let spotifyClientID = "v2.spotify.clientID"
+        static let translationStyle = "v2.translation.style"
+        static let hotkeys = "v2.hotkeys"
+        static let hotkeysEnabled = "v2.hotkeys.enabled"
+        static let watchedApps = "v2.autoHide.apps"
+        static let autoHideEnabled = "v2.autoHide.enabled"
+        static let knownHotkeyActions = "v2.hotkeys.known"
+        static let playerSource = "v2.player.source"
+        static let scrollAdjustsVolume = "v2.volume.scroll"
+        static let snapsToEdges = "v2.overlay.snap"
+        static let islandBackdrop = "v2.island.backdrop"
+        static let islandNotchMode = "v2.island.notchMode"
+        static let showsMenuBarLyrics = "v2.menubar.showsLyrics"
+        static let menuBarLyricsWidth = "v2.menubar.lyricsWidth"
+        static let menuBarLyricsContent = "v2.menubar.lyricsContent"
+        static let organizesArchiveByArtist = "v2.translation.groupByArtist"
+        // Read once for migration from the first 2.0 builds.
+        static let legacyPresentationStyle = "v2.presentationStyle"
+        static let legacyClickThrough = "v2.floatingClickThrough"
+        static let legacyFloatingWidth = "v2.floatingWidth"
+    }
+}
+
+/// Backgrounds for the menu-bar window. All are dark, so its white text
+/// reads on every one.
+enum PopupStyle: String, CaseIterable, Identifiable {
+    /// Colors of the cover, like the lyrics window.
+    case artwork
+    /// The app icon's coral, magenta and teal light.
+    case brand
+    /// The system's own dark glass.
+    case glass
+    case solid
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .artwork: "封面渐变"
+        case .brand: "刘海光"
+        case .glass: "系统玻璃"
+        case .solid: "纯黑"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .artwork: "photo"
+        case .brand: "sparkles"
+        case .glass: "square.on.square.dashed"
+        case .solid: "square.fill"
+        }
+    }
+
+    /// Whether the strength slider applies.
+    var hasGlow: Bool { self == .artwork || self == .brand }
+}

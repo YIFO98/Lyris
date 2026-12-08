@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift test
+
+  app:
+    name: macOS app
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - name: Toolchain
+        run: |
+          sw_vers
+          swift --version
+      - name: Test
+        run: swift test
+      - name: Build Lyris.app
+        run: scripts/build-app.sh --zip
+      - name: Check Translation is weak-linked (macOS 14 support)
+        run: |
+          otool -l .build/Lyris.app/Contents/MacOS/Lyris | grep -B3 "Translation.framework"
+          otool -l .build/Lyris.app/Contents/MacOS/Lyris | grep -B3 "Translation.framework" | grep -q LC_LOAD_WEAK_DYLIB
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Lyris-app
+          path: .build/Lyris.zip
+          retention-days: 14
+      - name: Render overlay previews
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris
+          ls -la .build/previews
+      - name: Print previews for review (base64 JPEG)
+        continue-on-error: true
+        run: |
+          mkdir -p .build/preview-jpeg
+          for file in .build/previews/*.png; do
+            name="$(basename "$file" .png)"
+            sips -s format jpeg -s formatOptions 75 "$file" --out ".build/preview-jpeg/$name.jpg" >/dev/null
+            echo "PREVIEW-BEGIN $name"
+            base64 -i ".build/preview-jpeg/$name.jpg"
+            echo "PREVIEW-END $name"
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Lyris-previews
+          path: .build/previews
+          if-no-files-found: ignore
+          retention-days: 14
