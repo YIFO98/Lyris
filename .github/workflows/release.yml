@@ -1,0 +1,88 @@
+name: Release package
+
+# Builds the universal Lyris.app on GitHub's own macOS runner, checks it, and
+# publishes it on GitHub Releases with the notes in docs/release-notes/<tag>.md.
+# A tag with a hyphen (v2.0.0-beta.1) becomes a pre-release.
+#
+#   Push a v* tag, or run this workflow by hand with the tag name. Run by
+#   hand with a tag that does not exist yet, the tag is made at the commit
+#   the workflow runs on. A release that already exists gets its files
+#   replaced and keeps its notes.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 版本标签，例如 v2.0.0-beta.1
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    name: Build and publish Lyris.zip
+    runs-on: macos-26
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Use the tag's commit when it exists
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git checkout -q "refs/tags/$TAG"
+          fi
+          echo "Building $(git rev-parse --short HEAD) for $TAG"
+          test -f "docs/release-notes/$TAG.md" || { echo "Missing docs/release-notes/$TAG.md" >&2; exit 1; }
+
+      - name: Build (Apple Silicon + Intel)
+        run: scripts/build-app.sh --zip
+
+      - name: Check the package
+        run: |
+          APP=.build/Lyris.app
+          BIN="$APP/Contents/MacOS/Lyris"
+          echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          echo "Architectures: $(lipo -archs "$BIN")"
+          lipo -archs "$BIN" | grep -q x86_64
+          lipo -archs "$BIN" | grep -q arm64
+          codesign -dv "$APP" 2>&1 | tee codesign.txt
+          grep -q "Signature=adhoc" codesign.txt
+          if grep -q "Authority=" codesign.txt; then echo "Signed with a personal identity" >&2; exit 1; fi
+          otool -l "$BIN" | grep -B3 "Translation.framework" | grep -q LC_LOAD_WEAK_DYLIB
+          # Only this runner's own build paths may appear in the binary.
+          strings -a "$BIN" | grep -oE "/Users/[A-Za-z0-9._-]+" | sort -u > users.txt || true
+          echo "Home folders in binary: $(tr '\n' ' ' < users.txt)"
+          if grep -vqx "/Users/runner" users.txt; then echo "Unexpected home folder in binary" >&2; exit 1; fi
+          echo "Addresses in binary:"
+          strings -a "$BIN" | grep -oE "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}" | sort -u || true
+          echo "Files in the package:"
+          zipinfo -1 .build/Lyris.zip
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAME="Lyris-${TAG#v}.zip"
+          cp .build/Lyris.zip "$NAME"
+          shasum -a 256 "$NAME" | tee "$NAME.sha256"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$NAME" "$NAME.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            PRE=()
+            [[ "$TAG" == *-* ]] && PRE=(--prerelease)
+            gh release create "$TAG" "$NAME" "$NAME.sha256" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$(git rev-parse HEAD)" \
+              --title "Lyris ${TAG#v}" \
+              --notes-file "docs/release-notes/$TAG.md" \
+              "${PRE[@]}"
+          fi
