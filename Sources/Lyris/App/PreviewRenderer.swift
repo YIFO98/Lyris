@@ -511,7 +511,9 @@ enum PreviewRenderer {
         appearance.background = .artwork
         model.preferences.appearance = appearance
         let barHeight = appearance.desktopHeight
+        let savedWidth = model.preferences.desktopLyricsWidth
         for (name, width, showsQueue) in [("desktop-controls", 760.0, false), ("desktop-controls-narrow", 440.0, false), ("desktop-queue", 760.0, true)] {
+            model.preferences.desktopLyricsWidth = width
             let hover = HoverState()
             hover.isHovering = true
             hover.showsQueue = showsQueue
@@ -522,6 +524,7 @@ enum PreviewRenderer {
                 .background(wallpaper)
             snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
+        model.preferences.desktopLyricsWidth = savedWidth
 
         // One slider for glass and frost, from clear to solid.
         for background in [LyricsAppearance.Background.glass, .frosted] {
@@ -535,9 +538,72 @@ enum PreviewRenderer {
                     .environment(\.switchOverlayStyle, { _ in })
                     .frame(width: size.width, height: size.height)
                     .background(lightWindow)
-                snapshot(view, size: size, to: folder.appendingPathComponent("desktop-\(background.rawValue)-level-\(Int(level * 100)).png"))
+                let name = "desktop-\(background.rawValue)-level-\(Int(level * 100))"
+                snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+                screenCapture(view, size: size, to: folder.appendingPathComponent("\(name)-screen.png"))
             }
         }
+        glassProbe(to: folder)
+    }
+
+    /// Plain glass in each variant, tinted or not, so a preview that comes
+    /// out blank can be traced to the capture rather than to the look.
+    private static func glassProbe(to folder: URL) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            let variants: [(String, Glass)] = [
+                ("clear", .clear),
+                ("clear-tint", .clear.tint(.black.opacity(0.1))),
+                ("regular", .regular),
+                ("regular-tint", .regular.tint(.black.opacity(0.3))),
+            ]
+            for (name, glass) in variants {
+                let view = ZStack {
+                    lightWindow
+                    Color.clear
+                        .glassEffect(glass, in: shape)
+                        .padding(20)
+                }
+                let size = CGSize(width: 300, height: 110)
+                snapshot(view, size: size, to: folder.appendingPathComponent("probe-glass-\(name).png"))
+                screenCapture(view, size: size, to: folder.appendingPathComponent("probe-glass-\(name)-screen.png"))
+            }
+        }
+        #endif
+    }
+
+    /// Shows a view in an on-screen window and grabs that part of the
+    /// screen with `screencapture`, which goes through the window server,
+    /// so glass looks as it really does. Needs screen recording access;
+    /// prints one SCREEN-CAPTURE line saying whether it worked.
+    private static func screenCapture<V: View>(_ view: V, size: CGSize, to url: URL) {
+        guard let screen = NSScreen.screens.first else { return }
+        let topLeft = CGPoint(x: 80, y: 140)
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        let origin = CGPoint(x: screen.frame.minX + topLeft.x, y: screen.frame.maxY - topLeft.y - size.height)
+        let window = NSWindow(contentRect: CGRect(origin: origin, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.level = .statusBar
+        window.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        defer { window.orderOut(nil) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-R", "\(Int(topLeft.x)),\(Int(topLeft.y)),\(Int(size.width)),\(Int(size.height))", url.path]
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            print("SCREEN-CAPTURE FAIL \(url.lastPathComponent) \(error.localizedDescription)")
+            return
+        }
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        print("SCREEN-CAPTURE \(process.terminationStatus == 0 && bytes > 0 ? "OK" : "FAIL") \(url.lastPathComponent) status=\(process.terminationStatus) bytes=\(bytes)")
     }
 
     private static func write<V: View>(_ view: V, size: CGSize, to url: URL, scale: CGFloat = 2) {
