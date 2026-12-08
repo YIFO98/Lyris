@@ -438,21 +438,20 @@ struct LyricsBackground: View {
         .allowsHitTesting(false)
     }
 
-    /// One level from see-through to solid (`GlassLevel`): the clearest end
-    /// fades the glass itself, past the middle it turns into the frostier
-    /// glass with a tint building up. No white haze and no shadow under it,
-    /// which is what made the glass look grey over light windows.
+    /// One level from see-through to solid (`GlassLevel`): the glass fills
+    /// in along the slider, then a tint builds up. Always the regular glass,
+    /// never `.clear`, whose built-in dimming greys light windows; no white
+    /// haze and no window shadow under it either.
     @ViewBuilder
     private func glass(shape: RoundedRectangle, tint: Color?) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let level = GlassLevel(appearance.frost)
-            let base: Glass = level.variant == .clear ? .clear : .regular
             // Automatic tint: neutral, matching light or dark mode.
             let color = tint ?? (colorScheme == .dark ? Color.black : Color.white)
             ZStack {
                 Color.clear
-                    .glassEffect(base.tint(level.tintOpacity > 0 ? color.opacity(level.tintOpacity) : nil), in: shape)
+                    .glassEffect(Glass.regular.tint(level.tintOpacity > 0 ? color.opacity(level.tintOpacity) : nil), in: shape)
                     .opacity(level.layerOpacity)
                 shape.strokeBorder(
                     LinearGradient(

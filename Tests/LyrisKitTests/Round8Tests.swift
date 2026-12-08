@@ -56,31 +56,30 @@ final class EdgeSnapTests: XCTestCase {
 final class GlassLevelTests: XCTestCase {
     func testClearestFadesTheGlassItself() {
         let level = GlassLevel(0)
-        XCTAssertEqual(level.variant, .clear)
-        XCTAssertEqual(level.layerOpacity, 0.35, accuracy: 0.001)
+        XCTAssertEqual(level.layerOpacity, 0.15, accuracy: 0.001)
         XCTAssertEqual(level.tintOpacity, 0)
     }
 
-    func testOldDefaultIsFullClearGlassWithAlmostNoTint() {
+    func testOldDefaultIsALightVeilWithoutTint() {
         // 0.25 was the saved default before round 8.
         let level = GlassLevel(0.25)
-        XCTAssertEqual(level.variant, .clear)
-        XCTAssertEqual(level.layerOpacity, 1)
-        XCTAssertLessThan(level.tintOpacity, 0.03)
+        XCTAssertEqual(level.layerOpacity, 0.45, accuracy: 0.02)
+        XCTAssertEqual(level.tintOpacity, 0)
     }
 
-    func testRightEndIsRegularGlassWithAStrongTint() {
+    func testRightEndIsSolidGlassWithATint() {
         let level = GlassLevel(1)
-        XCTAssertEqual(level.variant, .regular)
-        XCTAssertEqual(level.tintOpacity, 0.65, accuracy: 0.001)
+        XCTAssertEqual(level.layerOpacity, 1)
+        XCTAssertEqual(level.tintOpacity, 0.45, accuracy: 0.001)
     }
 
-    func testTintNeverDropsWhileSliding() {
-        var previous = -1.0
-        for step in 0...100 {
-            let tint = GlassLevel(Double(step) / 100).tintOpacity
-            XCTAssertGreaterThanOrEqual(tint, previous - 0.0001)
-            previous = tint
+    func testNeverGetsClearerWhileSliding() {
+        var previous = GlassLevel(0)
+        for step in 1...100 {
+            let level = GlassLevel(Double(step) / 100)
+            XCTAssertGreaterThanOrEqual(level.layerOpacity, previous.layerOpacity - 0.0001)
+            XCTAssertGreaterThanOrEqual(level.tintOpacity, previous.tintOpacity - 0.0001)
+            previous = level
         }
     }
 

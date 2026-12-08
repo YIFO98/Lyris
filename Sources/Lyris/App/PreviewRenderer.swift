@@ -473,6 +473,7 @@ enum PreviewRenderer {
         let savedAppearance = model.preferences.appearance
         let savedCard = model.preferences.cardAppearance
         let lockedBefore = model.preferences.desktopLyricsLocked
+        let savedFits = model.preferences.desktopFitsLyrics
         model.preferences.desktopLyricsLocked = false
         model.previewUpNext = [
             UpNextItem(id: "p1", title: "Golden Hour Drive", artist: "Lyris Preview", duration: 214),
@@ -526,23 +527,29 @@ enum PreviewRenderer {
         }
         model.preferences.desktopLyricsWidth = savedWidth
 
-        // One slider for glass and frost, from clear to solid.
+        // One slider for glass and frost, from clear to solid, over a white
+        // page in light and dark mode. Glass only draws through the window
+        // server, so these are real screen captures.
+        model.preferences.desktopFitsLyrics = false
         for background in [LyricsAppearance.Background.glass, .frosted] {
-            for level in [0.0, 0.35, 0.7, 1.0] {
-                var look = LyricsAppearance()
-                look.background = background
-                look.frost = level
-                model.preferences.appearance = look
-                let size = CGSize(width: LyricsAppearance.defaultWidth, height: look.desktopHeight)
-                let view = DesktopLyricsView(model: model, hover: HoverState())
-                    .environment(\.switchOverlayStyle, { _ in })
-                    .frame(width: size.width, height: size.height)
-                    .background(lightWindow)
-                let name = "desktop-\(background.rawValue)-level-\(Int(level * 100))"
-                snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
-                screenCapture(view, size: size, to: folder.appendingPathComponent("\(name)-screen.png"))
+            for dark in [false, true] {
+                for level in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    var look = LyricsAppearance()
+                    look.background = background
+                    look.frost = level
+                    model.preferences.appearance = look
+                    let size = CGSize(width: 600, height: look.desktopHeight)
+                    let view = DesktopLyricsView(model: model, hover: HoverState())
+                        .environment(\.switchOverlayStyle, { _ in })
+                        .environment(\.colorScheme, dark ? .dark : .light)
+                        .frame(width: size.width, height: size.height)
+                        .background(lightWindow)
+                    let name = "desktop-\(background.rawValue)-\(dark ? "dark" : "light")-\(Int(level * 100))"
+                    screenCapture(view, size: size, dark: dark, to: folder.appendingPathComponent("\(name)-screen.png"))
+                }
             }
         }
+        model.preferences.desktopFitsLyrics = savedFits
         glassProbe(to: folder)
     }
 

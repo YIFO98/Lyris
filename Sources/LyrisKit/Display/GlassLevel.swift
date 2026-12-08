@@ -1,17 +1,16 @@
 import Foundation
 
 /// One slider from see-through glass to a solid frosted plate, like the
-/// Liquid Glass slider in System Settings › Appearance. 0 is the clearest:
-/// the glass itself fades until only its edge and light remain. Around a
-/// quarter it is full clear glass; past the middle it becomes the regular,
-/// frostier glass and a tint builds up toward a solid plate at 1.
+/// Liquid Glass slider in System Settings › Appearance. Always the regular
+/// glass: the clear variant lays its own grey dimming over the backdrop
+/// (measured on macOS 26 in CI: a white page under it drops from 247 to
+/// about 185 in light mode), which is the grey haze seen over light
+/// windows. Regular glass stays white over white.
+///
+/// 0 is the clearest: the glass at `minimumOpacity`, so mostly its edge and
+/// light show. Up to `solidAt` the glass fills in; past it a tint builds up
+/// toward a solid plate at 1.
 public struct GlassLevel: Equatable, Sendable {
-    public enum Variant: Equatable, Sendable {
-        case clear
-        case regular
-    }
-
-    public var variant: Variant
     /// Opacity of the glass layer itself.
     public var layerOpacity: Double
     /// Opacity of the tint laid over the glass (the chosen color, or a
@@ -20,23 +19,18 @@ public struct GlassLevel: Equatable, Sendable {
     /// Opacity of the thin bright rim.
     public var rimOpacity: Double
 
-    public static let fadeEnd = 0.2
-    public static let regularStart = 0.55
+    public static let minimumOpacity = 0.15
+    public static let solidAt = 0.7
+    public static let maximumTint = 0.45
 
     public init(_ level: Double) {
         let level = min(max(level, 0), 1)
-        if level < Self.fadeEnd {
-            variant = .clear
-            layerOpacity = 0.35 + 0.65 * level / Self.fadeEnd
+        if level < Self.solidAt {
+            layerOpacity = Self.minimumOpacity + (1 - Self.minimumOpacity) * level / Self.solidAt
             tintOpacity = 0
-        } else if level < Self.regularStart {
-            variant = .clear
-            layerOpacity = 1
-            tintOpacity = 0.15 * (level - Self.fadeEnd) / (Self.regularStart - Self.fadeEnd)
         } else {
-            variant = .regular
             layerOpacity = 1
-            tintOpacity = 0.15 + 0.5 * (level - Self.regularStart) / (1 - Self.regularStart)
+            tintOpacity = Self.maximumTint * (level - Self.solidAt) / (1 - Self.solidAt)
         }
         rimOpacity = 0.22 + 0.2 * level
     }
