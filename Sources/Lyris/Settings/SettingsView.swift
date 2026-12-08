@@ -331,11 +331,17 @@ private struct SpotifyAccountSection: View {
     @State private var showsSteps = false
     @State private var copied = false
     @State private var revealsClientID = false
+    @State private var editsClientID = false
+    @State private var pastedAddress = ""
+    @State private var pasteRejected = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
         let account = model.spotify
         let hasClientID = !preferences.spotifyClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Masked whenever one is filled in, signed in or not, so a
+        // screenshot of Settings never shows it; the pencil opens it.
+        let masksClientID = hasClientID && !editsClientID
 
         Section {
             LabeledContent("状态") {
@@ -343,8 +349,13 @@ private struct SpotifyAccountSection: View {
                     .foregroundStyle(statusIsError(account.state) ? .red : .secondary)
                     .multilineTextAlignment(.trailing)
             }
-            if account.isSignedIn || account.state == .signingIn {
-                // Masked so a screenshot of Settings does not show it.
+            if let message = account.signInMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if masksClientID {
                 LabeledContent("Client ID") {
                     HStack(spacing: 6) {
                         Text(revealsClientID ? preferences.spotifyClientID : Self.masked(preferences.spotifyClientID))
@@ -359,10 +370,20 @@ private struct SpotifyAccountSection: View {
                         }
                         .buttonStyle(.borderless)
                         .help(revealsClientID ? "隐藏" : "显示完整的 Client ID")
+                        if !account.isSignedIn, account.state != .signingIn {
+                            Button {
+                                editsClientID = true
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("修改 Client ID")
+                        }
                     }
                 }
             } else {
                 TextField("Client ID", text: $preferences.spotifyClientID, prompt: Text("粘贴你自己的 Client ID"))
+                    .onSubmit { editsClientID = false }
             }
             HStack {
                 switch account.state {
@@ -376,10 +397,32 @@ private struct SpotifyAccountSection: View {
                     ProgressView().controlSize(.small)
                     Text("在浏览器里完成登录…").foregroundStyle(.secondary)
                 default:
-                    Button(account.state == .expired ? "重新登录 Spotify" : "登录 Spotify") { account.signIn() }
-                        .disabled(!hasClientID)
+                    Button(account.state == .expired ? "重新登录 Spotify" : "登录 Spotify") {
+                        editsClientID = false
+                        account.signIn()
+                    }
+                    .disabled(!hasClientID)
                 }
                 Spacer()
+            }
+            if account.state == .signingIn {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("同意之后浏览器停在打不开的页面？把那一页地址栏里的地址（127.0.0.1 开头）整段复制，粘贴到这里：")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        TextField("回传地址", text: $pastedAddress, prompt: Text("http://127.0.0.1:43821/callback?code=…"))
+                            .onSubmit { submitPasted(account) }
+                        Button("完成登录") { submitPasted(account) }
+                            .disabled(pastedAddress.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if pasteRejected {
+                        Text("这不是登录回传的地址，要 127.0.0.1:43821/callback 开头、带 code= 的那一段。")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
+                }
             }
             LabeledContent("不登录") {
                 Text("歌词、同步、翻译、播放控制都能用")
@@ -445,11 +488,16 @@ private struct SpotifyAccountSection: View {
             Text("Spotify 账号（可选）")
         } footer: {
             SettingsNote(
-                "只申请读写「喜欢的歌曲」和你自己歌单的权限，凭证存在钥匙串里。",
+                "只申请「喜欢的歌曲」、你的歌单和播放控制的权限，凭证存在钥匙串里。",
                 details: "Lyris 用你自己的 Client ID 和 PKCE 方式登录，不经过任何第三方服务器，也不需要 Client Secret。歌单只列你自己建的和协作的，只会往里加歌，不删不改。Spotify 规定登录 6 个月后要重新登录一次。"
             )
         }
         .task { account.loadPlaylistsIfStale() }
+    }
+
+    private func submitPasted(_ account: SpotifyAccount) {
+        pasteRejected = !account.completeSignIn(pastedAddress: pastedAddress)
+        if !pasteRejected { pastedAddress = "" }
     }
 
     /// "5eba••••4d0": enough to recognize, not enough to copy.

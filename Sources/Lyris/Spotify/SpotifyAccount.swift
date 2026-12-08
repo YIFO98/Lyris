@@ -32,6 +32,9 @@ final class SpotifyAccount {
     private(set) var currentURI: String?
 
     var isSignedIn: Bool { state == .signedIn }
+    /// Why the last sign-in attempt did not finish, while the earlier
+    /// sign-in stays in place.
+    private(set) var signInMessage: String?
 
     enum PlaylistState: Equatable {
         case idle
@@ -116,6 +119,11 @@ final class SpotifyAccount {
             return
         }
         cancelSignIn()
+        // Signing in again (for a new permission) keeps the old sign-in
+        // when this attempt does not finish.
+        let hadSignIn = state == .signedIn || state == .expired || KeychainStore.read(.spotify)?.isEmpty == false
+        let previousState = state
+        signInMessage = nil
         state = .signingIn
         let verifier = Self.randomToken(bytes: 64)
         let challenge = SpotifyAuth.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
@@ -124,10 +132,21 @@ final class SpotifyAccount {
         self.server = server
         let client = self.client
 
+        /// The old sign-in stays usable after a failed attempt; the reason
+        /// shows under it.
+        func fail(_ reason: String) {
+            if hadSignIn, KeychainStore.read(.spotify)?.isEmpty == false {
+                state = previousState == .expired ? .expired : .signedIn
+                signInMessage = "这次重新登录没完成：\(reason)"
+            } else {
+                state = .failed(reason)
+            }
+        }
+
         signInTask = Task {
             defer { server.stop() }
             do {
-                try server.start()
+                try await server.start()
                 NSWorkspace.shared.open(SpotifyAuth.authorizationURL(
                     clientID: clientID,
                     codeChallenge: challenge,
@@ -143,30 +162,43 @@ final class SpotifyAccount {
                     ))
                     let tokens = try SpotifyAuth.parseTokens(response.data)
                     guard KeychainStore.save(tokens.refreshToken, for: .spotify) else {
-                        state = .failed("登录成功，但没能存进钥匙串")
+                        fail("登录成功，但没能存进钥匙串")
                         return
                     }
                     self.tokens = tokens
                     state = .signedIn
+                    signInMessage = nil
                     NSApp.activate(ignoringOtherApps: true)
                     refreshSavedState()
                     playlistsLoadedAt = nil
+                    extrasLoadedAt = nil
                     loadPlaylists()
                 case .failure(let error, _):
-                    state = .failed(error == "access_denied" ? "你在 Spotify 页面上点了取消" : "Spotify 返回：\(error)")
+                    fail(error == "access_denied" ? "你在 Spotify 页面上点了取消" : "Spotify 返回：\(error)")
                 default:
-                    state = .failed("登录回传对不上，请再试一次")
+                    fail("登录回传对不上（可能是上一次登录的页面），请再试一次")
                 }
             } catch is CancellationError {
-                if state == .signingIn { state = .signedOut }
-            } catch LoopbackServer.Failure.portUnavailable {
-                state = .failed("本机端口 \(SpotifyAuth.callbackPort) 被占用，关掉占用它的程序后再试")
-            } catch LoopbackServer.Failure.timedOut {
-                state = .failed("5 分钟内没有完成登录，请再试一次")
+                if state == .signingIn { state = hadSignIn ? (previousState == .expired ? .expired : .signedIn) : .signedOut }
+            } catch LoopbackServer.Failure.portUnavailable(let reason) {
+                fail("本机端口 \(SpotifyAuth.callbackPort) 打不开（\(reason)），关掉占用它的程序后再试")
+            } catch LoopbackServer.Failure.timedOut(let diagnosis) {
+                fail("5 分钟内没收到登录回传：\(diagnosis)。下次可以把浏览器地址栏里的地址粘贴进来完成登录")
             } catch {
-                state = .failed(Self.message(for: error))
+                fail(Self.message(for: error))
             }
         }
+    }
+
+    /// Finishes a sign-in with the address the browser ended on, when it
+    /// could not reach Lyris by itself. False when the text is not that
+    /// address.
+    @discardableResult
+    func completeSignIn(pastedAddress: String) -> Bool {
+        let callback = SpotifyAuth.parseCallback(address: pastedAddress)
+        guard state == .signingIn, let server, callback != .other else { return false }
+        server.deliver(callback)
+        return true
     }
 
     func cancelSignIn() {
@@ -174,11 +206,14 @@ final class SpotifyAccount {
         signInTask = nil
         server?.stop()
         server = nil
-        if state == .signingIn { state = .signedOut }
+        if state == .signingIn {
+            state = KeychainStore.read(.spotify)?.isEmpty == false ? .signedIn : .signedOut
+        }
     }
 
     func signOut() {
         cancelSignIn()
+        signInMessage = nil
         KeychainStore.save("", for: .spotify)
         tokens = nil
         refreshTask = nil

@@ -105,13 +105,25 @@ public enum SpotifyAuth {
         )
     }
 
-    /// Reads the browser's request to the callback address.
+    /// Reads the browser's request to the callback address. Takes the
+    /// usual `GET /callback?… HTTP/1.1` and the absolute form a proxy can
+    /// pass on (`GET http://127.0.0.1:43821/callback?… HTTP/1.1`).
     public static func parseCallback(requestLine: String) -> SpotifyCallback {
-        // "GET /callback?code=…&state=… HTTP/1.1"
         let parts = requestLine.split(separator: " ")
-        guard parts.count >= 2,
-              let components = URLComponents(string: "http://127.0.0.1" + parts[1]),
-              components.path == callbackPath else {
+        guard parts.count >= 2 else { return .other }
+        let target = String(parts[1])
+        return parseCallback(address: target.hasPrefix("/") ? "http://127.0.0.1" + target : target)
+    }
+
+    /// Reads the callback address as copied from the browser's address bar,
+    /// for when the browser never reached Lyris.
+    public static func parseCallback(address: String) -> SpotifyCallback {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "http://" + text }
+        guard let components = URLComponents(string: text),
+              components.path == callbackPath,
+              let host = components.host?.lowercased(),
+              ["127.0.0.1", "localhost", "[::1]", "::1"].contains(host) else {
             return .other
         }
         let items = components.queryItems ?? []
@@ -119,8 +131,23 @@ public enum SpotifyAuth {
         if let error = value("error") {
             return .failure(error: error, state: value("state"))
         }
-        guard let code = value("code") else { return .other }
+        guard let code = value("code"), !code.isEmpty else { return .other }
         return .success(code: code, state: value("state"))
+    }
+
+    /// A short, code-free description of a request that was not the
+    /// callback, for the sign-in error: "https", "空连接" or its method and
+    /// path without the query.
+    public static func describeRequest(_ data: Data) -> String {
+        guard let first = data.first else { return "空连接" }
+        // A TLS ClientHello starts with 0x16: the browser tried https.
+        if first == 0x16 { return "https" }
+        let line = String(decoding: data.prefix(512), as: UTF8.self)
+            .components(separatedBy: "\r\n").first ?? ""
+        let parts = line.split(separator: " ")
+        guard parts.count >= 2 else { return "看不懂的请求" }
+        let target = parts[1].split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
+        return "\(parts[0]) \(target.prefix(80))"
     }
 
     private static func formRequest(_ fields: [(String, String)]) -> HTTPRequest {

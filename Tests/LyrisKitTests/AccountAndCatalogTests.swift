@@ -165,6 +165,35 @@ final class SpotifyAuthTests: XCTestCase {
         XCTAssertEqual(SpotifyAuth.parseCallback(requestLine: "GET /favicon.ico HTTP/1.1"), .other)
         XCTAssertEqual(SpotifyAuth.parseCallback(requestLine: ""), .other)
     }
+
+    func testCallbackThroughProxyAndPastedAddress() {
+        XCTAssertEqual(
+            SpotifyAuth.parseCallback(requestLine: "GET http://127.0.0.1:43821/callback?code=AQB&state=s1 HTTP/1.1"),
+            .success(code: "AQB", state: "s1")
+        )
+        XCTAssertEqual(
+            SpotifyAuth.parseCallback(address: "  http://127.0.0.1:43821/callback?code=AQB&state=s1\n"),
+            .success(code: "AQB", state: "s1")
+        )
+        // Safari can copy the address without the scheme.
+        XCTAssertEqual(
+            SpotifyAuth.parseCallback(address: "127.0.0.1:43821/callback?error=access_denied&state=s1"),
+            .failure(error: "access_denied", state: "s1")
+        )
+        XCTAssertEqual(SpotifyAuth.parseCallback(address: "https://evil.example/callback?code=AQB"), .other)
+        XCTAssertEqual(SpotifyAuth.parseCallback(address: "http://127.0.0.1:43821/callback?code="), .other)
+        XCTAssertEqual(SpotifyAuth.parseCallback(address: "随便一段字"), .other)
+    }
+
+    func testDescribesStrayRequestsWithoutTheirQuery() {
+        XCTAssertEqual(SpotifyAuth.describeRequest(Data()), "空连接")
+        XCTAssertEqual(SpotifyAuth.describeRequest(Data([0x16, 0x03, 0x01])), "https")
+        XCTAssertEqual(
+            SpotifyAuth.describeRequest(Data("GET /favicon.ico?x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)),
+            "GET /favicon.ico"
+        )
+        XCTAssertEqual(SpotifyAuth.describeRequest(Data("garbage".utf8)), "看不懂的请求")
+    }
 }
 
 final class SpotifyLibraryTests: XCTestCase {
