@@ -136,6 +136,28 @@ public struct SpotifyPlayer: Sendable {
         try SpotifyLibrary.checkStatus(response)
     }
 
+    /// Plays a specific track silently over the Web API (never bringing the
+    /// Spotify desktop window to the foreground). Tries jumping within
+    /// `contextURI` first so the rest of the playlist/album continues; falls
+    /// back to playing `trackURI` directly when the track was queued from
+    /// outside that context.
+    public func playTrack(_ trackURI: String, inContext contextURI: String? = nil, accessToken: String) async throws {
+        if let contextURI, !contextURI.isEmpty, !contextURI.contains(":collection") {
+            let payload: [String: Any] = [
+                "context_uri": contextURI,
+                "offset": ["uri": trackURI],
+            ]
+            if let body = try? JSONSerialization.data(withJSONObject: payload),
+               let response = try? await client.send(Self.request("PUT", path: "me/player/play", accessToken: accessToken, body: body)),
+               (200..<300).contains(response.status) {
+                return
+            }
+        }
+        let body = try? JSONSerialization.data(withJSONObject: ["uris": [trackURI]])
+        let response = try await client.send(Self.request("PUT", path: "me/player/play", accessToken: accessToken, body: body))
+        try SpotifyLibrary.checkStatus(response)
+    }
+
     /// Liked Songs as a context to play.
     public static func likedSongsURI(userID: String) -> String {
         "spotify:user:\(userID):collection"

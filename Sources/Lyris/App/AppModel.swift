@@ -39,6 +39,11 @@ final class AppModel {
     private(set) var snoozedApps: Set<String> = []
     /// Display that shows full-screen lyrics; its overlay steps aside.
     private(set) var immersiveDisplayID: UInt32?
+    /// Current lyric text shown in the macOS top menu bar when `showsMenuBarLyrics` is on.
+    private(set) var currentMenuBarLyric: String?
+    /// Horizontal follow-scroll fraction (`0...1`) when `currentMenuBarLyric` exceeds `menuBarLyricsWidth`.
+    private(set) var menuBarScrollFraction: Double = 0
+    @ObservationIgnored private var menuBarLyricTask: Task<Void, Never>?
     /// Bumped when the volume changes from the scroll wheel or a shortcut,
     /// so the surfaces flash the level.
     private(set) var volumeFeedback = 0
@@ -58,6 +63,7 @@ final class AppModel {
     }
 
     private init() {
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 200])
         let preferences = Preferences()
         self.preferences = preferences
         let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
@@ -103,6 +109,103 @@ final class AppModel {
         trackChanges { [weak self] in
             guard let self else { return }
             self.hotkeys.register(self.preferences.hotkeysEnabled ? self.preferences.hotkeys : [:])
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            let groupByArtist = self.preferences.organizesArchiveByArtist
+            Task {
+                await self.lyrics.store.setGroupTranslationsByArtist(groupByArtist)
+                if groupByArtist {
+                    _ = await self.lyrics.store.organizeTranslationsByArtist()
+                }
+            }
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            _ = self.preferences.menuBarLyricsContent
+            _ = self.preferences.menuBarLyricsWidth
+            self.updateMenuBarLyricMonitor()
+        }
+    }
+
+    private func updateMenuBarLyricMonitor() {
+        let active = preferences.showsMenuBarLyrics && player.track != nil && hideReason == nil
+        guard active else {
+            menuBarLyricTask?.cancel()
+            menuBarLyricTask = nil
+            if currentMenuBarLyric != nil { currentMenuBarLyric = nil }
+            if menuBarScrollFraction != 0 { menuBarScrollFraction = 0 }
+            return
+        }
+        refreshMenuBarLyricNow()
+        guard menuBarLyricTask == nil else { return }
+        menuBarLyricTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let isPlaying = self?.player.isPlaying ?? false
+                let scrolls = self.map {
+                    if let text = $0.currentMenuBarLyric {
+                        return MenuBarGlyph.needsScrolling(lyric: text, maxWidth: $0.preferences.menuBarLyricsWidth)
+                    }
+                    return false
+                } ?? false
+                try? await Task.sleep(for: .milliseconds(isPlaying && scrolls ? 75 : 300))
+                guard !Task.isCancelled, let self else { break }
+                self.refreshMenuBarLyricNow()
+            }
+        }
+    }
+
+    private func refreshMenuBarLyricNow() {
+        guard preferences.showsMenuBarLyrics, let track = player.track, hideReason == nil else {
+            if currentMenuBarLyric != nil { currentMenuBarLyric = nil }
+            if menuBarScrollFraction != 0 { menuBarScrollFraction = 0 }
+            return
+        }
+        let nextText: String
+        let moment = self.moment()
+        if let line = moment.current {
+            if line.isInterlude {
+                nextText = "♪ \(track.title)"
+            } else {
+                let hasTrans = preferences.showsTranslation && (line.translation?.isEmpty == false)
+                let trans = line.translation ?? ""
+                switch preferences.menuBarLyricsContent {
+                case .bilingualScroll:
+                    nextText = hasTrans ? "\(line.text)  ·  \(trans)" : line.text
+                case .translationFirst:
+                    nextText = hasTrans ? trans : line.text
+                case .originalOnly:
+                    nextText = line.text
+                }
+            }
+        } else {
+            nextText = track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
+        }
+        if currentMenuBarLyric != nextText {
+            currentMenuBarLyric = nextText
+        }
+
+        let nextScroll: Double
+        if moment.current != nil,
+           MenuBarGlyph.needsScrolling(lyric: nextText, maxWidth: preferences.menuBarLyricsWidth) {
+            // Hold briefly at start (0...0.12), glide smoothly across (0.12...0.78),
+            // then hold the end/translation steady (0.78...1.0) so it is easy to read.
+            let p = min(1, max(0, moment.progress))
+            let raw: Double
+            if p <= 0.12 {
+                raw = 0
+            } else if p >= 0.78 {
+                raw = 1
+            } else {
+                let t = (p - 0.12) / (0.78 - 0.12)
+                raw = (1 - cos(t * .pi)) / 2
+            }
+            nextScroll = (raw * 120).rounded() / 120
+        } else {
+            nextScroll = 0
+        }
+        if abs(menuBarScrollFraction - nextScroll) > 0.004 {
+            menuBarScrollFraction = nextScroll
         }
     }
 
@@ -269,8 +372,28 @@ final class AppModel {
     }
 
     func playUpNext(_ item: UpNextItem) {
-        guard player.source == .appleMusic, let index = item.playlistIndex else { return }
-        player.playPlaylistTrack(at: index)
+        if player.source == .appleMusic, let index = item.playlistIndex {
+            player.playPlaylistTrack(at: index)
+            return
+        }
+        if player.source == .spotify, let uri = item.uri {
+            let context = spotify.playback?.contextURI
+            let useWebAPI = spotify.isSignedIn && spotify.playbackAccess != .needsSignIn
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if useWebAPI {
+                    // Web API switches tracks silently in the background without popping up Spotify's desktop window.
+                    let ok = await self.spotify.playTrack(uri)
+                    if !ok {
+                        self.player.playTrack(uri, inContext: context)
+                    }
+                } else {
+                    self.player.playTrack(uri, inContext: context)
+                }
+                try? await Task.sleep(for: .milliseconds(900))
+                self.spotify.refreshPlaybackExtras(force: true)
+            }
+        }
     }
 
     // MARK: Windows
@@ -313,6 +436,10 @@ final class AppModel {
     /// Puts cards or desktop lyrics back to their default spot on every display.
     func resetPlacements(for style: OverlayStyle) {
         preferences.placements.removeAll { $0.style == style }
+        overlay?.relayout()
+    }
+
+    func relayoutOverlays() {
         overlay?.relayout()
     }
 
@@ -364,7 +491,21 @@ final class AppModel {
         preferences.displayRules = result.rules
     }
 
-    func openSettings() {
+    func openSettings(for surface: OverlayStyle? = nil) {
+        if let surface {
+            switch surface {
+            case .card:
+                UserDefaults.standard.set("desktopLyrics", forKey: "v2.settings.selectedTab")
+                UserDefaults.standard.set("card", forKey: "v2.settings.appearanceTarget")
+            case .desktopLyrics:
+                UserDefaults.standard.set("desktopLyrics", forKey: "v2.settings.selectedTab")
+                UserDefaults.standard.set("desktopLyrics", forKey: "v2.settings.appearanceTarget")
+            case .island:
+                UserDefaults.standard.set("display", forKey: "v2.settings.selectedTab")
+            case .hidden:
+                break
+            }
+        }
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(model: self)
         }

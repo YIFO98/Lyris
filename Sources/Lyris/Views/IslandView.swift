@@ -13,19 +13,30 @@ struct IslandView: View {
     private var metrics: IslandMetrics { model.preferences.islandSize.metrics }
     private var notchHeight: CGFloat { display.map { IslandLayout.notchSize(on: $0).height } ?? 0 }
 
+    private var usesNotchBlend: Bool {
+        switch model.preferences.islandNotchMode {
+        case .automatic:
+            return display?.notch != nil
+        case .notched:
+            return true
+        case .notchless:
+            return false
+        }
+    }
+
     var body: some View {
         let metrics = metrics
         let lyricWidth = model.preferences.islandFitsLyrics ? state.lyricWidth : nil
         let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics, lyricWidth: lyricWidth) } ?? .zero
-        let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics) } ?? .zero
+        let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics, showsQueue: state.showsQueue) } ?? .zero
         let size = state.isExpanded ? expanded : compact
         let ear: CGFloat = state.isExpanded ? 14 : 8
+        let bottomRadius: CGFloat = state.isExpanded ? 28 : 16
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                IslandShape(earRadius: ear, bottomRadius: state.isExpanded ? 28 : 16)
-                    .fill(Color.black)
-                    .shadow(color: .black.opacity(state.isExpanded ? 0.4 : 0), radius: 20, y: 10)
+                islandBackdropView(ear: ear, bottomRadius: bottomRadius, size: size)
+                    .shadow(color: .black.opacity(state.isExpanded ? 0.42 : 0.18), radius: state.isExpanded ? 20 : 8, y: state.isExpanded ? 10 : 3)
                 Group {
                     if state.isExpanded {
                         expandedContent
@@ -43,10 +54,73 @@ struct IslandView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: state.isExpanded)
+        .animation(.spring(response: 0.38, dampingFraction: 0.84), value: state.showsQueue)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: model.preferences.islandSize)
         .animation(.spring(response: 0.5, dampingFraction: 0.86), value: lyricWidth)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private func islandBackdropView(ear: CGFloat, bottomRadius: CGFloat, size: CGSize) -> some View {
+        let shape = IslandShape(earRadius: ear, bottomRadius: bottomRadius)
+        let style = model.preferences.islandBackdrop
+        if style == .black {
+            shape.fill(Color.black)
+        } else {
+            let blend = usesNotchBlend
+            let capEnd = max(0.16, min(0.78, notchHeight / max(size.height, 1)))
+            let fadeEnd = min(0.98, capEnd + (state.isExpanded ? 0.24 : 0.30))
+            ZStack {
+                Group {
+                    switch style {
+                    case .artwork:
+                        Color.black
+                        ArtworkBackdrop(artwork: model.player.artwork, shade: 0.08)
+                    case .brand:
+                        Color.black
+                        BrandBackdrop()
+                    case .glass:
+                        Rectangle().fill(.ultraThinMaterial)
+                        Color.black.opacity(0.38)
+                    case .black:
+                        Color.black
+                    }
+                }
+                .clipShape(shape)
+
+                if blend {
+                    // Pure black across the physical camera housing height,
+                    // melting seamlessly into the cover gradient below.
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: capEnd),
+                            .init(color: .black.opacity(0.36), location: (capEnd + fadeEnd) / 2),
+                            .init(color: .clear, location: fadeEnd),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .clipShape(shape)
+                }
+
+                // Subtle bottom-contour ambient rim highlight.
+                shape.stroke(
+                    LinearGradient(
+                        stops: [
+                            .init(color: blend ? .clear : .white.opacity(0.18), location: 0),
+                            .init(color: blend ? .clear : .white.opacity(0.12), location: capEnd),
+                            .init(color: (model.artworkColor ?? .white).opacity(0.34), location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1.2
+                )
+                .clipShape(shape)
+            }
+        }
     }
 
     // MARK: Compact
@@ -95,20 +169,10 @@ struct IslandView: View {
                 HStack(spacing: 12) {
                     LikeButton(model: model, size: 13)
                     PlaylistMenu(model: model, size: 13)
-                    // The island has no room for the list; the lyrics
-                    // window shows it in place of the cover.
-                    Button {
-                        model.openLyricsWindow(showingQueue: true)
-                    } label: {
-                        Label("在歌词窗口看队列", systemImage: "list.bullet")
-                    }
-                    .noKeyboardFocus()
-                    .help("在歌词窗口看队列")
+                    QueueButton(isOn: Binding(get: { state.showsQueue }, set: { state.showsQueue = $0 }), size: 13)
                     DevicesMenu(model: model, size: 13)
-                    // Devices, up next, playlists.
-                    PlaybackMenu(model: model, size: 13)
-                    // Lyrics window, full screen and settings are in here too.
                     StyleSwitchMenu(model: model, current: .island, size: 13)
+                    SettingsGearButton(model: model, surface: .island, size: 13.5)
                 }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .medium))
@@ -124,6 +188,12 @@ struct IslandView: View {
                 tint: .white,
                 accessory: AnyView(VolumeBar(model: model, width: 110, size: 11, tint: .white))
             )
+            if state.showsQueue {
+                UpNextList(model: model, rowHeight: 22, fontSize: 12)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: IslandLayout.queueHeight - 14)
+                    .transition(.opacity)
+            }
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 14)

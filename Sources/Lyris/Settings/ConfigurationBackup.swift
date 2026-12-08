@@ -1,0 +1,454 @@
+import AppKit
+import Foundation
+import LyrisKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Portable JSON snapshot of user preferences, with modular opt-in sections
+/// so appearance, layout/shortcuts, translation settings, and API keys can
+/// be exported or imported independently.
+struct ConfigurationBackup: Codable {
+    struct AppearanceSection: Codable {
+        var appearance: LyricsAppearance
+        var cardAppearance: CardAppearance
+        var islandBackdrop: String
+        var islandNotchMode: String
+        var popupStyle: String
+        var popupBackdrop: Double
+        var settingsStyle: String
+        var settingsBackdrop: Double
+        var lyricFontName: String
+        var desktopLyricsWidth: Double
+        var desktopFitsLyrics: Bool
+        var islandSize: String
+        var islandFitsLyrics: Bool
+    }
+
+    struct DisplayAndControlsSection: Codable {
+        var defaultStyle: String
+        var displayRules: [DisplayStyleRule]
+        var placements: [OverlayPlacement]
+        var showsOverFullScreenApps: Bool
+        var styleSwitchEverywhere: Bool
+        var islandTrigger: String
+        var snapsToEdges: Bool
+        var desktopLyricsLocked: Bool
+        var showsMenuBarLyrics: Bool
+        var menuBarLyricsWidth: Double
+        var menuBarLyricsContent: String?
+        var hotkeysEnabled: Bool
+        var hotkeys: [HotkeyAction: KeyCombo]
+        var scrollAdjustsVolume: Bool
+        var autoHideEnabled: Bool
+        var watchedApps: [WatchedApp]
+        var playerSource: String
+        var showsTranslation: Bool
+        var sweepLyrics: Bool
+        var lyricOffset: Double
+    }
+
+    struct TranslationSection: Codable {
+        var translationEnabled: Bool
+        var translationTarget: String
+        var translationEngine: String
+        var translationStyle: String
+        var translationModels: [String: String]
+        var translationBaseURLs: [String: String]
+        var translationTwoStage: Bool
+        var translationSkipsOtherChinese: Bool
+        var translationNeverLanguages: [String]
+        var organizesArchiveByArtist: Bool
+        var modelPrices: [String: ModelPrice]
+        var displayCurrency: String
+        var exchangeRates: ExchangeRates
+    }
+
+    struct CredentialsSection: Codable {
+        var spotifyClientID: String?
+        var apiKeys: [String: String]
+    }
+
+    struct Selection: Equatable {
+        var appearance = true
+        var displayAndControls = true
+        var translation = true
+        /// Off by default so secrets are never exported by accident.
+        var credentials = false
+
+        var isEmpty: Bool {
+            !appearance && !displayAndControls && !translation && !credentials
+        }
+    }
+
+    static let currentFormatVersion = 1
+
+    private static let credentialAccounts: [KeychainStore.Account] = [
+        .claude, .deepSeek, .qwen, .gemini, .openAI,
+    ]
+
+    var formatVersion: Int = Self.currentFormatVersion
+    var appVersion: String
+    var exportedAt: String
+    var appearance: AppearanceSection?
+    var displayAndControls: DisplayAndControlsSection?
+    var translation: TranslationSection?
+    var credentials: CredentialsSection?
+
+    @MainActor
+    static func capture(from model: AppModel, selection: Selection) -> ConfigurationBackup {
+        let prefs = model.preferences
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+
+        var backup = ConfigurationBackup(
+            appVersion: AppModel.version,
+            exportedAt: formatter.string(from: Date())
+        )
+
+        if selection.appearance {
+            backup.appearance = AppearanceSection(
+                appearance: prefs.appearance,
+                cardAppearance: prefs.cardAppearance,
+                islandBackdrop: prefs.islandBackdrop.rawValue,
+                islandNotchMode: prefs.islandNotchMode.rawValue,
+                popupStyle: prefs.popupStyle.rawValue,
+                popupBackdrop: prefs.popupBackdrop,
+                settingsStyle: prefs.settingsStyle.rawValue,
+                settingsBackdrop: prefs.settingsBackdrop,
+                lyricFontName: prefs.lyricFontName,
+                desktopLyricsWidth: prefs.desktopLyricsWidth,
+                desktopFitsLyrics: prefs.desktopFitsLyrics,
+                islandSize: prefs.islandSize.rawValue,
+                islandFitsLyrics: prefs.islandFitsLyrics
+            )
+        }
+
+        if selection.displayAndControls {
+            backup.displayAndControls = DisplayAndControlsSection(
+                defaultStyle: prefs.defaultStyle.rawValue,
+                displayRules: prefs.displayRules,
+                placements: prefs.placements,
+                showsOverFullScreenApps: prefs.showsOverFullScreenApps,
+                styleSwitchEverywhere: prefs.styleSwitchEverywhere,
+                islandTrigger: prefs.islandTrigger.rawValue,
+                snapsToEdges: prefs.snapsToEdges,
+                desktopLyricsLocked: prefs.desktopLyricsLocked,
+                showsMenuBarLyrics: prefs.showsMenuBarLyrics,
+                menuBarLyricsWidth: prefs.menuBarLyricsWidth,
+                menuBarLyricsContent: prefs.menuBarLyricsContent.rawValue,
+                hotkeysEnabled: prefs.hotkeysEnabled,
+                hotkeys: prefs.hotkeys,
+                scrollAdjustsVolume: prefs.scrollAdjustsVolume,
+                autoHideEnabled: prefs.autoHideEnabled,
+                watchedApps: prefs.watchedApps,
+                playerSource: prefs.playerSource.rawValue,
+                showsTranslation: prefs.showsTranslation,
+                sweepLyrics: prefs.sweepLyrics,
+                lyricOffset: prefs.lyricOffset
+            )
+        }
+
+        if selection.translation {
+            backup.translation = TranslationSection(
+                translationEnabled: prefs.translationEnabled,
+                translationTarget: prefs.translationTarget,
+                translationEngine: prefs.translationEngine.rawValue,
+                translationStyle: prefs.translationStyle.rawValue,
+                translationModels: prefs.translationModels,
+                translationBaseURLs: prefs.translationBaseURLs,
+                translationTwoStage: prefs.translationTwoStage,
+                translationSkipsOtherChinese: prefs.translationSkipsOtherChinese,
+                translationNeverLanguages: prefs.translationNeverLanguages,
+                organizesArchiveByArtist: prefs.organizesArchiveByArtist,
+                modelPrices: prefs.modelPrices,
+                displayCurrency: prefs.displayCurrency.rawValue,
+                exchangeRates: prefs.exchangeRates
+            )
+        }
+
+        if selection.credentials {
+            var keys: [String: String] = [:]
+            for account in credentialAccounts {
+                if let value = KeychainStore.read(account), !value.isEmpty {
+                    keys[account.rawValue] = value
+                }
+            }
+            let clientID = prefs.spotifyClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+            backup.credentials = CredentialsSection(
+                spotifyClientID: clientID.isEmpty ? nil : clientID,
+                apiKeys: keys
+            )
+        }
+
+        return backup
+    }
+
+    @MainActor
+    func apply(to model: AppModel, selection: Selection) -> [String] {
+        let prefs = model.preferences
+        var applied: [String] = []
+
+        if selection.appearance, let section = appearance {
+            prefs.appearance = section.appearance
+            prefs.cardAppearance = section.cardAppearance
+            if let value = IslandBackdropStyle(rawValue: section.islandBackdrop) {
+                prefs.islandBackdrop = value
+            }
+            if let value = IslandNotchMode(rawValue: section.islandNotchMode) {
+                prefs.islandNotchMode = value
+            }
+            if let value = PopupStyle(rawValue: section.popupStyle) {
+                prefs.popupStyle = value
+            }
+            prefs.popupBackdrop = min(max(section.popupBackdrop, 0.15), 1)
+            if let value = PopupStyle(rawValue: section.settingsStyle) {
+                prefs.settingsStyle = value
+            }
+            prefs.settingsBackdrop = min(max(section.settingsBackdrop, 0.15), 1)
+            prefs.lyricFontName = section.lyricFontName
+            prefs.desktopLyricsWidth = min(max(section.desktopLyricsWidth, LyricsAppearance.widthRange.lowerBound), LyricsAppearance.widthRange.upperBound)
+            prefs.desktopFitsLyrics = section.desktopFitsLyrics
+            if let value = IslandSize(rawValue: section.islandSize) {
+                prefs.islandSize = value
+            }
+            prefs.islandFitsLyrics = section.islandFitsLyrics
+            applied.append("外观与皮肤")
+        }
+
+        if selection.displayAndControls, let section = displayAndControls {
+            if let value = OverlayStyle(rawValue: section.defaultStyle) {
+                prefs.defaultStyle = value
+            }
+            prefs.displayRules = section.displayRules
+            prefs.placements = section.placements
+            prefs.showsOverFullScreenApps = section.showsOverFullScreenApps
+            prefs.styleSwitchEverywhere = section.styleSwitchEverywhere
+            if let value = IslandTrigger(rawValue: section.islandTrigger) {
+                prefs.islandTrigger = value
+            }
+            prefs.snapsToEdges = section.snapsToEdges
+            prefs.desktopLyricsLocked = section.desktopLyricsLocked
+            prefs.showsMenuBarLyrics = section.showsMenuBarLyrics
+            prefs.menuBarLyricsWidth = min(max(section.menuBarLyricsWidth, 100), 340)
+            if let raw = section.menuBarLyricsContent, let value = MenuBarLyricsContent(rawValue: raw) {
+                prefs.menuBarLyricsContent = value
+            }
+            prefs.hotkeysEnabled = section.hotkeysEnabled
+            prefs.hotkeys = section.hotkeys
+            prefs.scrollAdjustsVolume = section.scrollAdjustsVolume
+            prefs.autoHideEnabled = section.autoHideEnabled
+            prefs.watchedApps = section.watchedApps
+            if let value = PlayerSourcePreference(rawValue: section.playerSource) {
+                prefs.playerSource = value
+            }
+            prefs.showsTranslation = section.showsTranslation
+            prefs.sweepLyrics = section.sweepLyrics
+            prefs.lyricOffset = min(max(section.lyricOffset, -5), 5)
+            model.relayoutOverlays()
+            applied.append("屏幕布局与快捷键")
+        }
+
+        if selection.translation, let section = translation {
+            prefs.translationEnabled = section.translationEnabled
+            prefs.translationTarget = section.translationTarget
+            if let value = TranslationEngine(rawValue: section.translationEngine) {
+                prefs.translationEngine = value
+            }
+            if let value = TranslationStyle(rawValue: section.translationStyle) {
+                prefs.translationStyle = value
+            }
+            prefs.translationModels = section.translationModels
+            prefs.translationBaseURLs = section.translationBaseURLs
+            prefs.translationTwoStage = section.translationTwoStage
+            prefs.translationSkipsOtherChinese = section.translationSkipsOtherChinese
+            prefs.translationNeverLanguages = section.translationNeverLanguages
+            prefs.organizesArchiveByArtist = section.organizesArchiveByArtist
+            prefs.modelPrices = section.modelPrices
+            if let value = Currency(rawValue: section.displayCurrency) {
+                prefs.displayCurrency = value
+            }
+            prefs.exchangeRates = section.exchangeRates
+            model.lyrics.translationSettingsChanged()
+            applied.append("翻译偏好与单价")
+        }
+
+        if selection.credentials, let section = credentials {
+            if let clientID = section.spotifyClientID, !clientID.isEmpty {
+                prefs.spotifyClientID = clientID
+            }
+            for account in Self.credentialAccounts {
+                if let key = section.apiKeys[account.rawValue], !key.isEmpty {
+                    KeychainStore.save(key, for: account)
+                }
+            }
+            model.lyrics.translationSettingsChanged()
+            applied.append("API Key 与 Client ID")
+        }
+
+        return applied
+    }
+
+    func encodedData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    static func decode(from data: Data) throws -> ConfigurationBackup {
+        try JSONDecoder().decode(ConfigurationBackup.self, from: data)
+    }
+
+    static func defaultFilename() -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "America/Los_Angeles")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "Lyris-配置-\(formatter.string(from: Date())).json"
+    }
+}
+
+// MARK: - Export & Import Sheets
+
+struct ConfigurationExportSheet: View {
+    let model: AppModel
+    let onFinish: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection = ConfigurationBackup.Selection()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("导出 Lyris 配置")
+                .font(.headline)
+            Text("选择要写入备份文件的模块，方便换电脑或调乱后随时恢复：")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("外观与皮肤（桌面歌词、小卡片、灵动岛、弹窗与设置透明度、字体）", isOn: $selection.appearance)
+                Toggle("屏幕布局与快捷键（各屏样式、位置吸附、菜单栏歌词、快捷键）", isOn: $selection.displayAndControls)
+                Toggle("翻译偏好与单价（目标语言、翻译风格、按歌手归档、自定义单价）", isOn: $selection.translation)
+                Divider()
+                Toggle("包含 API Key 与 Spotify Client ID（默认不勾选）", isOn: $selection.credentials)
+            }
+            .font(.callout)
+
+            if selection.credentials {
+                Label(
+                    "导出的 JSON 会明文包含钥匙串里的翻译 API Key 与 Spotify Client ID，仅限你本人迁移设备使用，请勿发给他人或上传公开仓库（Spotify 登录令牌不会导出）。",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Button("取消", role: .cancel) { dismiss() }
+                Spacer()
+                Button("导出文件…") { saveToFile() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selection.isEmpty)
+            }
+            .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    private func saveToFile() {
+        let backup = ConfigurationBackup.capture(from: model, selection: selection)
+        let panel = NSSavePanel()
+        panel.title = "导出 Lyris 配置文件"
+        panel.prompt = "导出"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = ConfigurationBackup.defaultFilename()
+        panel.canCreateDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try backup.encodedData()
+            try data.write(to: url, options: .atomic)
+            onFinish("已导出配置到「\(url.lastPathComponent)」。")
+            dismiss()
+        } catch {
+            onFinish("导出失败：\(error.localizedDescription)")
+            dismiss()
+        }
+    }
+}
+
+struct ConfigurationImportSheet: View, Identifiable {
+    let id = UUID()
+    let model: AppModel
+    let backup: ConfigurationBackup
+    let fileName: String
+    let onFinish: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: ConfigurationBackup.Selection
+
+    init(model: AppModel, backup: ConfigurationBackup, fileName: String, onFinish: @escaping (String) -> Void) {
+        self.model = model
+        self.backup = backup
+        self.fileName = fileName
+        self.onFinish = onFinish
+        _selection = State(initialValue: ConfigurationBackup.Selection(
+            appearance: backup.appearance != nil,
+            displayAndControls: backup.displayAndControls != nil,
+            translation: backup.translation != nil,
+            credentials: backup.credentials != nil
+        ))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("导入配置：\(fileName)")
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("备份版本：Lyris \(backup.appVersion) · 勾选要覆盖到当前电脑的模块：")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("外观与皮肤", isOn: $selection.appearance)
+                    .disabled(backup.appearance == nil)
+                Toggle("屏幕布局与快捷键", isOn: $selection.displayAndControls)
+                    .disabled(backup.displayAndControls == nil)
+                Toggle("翻译偏好与单价", isOn: $selection.translation)
+                    .disabled(backup.translation == nil)
+                Divider()
+                Toggle("API Key 与 Spotify Client ID\(backup.credentials == nil ? "（此备份未包含）" : "")", isOn: $selection.credentials)
+                    .disabled(backup.credentials == nil)
+            }
+            .font(.callout)
+
+            if selection.credentials, backup.credentials != nil {
+                Label(
+                    "将用备份中的非空 API Key 与 Client ID 更新本机钥匙串与设置。",
+                    systemImage: "key.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+
+            HStack {
+                Button("取消", role: .cancel) { dismiss() }
+                Spacer()
+                Button("立即应用") {
+                    let applied = backup.apply(to: model, selection: selection)
+                    let summary = applied.isEmpty ? "没有勾选要导入的模块。" : "已导入：\(applied.joined(separator: "、"))。"
+                    onFinish(summary)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(selection.isEmpty)
+            }
+            .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+}

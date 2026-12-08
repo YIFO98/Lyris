@@ -413,6 +413,19 @@ struct PlaylistMenu: View {
                 }
             }
             Divider()
+            if model.showsSpotifyPlaybackExtras, spotify.playbackAccess != .needsSignIn {
+                Menu("播放我的歌单") {
+                    Button("喜欢的歌曲") { spotify.playLikedSongs() }
+                        .disabled(spotify.userID == nil)
+                    if !spotify.allPlaylists.isEmpty { Divider() }
+                    ForEach(spotify.allPlaylists) { playlist in
+                        Button(playlist.name) { spotify.play(playlist) }
+                    }
+                    if spotify.allPlaylists.isEmpty {
+                        Text(spotify.playlistState == .loading ? "正在读取歌单…" : "没有读到歌单")
+                    }
+                }
+            }
             Button("刷新歌单列表") { spotify.loadPlaylists() }
         }
         if let message = spotify.playlistMessage {
@@ -467,7 +480,8 @@ struct StyleSwitchMenu: View {
         } else {
             Menu {
                 if let switchStyle {
-                    Section("屏幕上显示") {
+                    let sectionTitle = model.preferences.styleSwitchEverywhere ? "所有屏幕显示" : "当前屏幕显示"
+                    Section(sectionTitle) {
                         ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
                             Button {
                                 switchStyle(style)
@@ -475,6 +489,17 @@ struct StyleSwitchMenu: View {
                                 Label(style == current ? "\(style.title)（当前）" : "换成\(style.title)", systemImage: style.symbol)
                             }
                             .disabled(style == current)
+                        }
+                    }
+                    if !model.preferences.styleSwitchEverywhere, model.displays.displays.count > 1 {
+                        Menu("所有屏幕一起换成") {
+                            ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
+                                Button {
+                                    model.setStyleEverywhere(style)
+                                } label: {
+                                    Label(style.title, systemImage: style.symbol)
+                                }
+                            }
                         }
                     }
                 }
@@ -493,9 +518,13 @@ struct StyleSwitchMenu: View {
                     }
                 }
                 Divider()
-                Button("设置…") { model.openSettings() }
+                Button {
+                    model.openSettings(for: current)
+                } label: {
+                    Label("设置…", systemImage: "gear")
+                }
             } label: {
-                Label("显示方式", systemImage: "rectangle.on.rectangle")
+                Label("切换显示画面", systemImage: "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
             }
@@ -503,8 +532,37 @@ struct StyleSwitchMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help("换成灵动岛、小卡片、桌面歌词，或打开歌词窗口、沉浸全屏")
+            .help("切换显示画面（灵动岛 / 小卡片 / 桌面歌词 / 整页歌词）")
         }
+    }
+}
+
+/// Dedicated Settings button using macOS System Settings' spoked gear icon.
+struct SettingsGearButton: View {
+    let model: AppModel
+    var surface: OverlayStyle? = nil
+    var size: CGFloat = 12
+
+    private var tooltip: String {
+        switch surface {
+        case .card: "小卡片外观与设置"
+        case .desktopLyrics: "桌面歌词外观与设置"
+        case .island: "灵动岛与屏幕设置"
+        default: "打开设置"
+        }
+    }
+
+    var body: some View {
+        Button {
+            model.openSettings(for: surface)
+        } label: {
+            Label(tooltip, systemImage: "gear")
+                .labelStyle(.iconOnly)
+                .font(.system(size: size, weight: .semibold))
+        }
+        .buttonStyle(.plain)
+        .noKeyboardFocus()
+        .help(tooltip)
     }
 }
 

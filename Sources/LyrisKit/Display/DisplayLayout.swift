@@ -46,6 +46,19 @@ public enum OverlayStyle: String, Equatable, Hashable, Sendable, Codable, CaseIt
     /// A large lyric bar with adjustable glass.
     case desktopLyrics
     case hidden
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == "wallpaper" {
+            self = .card
+        } else if let value = Self(rawValue: raw) {
+            self = value
+        } else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Unknown OverlayStyle: \(raw)")
+            )
+        }
+    }
 }
 
 /// A style the user picked for one display.
@@ -222,6 +235,8 @@ public enum IslandLayout {
     public static let expandedWidth: CGFloat = 560
     /// Height of the expanded content below the camera housing.
     public static let expandedBodyHeight: CGFloat = 168
+    /// Extra height added inside the expanded island when its queue dropdown is open.
+    public static let queueHeight: CGFloat = 176
     /// Transparent room around the expanded island for its shadow.
     public static let shadowMargin: CGFloat = 28
 
@@ -254,11 +269,11 @@ public enum IslandLayout {
         return CGSize(width: width, height: notch.height + metrics.shelfHeight)
     }
 
-    public static func expandedSize(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGSize {
+    public static func expandedSize(on display: DisplayDescriptor, metrics: IslandMetrics, showsQueue: Bool = false) -> CGSize {
         let notch = notchSize(on: display)
         return CGSize(
             width: max(expandedWidth, compactSize(on: display, metrics: metrics).width + 40),
-            height: notch.height + expandedBodyHeight
+            height: notch.height + expandedBodyHeight + (showsQueue ? queueHeight : 0)
         )
     }
 
@@ -268,7 +283,7 @@ public enum IslandLayout {
     }
 
     public static func panelFrame(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGRect {
-        let expanded = expandedSize(on: display, metrics: metrics)
+        let expanded = expandedSize(on: display, metrics: metrics, showsQueue: true)
         let compact = compactSize(on: display, metrics: metrics)
         let width = max(expanded.width, compact.width) + shadowMargin * 2
         let height = max(expanded.height, compact.height) + shadowMargin
@@ -281,9 +296,15 @@ public enum IslandLayout {
     }
 
     /// Screen area covered by the island in the given state.
-    public static func islandRect(on display: DisplayDescriptor, metrics: IslandMetrics, expanded: Bool, lyricWidth: CGFloat? = nil) -> CGRect {
+    public static func islandRect(
+        on display: DisplayDescriptor,
+        metrics: IslandMetrics,
+        expanded: Bool,
+        showsQueue: Bool = false,
+        lyricWidth: CGFloat? = nil
+    ) -> CGRect {
         let size = expanded
-            ? expandedSize(on: display, metrics: metrics)
+            ? expandedSize(on: display, metrics: metrics, showsQueue: showsQueue)
             : compactSize(on: display, metrics: metrics, lyricWidth: lyricWidth)
         return CGRect(
             x: display.frame.midX - size.width / 2,

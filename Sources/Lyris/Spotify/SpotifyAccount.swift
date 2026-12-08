@@ -432,6 +432,15 @@ final class SpotifyAccount {
         play(contextURI: SpotifyPlayer.likedSongsURI(userID: userID), name: "喜欢的歌曲")
     }
 
+    /// Plays a queued track over the Web API so Spotify switches silently in
+    /// the background without popping its desktop window to the front.
+    func playTrack(_ trackURI: String) async -> Bool {
+        let contextURI = playback?.contextURI
+        return await runPlayerCommand { token in
+            try await self.playerAPI.playTrack(trackURI, inContext: contextURI, accessToken: token)
+        }
+    }
+
     private func play(contextURI: String, name: String) {
         Task {
             let done = await runPlayerCommand { token in

@@ -98,6 +98,64 @@ enum IslandSize: String, CaseIterable, Identifiable {
     }
 }
 
+enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
+    case artwork
+    case brand
+    case glass
+    case black
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .artwork: "封面渐变"
+        case .brand: "刘海光"
+        case .glass: "液态玻璃"
+        case .black: "纯黑"
+        }
+    }
+}
+
+enum IslandNotchMode: String, CaseIterable, Identifiable, Codable {
+    case automatic
+    case notched
+    case notchless
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .automatic: "自动（按屏幕刘海）"
+        case .notched: "有刘海（黑顶溶彩）"
+        case .notchless: "无刘海（整块铺满）"
+        }
+    }
+}
+
+enum MenuBarLyricsContent: String, CaseIterable, Identifiable, Codable {
+    case bilingualScroll
+    case translationFirst
+    case originalOnly
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .bilingualScroll: "双语跟随滚动"
+        case .translationFirst: "优先显示译文"
+        case .originalOnly: "仅显示原文"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .bilingualScroll: "双语滚动"
+        case .translationFirst: "优先译文"
+        case .originalOnly: "仅原文"
+        }
+    }
+}
+
 extension OverlayStyle: Identifiable {
     public var id: Self { self }
 
@@ -112,7 +170,7 @@ extension OverlayStyle: Identifiable {
 
     var detail: String {
         switch self {
-        case .island: "挂在屏幕顶部正中，悬停或点击展开；没有刘海的屏幕也一样"
+        case .island: "挂在屏幕顶部正中，悬停或点击展开；有刘海自动黑顶溶彩，无刘海整块渐变"
         case .card: "角落里的小卡片，封面、歌词和翻译都在，可以拖动"
         case .desktopLyrics: "大号歌词条，玻璃、透明度、字号都能调"
         case .hidden: "这块屏幕不显示"
@@ -167,6 +225,36 @@ final class Preferences {
     /// The collapsed island narrows to fit short lines.
     var islandFitsLyrics: Bool {
         didSet { defaults.set(islandFitsLyrics, forKey: Keys.islandFitsLyrics) }
+    }
+
+    /// Skin of the Dynamic Island (cover gradient, brand light, glass, or pure black).
+    var islandBackdrop: IslandBackdropStyle {
+        didSet { defaults.set(islandBackdrop.rawValue, forKey: Keys.islandBackdrop) }
+    }
+
+    /// How the Dynamic Island blends with the top camera notch (auto-detect or manual override).
+    var islandNotchMode: IslandNotchMode {
+        didSet { defaults.set(islandNotchMode.rawValue, forKey: Keys.islandNotchMode) }
+    }
+
+    /// Show the current lyric line directly in the macOS top menu bar alongside the Lyris icon.
+    var showsMenuBarLyrics: Bool {
+        didSet { defaults.set(showsMenuBarLyrics, forKey: Keys.showsMenuBarLyrics) }
+    }
+
+    /// Maximum width in points for the live lyric text shown in the top menu bar.
+    var menuBarLyricsWidth: Double {
+        didSet { defaults.set(menuBarLyricsWidth, forKey: Keys.menuBarLyricsWidth) }
+    }
+
+    /// Whether the top menu bar shows bilingual follow-scrolling lyrics, translation first, or original only.
+    var menuBarLyricsContent: MenuBarLyricsContent {
+        didSet { defaults.set(menuBarLyricsContent.rawValue, forKey: Keys.menuBarLyricsContent) }
+    }
+
+    /// Automatically stores new translations inside `<Artist>/` subfolders.
+    var organizesArchiveByArtist: Bool {
+        didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
     }
 
     /// Desktop lyrics only as wide as the current line needs, up to
@@ -397,8 +485,12 @@ final class Preferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaultStyle = defaults.string(forKey: Keys.defaultStyle)
-            .flatMap(OverlayStyle.init(rawValue:)) ?? Self.migratedDefaultStyle(defaults)
+        let storedDefaultStyle = defaults.string(forKey: Keys.defaultStyle)
+        if storedDefaultStyle == "wallpaper" {
+            defaultStyle = .card
+        } else {
+            defaultStyle = storedDefaultStyle.flatMap(OverlayStyle.init(rawValue:)) ?? Self.migratedDefaultStyle(defaults)
+        }
         displayRules = Self.load([DisplayStyleRule].self, from: defaults, key: Keys.displayRules) ?? []
         showsOverFullScreenApps = defaults.bool(forKey: Keys.showsOverFullScreenApps)
         islandTrigger = defaults.string(forKey: Keys.islandTrigger)
@@ -407,7 +499,7 @@ final class Preferences {
             .flatMap(IslandSize.init(rawValue:)) ?? .standard
         islandFitsLyrics = defaults.object(forKey: Keys.islandFitsLyrics) as? Bool ?? true
         desktopFitsLyrics = defaults.object(forKey: Keys.desktopFitsLyrics) as? Bool ?? true
-        styleSwitchEverywhere = defaults.object(forKey: Keys.styleSwitchEverywhere) as? Bool ?? true
+        styleSwitchEverywhere = defaults.object(forKey: Keys.styleSwitchEverywhere) as? Bool ?? false
         desktopLyricsLocked = defaults.object(forKey: Keys.desktopLyricsLocked) as? Bool
             ?? defaults.bool(forKey: Keys.legacyClickThrough)
         desktopLyricsWidth = defaults.object(forKey: Keys.desktopLyricsWidth) as? Double
@@ -458,6 +550,16 @@ final class Preferences {
             .flatMap(PlayerSourcePreference.init(rawValue:)) ?? .automatic
         scrollAdjustsVolume = defaults.object(forKey: Keys.scrollAdjustsVolume) as? Bool ?? true
         snapsToEdges = defaults.object(forKey: Keys.snapsToEdges) as? Bool ?? true
+        islandBackdrop = defaults.string(forKey: Keys.islandBackdrop)
+            .flatMap(IslandBackdropStyle.init(rawValue:)) ?? .artwork
+        islandNotchMode = defaults.string(forKey: Keys.islandNotchMode)
+            .flatMap(IslandNotchMode.init(rawValue:)) ?? .automatic
+        showsMenuBarLyrics = defaults.object(forKey: Keys.showsMenuBarLyrics) as? Bool ?? false
+        let storedMenuWidth = defaults.double(forKey: Keys.menuBarLyricsWidth)
+        menuBarLyricsWidth = storedMenuWidth > 0 ? min(max(storedMenuWidth, 100), 340) : 190
+        menuBarLyricsContent = defaults.string(forKey: Keys.menuBarLyricsContent)
+            .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
+        organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
             save(hotkeys, forKey: Keys.hotkeys)
@@ -494,7 +596,7 @@ final class Preferences {
         static let islandSize = "v2.island.size"
         static let islandFitsLyrics = "v2.island.fitsLyrics"
         static let desktopFitsLyrics = "v2.desktop.fitsLyrics"
-        static let styleSwitchEverywhere = "v2.style.switchEverywhere"
+        static let styleSwitchEverywhere = "v2.style.switchEverywhere.perDisplay"
         static let desktopLyricsLocked = "v2.desktopLyrics.locked"
         static let desktopLyricsWidth = "v2.desktopLyrics.width"
         static let appearance = "v2.desktopLyrics.appearance"
@@ -532,6 +634,12 @@ final class Preferences {
         static let playerSource = "v2.player.source"
         static let scrollAdjustsVolume = "v2.volume.scroll"
         static let snapsToEdges = "v2.overlay.snap"
+        static let islandBackdrop = "v2.island.backdrop"
+        static let islandNotchMode = "v2.island.notchMode"
+        static let showsMenuBarLyrics = "v2.menubar.showsLyrics"
+        static let menuBarLyricsWidth = "v2.menubar.lyricsWidth"
+        static let menuBarLyricsContent = "v2.menubar.lyricsContent"
+        static let organizesArchiveByArtist = "v2.translation.groupByArtist"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

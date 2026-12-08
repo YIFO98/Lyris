@@ -2,21 +2,28 @@ import AppKit
 import LyrisKit
 import SwiftUI
 
-/// The status-item icon.
+/// The status-item icon (with optional live lyric strip in the top menu bar).
 struct MenuBarLabel: View {
     let model: AppModel
 
     var body: some View {
-        Image(nsImage: MenuBarGlyph.image)
-            .accessibilityLabel("Lyris")
+        let lyric = model.preferences.showsMenuBarLyrics ? model.currentMenuBarLyric : nil
+        Image(nsImage: MenuBarGlyph.statusImage(
+            lyric: lyric,
+            maxWidth: model.preferences.menuBarLyricsWidth,
+            scrollFraction: model.menuBarScrollFraction
+        ))
+        .accessibilityLabel(lyric.map { "Lyris：\($0)" } ?? "Lyris")
     }
 }
 
 /// Window shown from the menu-bar icon.
 struct MenuBarView: View {
     let model: AppModel
+    private static let cornerRadius: CGFloat = 22
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 14) {
             PlayerStatusView(model: model)
             HairLine()
@@ -26,16 +33,26 @@ struct MenuBarView: View {
             footer
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 368)
         .foregroundStyle(.white)
         .tint(.white)
         .background {
             PopupBackdrop(style: model.preferences.popupStyle, artwork: model.player.artwork, strength: model.preferences.popupBackdrop)
-                .ignoresSafeArea()
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [.white.opacity(0.24), .white.opacity(0.08)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.8
+            )
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()
-        .background(PopoverFocusClearer())
+        .background(PopoverFocusClearer(cornerRadius: Self.cornerRadius))
     }
 
     private var footer: some View {
@@ -50,7 +67,7 @@ struct MenuBarView: View {
             Button {
                 model.openSettings()
             } label: {
-                Label("设置", systemImage: "gearshape")
+                Label("设置", systemImage: "gear")
             }
             .keyboardShortcut(",", modifiers: .command)
             Button {
@@ -86,7 +103,7 @@ struct PopupBackdrop: View {
                 BrandBackdrop()
                     .opacity(strength)
             case .glass:
-                Color.black.opacity(0.25)
+                Color.black.opacity(0.06 + 0.34 * min(1, max(0.15, strength)))
             case .solid:
                 Color(red: 0.07, green: 0.065, blue: 0.08)
             }
@@ -107,11 +124,12 @@ private struct PopupStyleMenu: View {
                 }
             }
             .pickerStyle(.inline)
-            if preferences.popupStyle.hasGlow {
-                Picker("浓淡", selection: $preferences.popupBackdrop) {
-                    Text("浓").tag(1.0)
-                    Text("中").tag(0.7)
-                    Text("淡").tag(0.4)
+            if preferences.popupStyle != .solid {
+                Picker("透明度 / 浓淡", selection: $preferences.popupBackdrop) {
+                    Text("浓 (100%)").tag(1.0)
+                    Text("中 (70%)").tag(0.7)
+                    Text("淡 (40%)").tag(0.4)
+                    Text("极透 (20%)").tag(0.2)
                 }
                 .pickerStyle(.inline)
             }
@@ -265,7 +283,7 @@ private struct NowPlayingSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                ArtworkView(artwork: model.player.artwork, size: 60, cornerRadius: 10)
+                ArtworkView(artwork: model.player.artwork, size: 60, cornerRadius: 13)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.player.track?.title ?? "")
                         .font(.headline)
@@ -309,31 +327,39 @@ private struct MenuLyricPreview: View {
     var body: some View {
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
-            VStack(alignment: .leading, spacing: 6) {
-                if moment.current != nil || moment.next != nil {
-                    line(moment.current, style: .current)
-                    if model.preferences.showsTranslation,
-                       let translation = moment.current?.translation, !translation.isEmpty {
-                        Text(translation)
-                            .font(LyricFont.font(family: model.preferences.lyricFontName, size: 12, weight: .regular))
+            ZStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if moment.current != nil || moment.next != nil {
+                        line(moment.current, style: .current)
+                        if model.preferences.showsTranslation,
+                           let translation = moment.current?.translation, !translation.isEmpty {
+                            Text(translation)
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.68))
+                        }
+                        line(moment.next, style: .upcoming)
+                    } else {
+                        Text(statusText)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    line(moment.next, style: .upcoming)
-                } else {
-                    Text(statusText)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
                 }
+                .id(moment.index ?? -1)
+                .transition(.asymmetric(
+                    insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.06)),
+                    removal: .opacity.animation(.easeIn(duration: 0.06))
+                ))
             }
             .lineLimit(2)
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .padding(12)
+            .clipped()
             .background {
-                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                 shape.fill(.white.opacity(0.08))
-                shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5)
+                shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
             }
-            .animation(.easeOut(duration: 0.25), value: moment.index)
+            .animation(.easeOut(duration: 0.22), value: moment.index)
         }
     }
 
@@ -352,8 +378,6 @@ private struct MenuLyricPreview: View {
                     weight: style == .current ? .semibold : .regular
                 ))
                 .foregroundStyle(style == .current ? .primary : .tertiary)
-                .id(line.id)
-                .transition(.opacity)
         }
     }
 
@@ -385,11 +409,11 @@ private struct PresentationControls: View {
                 .foregroundStyle(.white.opacity(0.6))
             if displays.count > 1 {
                 let shared = Set(displays.map { model.style(for: $0) })
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Text("全部")
                         .font(.callout)
                         .foregroundStyle(.white.opacity(0.7))
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
                     ForEach(OverlayStyle.allCases) { style in
                         let selected = shared == [style]
                         Button(style.title) { model.setStyleEverywhere(style) }
@@ -415,7 +439,7 @@ private struct PresentationControls: View {
                 }
             } else {
                 let current = displays.first.map { model.style(for: $0) } ?? preferences.defaultStyle
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     ForEach(OverlayStyle.allCases) { style in
                         Button(style.title) { model.setStyleEverywhere(style) }
                             .buttonStyle(ChipButtonStyle(selected: style == current, fills: true))
@@ -423,6 +447,44 @@ private struct PresentationControls: View {
                     }
                 }
             }
+            HStack(spacing: 8) {
+                Label("顶部菜单栏实时歌词", systemImage: "menubar.rectangle")
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.88))
+                Spacer(minLength: 4)
+                if preferences.showsMenuBarLyrics {
+                    Menu {
+                        ForEach(MenuBarLyricsContent.allCases) { mode in
+                            Button {
+                                preferences.menuBarLyricsContent = mode
+                            } label: {
+                                if mode == preferences.menuBarLyricsContent {
+                                    Label(mode.title, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(preferences.menuBarLyricsContent.shortTitle)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .opacity(0.7)
+                        }
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(ChipButtonStyle())
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+                Toggle("", isOn: $preferences.showsMenuBarLyrics)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(BrandBackdrop.coral)
+            }
+            .padding(.top, 2)
             if preferences.desktopLyricsLocked {
                 Button {
                     preferences.desktopLyricsLocked = false
@@ -589,13 +651,18 @@ enum SystemSettings {
 /// Only when the popover opens: clearing on every update would also take
 /// focus away from anything the user clicked into.
 private struct PopoverFocusClearer: NSViewRepresentable {
+    var cornerRadius: CGFloat = 22
+
     func makeNSView(context: Context) -> NSView {
-        FocusClearingView()
+        let view = FocusClearingView()
+        view.cornerRadius = cornerRadius
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     private final class FocusClearingView: NSView {
+        var cornerRadius: CGFloat = 22
         private var observer: NSObjectProtocol?
 
         override func viewDidMoveToWindow() {
@@ -603,6 +670,7 @@ private struct PopoverFocusClearer: NSViewRepresentable {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
             guard let window else { return }
+            stylePopoverWindow(window)
             clearFocus()
             // The popover window can be reused, so also on every reopen.
             observer = NotificationCenter.default.addObserver(
@@ -610,8 +678,30 @@ private struct PopoverFocusClearer: NSViewRepresentable {
                 object: window,
                 queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.clearFocus() }
+                MainActor.assumeIsolated {
+                    guard let self, let win = self.window else { return }
+                    self.stylePopoverWindow(win)
+                    self.clearFocus()
+                }
             }
+        }
+
+        private func stylePopoverWindow(_ window: NSWindow) {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            if let contentView = window.contentView {
+                contentView.wantsLayer = true
+                contentView.layer?.cornerRadius = cornerRadius
+                contentView.layer?.cornerCurve = .continuous
+                contentView.layer?.masksToBounds = true
+                if let frameView = contentView.superview {
+                    frameView.wantsLayer = true
+                    frameView.layer?.cornerRadius = cornerRadius
+                    frameView.layer?.cornerCurve = .continuous
+                    frameView.layer?.masksToBounds = true
+                }
+            }
+            window.invalidateShadow()
         }
 
         private func clearFocus() {

@@ -4,7 +4,7 @@ import SwiftUI
 
 enum CardLayout {
     /// Panel size; the card itself is 6 points smaller on each side.
-    static let size = CGSize(width: 348, height: 134)
+    static let size = CGSize(width: 376, height: 136)
     static let cornerRadius: CGFloat = 20
     /// Extra panel height while the queue list shows under the card.
     static let queueHeight: CGFloat = 196
@@ -62,7 +62,8 @@ struct CardView: View {
                             .transition(Self.swap)
                     }
                 }
-                .frame(height: 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 18)
                 CardLyricLines(model: model)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 PlaybackProgress(
@@ -71,13 +72,15 @@ struct CardView: View {
                     showsTimes: true,
                     tint: (appearance.background == .artwork || appearance.background == .brand) ? .white : artwork ?? .white,
                     // Under the pointer the volume bar sits between the times.
-                    accessory: hover.isHovering ? AnyView(VolumeBar(model: model, width: 70, size: 10)) : nil
+                    accessory: hover.isHovering ? AnyView(VolumeBar(model: model, width: 82, size: 10)) : nil
                 )
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .foregroundStyle(text)
         .padding(12)
         .frame(width: CardLayout.size.width - 12, height: CardLayout.size.height - 12)
+        .clipped()
         .background(LyricsBackground(appearance: appearance, cornerRadius: CardLayout.cornerRadius, artworkTint: artwork, artwork: model.player.artwork))
         .background(OuterShadow(cornerRadius: CardLayout.cornerRadius, opacity: 0.28, radius: 4, y: 2))
         .environment(\.colorScheme, (appearance.background == .artwork || appearance.background == .brand) ? .dark : appearance.colorScheme(system: colorScheme))
@@ -101,40 +104,48 @@ struct CardView: View {
         HStack(spacing: 6) {
             Group {
                 if let track = model.player.track {
-                    let album = track.album.isEmpty ? "" : "  ·  " + track.album
-                    Text(track.title).fontWeight(.semibold) + Text("  ·  " + track.artist + album)
+                    let artistPart = track.artist.isEmpty ? "" : " · " + track.artist
+                    Text(track.title)
+                        .fontWeight(.medium)
+                        .foregroundColor(.primary.opacity(0.74))
+                    + Text(artistPart)
+                        .fontWeight(.regular)
+                        .foregroundColor(.primary.opacity(0.46))
                 } else {
                     Text("Lyris")
+                        .foregroundColor(.primary.opacity(0.6))
                 }
             }
             .font(.system(size: 11))
             .lineLimit(1)
-            .opacity(0.72)
+            .truncationMode(.tail)
             Spacer(minLength: 0)
             LikeButton(model: model, size: 11)
         }
     }
 
     /// Spotify's order: shuffle, previous, play, next, repeat; then the
-    /// song (heart, playlists), the queue, the device and the style menu
-    /// (lyrics window, full screen, settings). The volume bar is in the
-    /// row of times below.
+    /// song (heart, playlists), the queue, the device, style switcher and
+    /// dedicated macOS Settings gear button. The volume bar is in the row
+    /// of times below.
     private var controls: some View {
-        HStack(spacing: 10) {
-            FullTransport(model: model, size: 11, spacing: 10)
-            Spacer(minLength: 0)
-            HStack(spacing: 10) {
+        HStack(spacing: 6) {
+            FullTransport(model: model, size: 10.5, spacing: 7)
+            Spacer(minLength: 4)
+            HStack(spacing: 7.5) {
                 LikeButton(model: model, size: 11)
                 PlaylistMenu(model: model, size: 11)
                 QueueButton(isOn: Binding(get: { hover.showsQueue }, set: { hover.showsQueue = $0 }), size: 11)
                 DevicesMenu(model: model, size: 11)
                 StyleSwitchMenu(model: model, current: .card, size: 11)
+                SettingsGearButton(model: model, surface: .card, size: 11.5)
             }
             .labelStyle(.iconOnly)
             .font(.system(size: 11, weight: .semibold))
-            .opacity(0.8)
+            .opacity(0.88)
             .buttonStyle(.plain)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -146,19 +157,21 @@ private struct CardLyricLines: View {
             let moment = model.moment()
             let fontName = model.preferences.lyricFontName
             ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     SweepText.make(primary(moment), progress: model.sweep(moment))
-                        .font(LyricFont.font(family: fontName, size: 14.5, weight: .semibold))
+                        .font(LyricFont.font(family: fontName, size: 15, weight: .semibold))
                         .lineLimit(2)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.82)
                         .fixedSize(horizontal: false, vertical: true)
                     let secondary = moment.current == nil ? "" : model.secondLine(moment)
                     if !secondary.isEmpty {
+                        // Clean, light system sans-serif for the translation so a
+                        // heavy/display lyric font never turns the small card cluttered.
                         Text(secondary)
-                            .font(LyricFont.font(family: fontName, size: 11.5, weight: .medium))
-                            .opacity(0.68)
+                            .font(.system(size: 11.5, weight: .regular))
+                            .opacity(0.60)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .minimumScaleFactor(0.85)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)

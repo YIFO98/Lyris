@@ -104,6 +104,7 @@ struct DesktopLyricsView: View {
                 isLyric: moment.current.map { !$0.isInterlude } ?? false,
                 castsShadow: true,
                 trackInfo: trackInfo,
+                hidesTrackInfo: hover.isHovering,
                 fontName: model.preferences.lyricFontName
             )
             // Faded to stay out of the way; clear again under the pointer.
@@ -116,7 +117,7 @@ struct DesktopLyricsView: View {
             .background { grabArea(appearance) }
             .overlay(alignment: .topTrailing) {
                 if hover.isHovering {
-                    controls
+                    controls(for: appearance)
                         .transition(.opacity)
                 }
             }
@@ -154,52 +155,67 @@ struct DesktopLyricsView: View {
 
     /// Like Spotify's player bar: shuffle, previous, play, next, repeat;
     /// the volume bar; the song (heart, playlists), the queue, the device
-    /// and more playback; then the bar itself (style, lock, look). On a
-    /// narrow bar a shorter set shows instead.
-    private var controls: some View {
-        ViewThatFits(in: .horizontal) {
-            controlBar(full: true)
-            controlBar(full: false)
+    /// and more playback; then the bar itself (style, lock, look). Adapts
+    /// its tint and color scheme to blend seamlessly with the lyric card.
+    private func controls(for appearance: LyricsAppearance) -> some View {
+        let scheme = controlColorScheme(for: appearance)
+        return ViewThatFits(in: .horizontal) {
+            controlBar(full: true, appearance: appearance, scheme: scheme)
+            controlBar(full: false, appearance: appearance, scheme: scheme)
         }
+        .environment(\.colorScheme, scheme)
         .padding(.top, 10)
         .padding(.horizontal, 18)
     }
 
-    /// About what the full control bar needs.
-    static let controlBarWidth: CGFloat = 610
+    private func controlColorScheme(for appearance: LyricsAppearance) -> ColorScheme {
+        switch appearance.background {
+        case .artwork, .brand:
+            return .dark
+        case .solid:
+            let fill = appearance.resolvedTint(artwork: model.artworkColor) ?? .black
+            return fill.isLight ? .light : .dark
+        case .glass, .frosted:
+            return appearance.colorScheme(system: colorScheme)
+        case .none:
+            return colorScheme
+        }
+    }
 
-    private func controlBar(full: Bool) -> some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 14) {
+    /// Compact full control bar fits cleanly even on narrower desktop lyrics.
+    static let controlBarWidth: CGFloat = 510
+
+    private func controlBar(full: Bool, appearance: LyricsAppearance, scheme: ColorScheme) -> some View {
+        let isDark = scheme == .dark
+        return HStack(spacing: 0) {
+            HStack(spacing: full ? 10 : 8) {
                 if full {
-                    FullTransport(model: model, size: 12, spacing: 14)
+                    FullTransport(model: model, size: 11.5, spacing: 10)
                 } else {
-                    TransportControls(player: model.player, size: 12, spacing: 14)
-                    VolumeButton(model: model, size: 12)
+                    TransportControls(player: model.player, size: 11.5, spacing: 8)
                 }
             }
-            .padding(.horizontal, 14)
-            if full && model.player.volume != nil {
-                Divider().frame(height: 16)
-                VolumeBar(model: model, width: 76, size: 12)
-                    .padding(.horizontal, 14)
+            .padding(.horizontal, full ? 11 : 9)
+            if model.player.volume != nil {
+                Divider().frame(height: 15)
+                VolumeBar(model: model, width: full ? 62 : 48, size: 11.5)
+                    .padding(.horizontal, full ? 10 : 8)
             }
-            Divider().frame(height: 16)
+            Divider().frame(height: 15)
             // The heart and playlists show only when they work (signed in
             // to Spotify, or Apple Music); the rest always.
-            HStack(spacing: 14) {
+            HStack(spacing: full ? 10 : 8) {
                 if model.player.track != nil {
-                    LikeButton(model: model, size: 13)
-                    if full { PlaylistMenu(model: model, size: 12) }
+                    LikeButton(model: model, size: 12)
+                    if full { PlaylistMenu(model: model, size: 11.5) }
                 }
-                QueueButton(isOn: Binding(get: { hover.showsQueue }, set: { hover.showsQueue = $0 }), size: 12)
-                if full { DevicesMenu(model: model, size: 12) }
-                PlaybackMenu(model: model, size: 12)
+                QueueButton(isOn: Binding(get: { hover.showsQueue }, set: { hover.showsQueue = $0 }), size: 11.5)
+                DevicesMenu(model: model, size: 11.5)
             }
-            .padding(.horizontal, 14)
-            Divider().frame(height: 16)
-            HStack(spacing: 16) {
-                StyleSwitchMenu(model: model, current: .desktopLyrics, size: 12)
+            .padding(.horizontal, full ? 10 : 8)
+            Divider().frame(height: 15)
+            HStack(spacing: full ? 11 : 9) {
+                StyleSwitchMenu(model: model, current: .desktopLyrics, size: 11.5)
                 // Locked, the bar only shows while ⌥ is held over it.
                 let locked = model.preferences.desktopLyricsLocked
                 Button {
@@ -209,20 +225,29 @@ struct DesktopLyricsView: View {
                         .foregroundStyle(locked ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.primary))
                 }
                 .help(locked ? "解锁：可以拖动、点按" : "锁定：鼠标穿透。按住 ⌥ 把鼠标移过来，或点菜单栏的 Lyris 都能解锁")
-                Button {
-                    model.openSettings()
-                } label: {
-                    Label("调整外观", systemImage: "slider.horizontal.3")
-                }
-                .help("调整外观")
+                SettingsGearButton(model: model, surface: .desktopLyrics, size: 12)
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, full ? 10 : 8)
         }
-        .font(.system(size: 12, weight: .semibold))
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
+        .font(.system(size: 11.5, weight: .semibold))
+        .padding(.vertical, 7)
+        .background {
+            if appearance.background == .none {
+                Capsule().fill(.regularMaterial)
+            } else {
+                Capsule()
+                    .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.45))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
+                                lineWidth: 0.5
+                            )
+                    )
+            }
+        }
         .fixedSize()
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -313,6 +338,8 @@ struct DesktopLyricsContent: View {
     var castsShadow = false
     /// "Song · Artist" above the line, empty when off.
     var trackInfo = ""
+    /// Fades out the track info row while hover controls sit along the top edge.
+    var hidesTrackInfo = false
     /// Lyric font family, empty for the system font.
     var fontName = ""
 
@@ -365,7 +392,7 @@ struct DesktopLyricsContent: View {
                 Text(trackInfo)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(style)
-                    .opacity(0.68)
+                    .opacity(hidesTrackInfo ? 0 : 0.68)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }

@@ -7,8 +7,16 @@ import SwiftUI
 @MainActor
 @Observable
 final class IslandState {
-    var isExpanded = false
+    var isExpanded = false {
+        didSet {
+            if !isExpanded, showsQueue {
+                showsQueue = false
+            }
+        }
+    }
     var isHovering = false
+    /// Inline queue dropdown inside the expanded island.
+    var showsQueue = false
     /// Display the island is on. Drives notch geometry in the view.
     var display: DisplayDescriptor?
     /// Width the current lyric lines need; the compact island narrows to
@@ -61,6 +69,8 @@ final class OverlayController {
         _ = preferences.desktopLyricsLocked
         _ = preferences.desktopFitsLyrics
         _ = preferences.islandSize
+        _ = preferences.islandBackdrop
+        _ = preferences.islandNotchMode
         _ = preferences.showsOverFullScreenApps
 
         var wanted: [UInt32: (DisplayDescriptor, OverlayStyle)] = [:]
@@ -86,7 +96,8 @@ final class OverlayController {
             overlay.show(entry.1, on: entry.0, among: displays)
         }
 
-        let lockedLyrics = preferences.desktopLyricsLocked && overlays.values.contains { $0.style == .desktopLyrics }
+        let lockedLyrics = preferences.desktopLyricsLocked
+            && overlays.values.contains { $0.style == .desktopLyrics }
         if lockedLyrics || overlays.values.contains(where: { $0.style == .island }) {
             installMouseMonitors()
         } else {
@@ -235,13 +246,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     }
 
     private func size(for style: OverlayStyle) -> CGSize {
-        switch style {
-        case .card:
-            return CardLayout.size
-        default:
-            let appearance = model.preferences.appearance
-            return CGSize(width: model.preferences.desktopLyricsWidth, height: appearance.desktopHeight)
-        }
+        if style == .card { return CardLayout.size }
+        let appearance = model.preferences.appearance
+        return CGSize(width: model.preferences.desktopLyricsWidth, height: appearance.desktopHeight)
     }
 
     private func setContent(for newStyle: OverlayStyle) {
@@ -325,6 +332,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             on: display,
             metrics: metrics,
             expanded: island.isExpanded,
+            showsQueue: island.showsQueue,
             lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil
         )
             .insetBy(dx: -4, dy: -4)
@@ -377,6 +385,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     /// state flips so a click-expanded island stays open under the cursor.
     private func applyIslandExpansion() {
         _ = island.isExpanded
+        _ = island.showsQueue
         Task { [weak self] in self?.pointerMoved(to: NSEvent.mouseLocation) }
     }
 
@@ -495,7 +504,7 @@ private struct OverlayMenu: ViewModifier {
             if style == .desktopLyrics {
                 Button("锁定（鼠标穿透）") { model.preferences.desktopLyricsLocked = true }
             }
-            Button("显示设置…") { model.openSettings() }
+            Button("打开设置…") { model.openSettings(for: style) }
             Divider()
             Button("暂时隐藏歌词") { model.lyricsHiddenManually = true }
             Button("在这块屏幕上隐藏", action: hide)

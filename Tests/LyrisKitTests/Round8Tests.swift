@@ -111,4 +111,123 @@ final class MusicUpNextTests: XCTestCase {
         let sep = "\u{1F}"
         XCTAssertEqual(MusicUpNextOutput.parse("A\(sep)B\(sep)200,25\(sep)2").first?.duration, 200.25)
     }
+
+    func testSpotifyQueueItemCarriesPlayableURI() {
+        let queueItem = SpotifyQueueItem(uri: "spotify:track:abc123", title: "Stay With Me", artist: "CHANYEOL, Punch", duration: 192)
+        let upNext = queueItem.upNext
+        XCTAssertEqual(upNext.uri, "spotify:track:abc123")
+        XCTAssertTrue(upNext.isPlayable)
+        XCTAssertFalse(UpNextItem(id: "plain", title: "T", artist: "A").isPlayable)
+    }
+}
+
+final class ArtistArchiveAndWallpaperTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testOrganizeTranslationsByArtistKeepsZeroCostLookup() async throws {
+        let store = LyricsStore(rootDirectory: directory, groupByArtist: false)
+        await store.storeTranslations(
+            ["Hugs and kisses": "拥抱与亲吻"],
+            lyricsKey: "hugskisses|jisoo|188",
+            identity: "openai:https://api.deepseek.com|deepseek-flash",
+            targetLanguage: "zh-Hans",
+            fingerprint: "fp-jisoo",
+            title: "Hugs & Kisses",
+            artist: "JISOO"
+        )
+        await store.storeTranslations(
+            ["Unforgiven": "不可原谅"],
+            lyricsKey: "unforgiven|lesserafim|181",
+            identity: "openai:https://api.deepseek.com|deepseek-flash",
+            targetLanguage: "zh-Hans",
+            fingerprint: "fp-lesserafim",
+            title: "UNFORGIVEN (feat. Nile Rodgers)",
+            artist: "LE SSERAFIM, Nile Rodgers"
+        )
+
+        let moved = await store.organizeTranslationsByArtist()
+        XCTAssertEqual(moved, 2)
+
+        let root = LyricsStore.defaultTranslationDirectory(in: directory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("JISOO").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("LE SSERAFIM").path))
+
+        // Cold-boot a fresh store to prove recursive subfolder indexing works on launch.
+        let reloaded = LyricsStore(rootDirectory: directory, groupByArtist: true)
+        let count = await reloaded.translationCount()
+        XCTAssertEqual(count, 2)
+
+        let hit1 = await reloaded.archivedTranslations(
+            lyricsKey: "hugskisses|jisoo|188",
+            targetLanguage: "zh-Hans",
+            fingerprint: "fp-jisoo"
+        )
+        XCTAssertEqual(hit1.first?.translations, ["Hugs and kisses": "拥抱与亲吻"])
+
+        let directKey = "unforgiven|lesserafim|181|openai:https://api.deepseek.com|deepseek-flash|zh-Hans"
+        let hit2 = await reloaded.translations(for: directKey, fingerprint: "fp-lesserafim")
+        XCTAssertEqual(hit2, ["Unforgiven": "不可原谅"])
+    }
+
+    func testArchivedTranslationsMatchAcrossPlayerDurationDifferenceWhenFingerprintMatches() async {
+        let store = LyricsStore(rootDirectory: directory, groupByArtist: true)
+        await store.storeTranslations(
+            ["In my city": "在我的城市"],
+            lyricsKey: "powertrip|jennie|175",
+            identity: "anthropic|claude-haiku-5-5",
+            targetLanguage: "zh-Hans",
+            fingerprint: "fp-exact-lyrics",
+            title: "Power Trip",
+            artist: "JENNIE"
+        )
+
+        // Apple Music reports 176s instead of 175s, changing lyricsKey, while lyrics fingerprint is identical.
+        let appleMusicHit = await store.archivedTranslations(
+            lyricsKey: "powertrip|jennie|176",
+            targetLanguage: "zh-Hans",
+            fingerprint: "fp-exact-lyrics"
+        )
+        XCTAssertEqual(appleMusicHit.first?.translations, ["In my city": "在我的城市"])
+
+        let directAppleMusicKey = "powertrip|jennie|176|anthropic|claude-haiku-5-5|zh-Hans"
+        let directHit = await store.translations(for: directAppleMusicKey, fingerprint: "fp-exact-lyrics")
+        XCTAssertEqual(directHit, ["In my city": "在我的城市"])
+
+        // Different lyric fingerprint never falsely matches.
+        let wrongLyrics = await store.archivedTranslations(
+            lyricsKey: "powertrip|jennie|176",
+            targetLanguage: "zh-Hans",
+            fingerprint: "fp-different-version"
+        )
+        XCTAssertTrue(wrongLyrics.isEmpty)
+    }
+
+    func testIslandPanelContainsExpandedQueueRect() {
+        let display = DisplayDescriptor(
+            id: 1,
+            name: "Built-in Retina Display",
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950),
+            notch: CGSize(width: 185, height: 32),
+            isBuiltIn: true,
+            hasMenuBar: true
+        )
+        let panel = IslandLayout.panelFrame(on: display, metrics: .standard)
+        let withQueue = IslandLayout.islandRect(on: display, metrics: .standard, expanded: true, showsQueue: true)
+        XCTAssertTrue(panel.contains(withQueue))
+    }
+
+    func testLegacyWallpaperStyleDecodesToCard() throws {
+        let data = Data(#""wallpaper""#.utf8)
+        let decoded = try JSONDecoder().decode(OverlayStyle.self, from: data)
+        XCTAssertEqual(decoded, .card)
+    }
 }

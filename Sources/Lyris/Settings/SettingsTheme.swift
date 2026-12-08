@@ -3,18 +3,18 @@ import SwiftUI
 
 /// The settings window backdrop: follows the user's chosen skin (cover gradient,
 /// brand light, translucent dark glass, or solid dark) seamlessly edge-to-edge
-/// behind both the traffic lights and the tabs.
+/// behind both the traffic lights and the tabs, with adjustable translucency.
 struct SettingsBackdrop: View {
     let model: AppModel
 
     var body: some View {
         let style = model.preferences.settingsStyle
-        let strength = model.preferences.settingsBackdrop
+        let strength = min(1, max(0.15, model.preferences.settingsBackdrop))
         ZStack {
             switch style {
             case .artwork:
-                SettingsGlassLayer()
-                Color.black.opacity(0.28)
+                SettingsGlassLayer(alpha: max(0.22, 0.3 + 0.7 * strength))
+                Color.black.opacity(0.10 + 0.22 * strength)
                 Group {
                     if model.player.artwork != nil {
                         ArtworkBackdrop(artwork: model.player.artwork, shade: 0.16)
@@ -24,34 +24,39 @@ struct SettingsBackdrop: View {
                 }
                 .opacity(strength)
             case .brand:
-                SettingsGlassLayer()
-                Color.black.opacity(0.28)
+                SettingsGlassLayer(alpha: max(0.22, 0.3 + 0.7 * strength))
+                Color.black.opacity(0.10 + 0.22 * strength)
                 BrandBackdrop()
                     .opacity(strength)
             case .glass:
-                SettingsGlassLayer()
-                Color.black.opacity(0.24)
+                SettingsGlassLayer(alpha: strength)
+                Color.black.opacity(0.06 + 0.34 * strength)
             case .solid:
                 Color(red: 0.08, green: 0.075, blue: 0.09)
             }
         }
-        .animation(.easeInOut(duration: 0.45), value: style)
+        .animation(.easeInOut(duration: 0.35), value: style)
         .animation(.easeInOut(duration: 0.6), value: model.player.artwork != nil)
     }
 }
 
 /// Behind-window dark glass blur for translucent Settings skins.
 private struct SettingsGlassLayer: NSViewRepresentable {
+    let alpha: Double
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
         view.appearance = NSAppearance(named: .darkAqua)
+        view.alphaValue = CGFloat(alpha)
         return view
     }
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.alphaValue = CGFloat(alpha)
+    }
 }
 
 extension View {

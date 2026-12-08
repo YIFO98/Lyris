@@ -1,6 +1,7 @@
 import AppKit
 import LyrisKit
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(Translation)
 import Translation
 #endif
@@ -19,8 +20,8 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: "通用"
-        case .display: "显示"
-        case .desktopLyrics: "桌面歌词"
+        case .display: "屏幕"
+        case .desktopLyrics: "外观"
         case .lyrics: "歌词"
         case .translation: "翻译"
         case .controls: "快捷键"
@@ -30,9 +31,9 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
+        case .general: "gear"
         case .display: "display.2"
-        case .desktopLyrics: "text.bubble"
+        case .desktopLyrics: "paintpalette"
         case .lyrics: "quote.bubble"
         case .translation: "character.bubble"
         case .controls: "keyboard"
@@ -154,11 +155,12 @@ private struct SettingsStyleMenu: View {
                 }
             }
             .pickerStyle(.inline)
-            if preferences.settingsStyle.hasGlow {
-                Picker("浓淡", selection: $preferences.settingsBackdrop) {
-                    Text("浓").tag(1.0)
-                    Text("中").tag(0.7)
-                    Text("淡").tag(0.4)
+            if preferences.settingsStyle != .solid {
+                Picker("透明度 / 浓淡", selection: $preferences.settingsBackdrop) {
+                    Text("浓 (100%)").tag(1.0)
+                    Text("中 (70%)").tag(0.7)
+                    Text("淡 (40%)").tag(0.4)
+                    Text("极透 (20%)").tag(0.2)
                 }
                 .pickerStyle(.inline)
             }
@@ -243,6 +245,9 @@ private struct GeneralSettings: View {
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var needsApproval = LaunchAtLogin.needsApproval
     @State private var loginError: String?
+    @State private var showsExportSheet = false
+    @State private var pendingImport: ConfigurationImportSheet?
+    @State private var backupNote: String?
 
     var body: some View {
         Form {
@@ -296,11 +301,64 @@ private struct GeneralSettings: View {
             }
 
             SpotifyAccountSection(model: model)
+
+            Section {
+                HStack {
+                    Button("导出配置…") { showsExportSheet = true }
+                    Button("导入配置…") { chooseImportFile() }
+                    Spacer()
+                }
+                if let backupNote {
+                    Text(backupNote)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("配置备份与迁移")
+            } footer: {
+                SettingsNote(
+                    "导出 JSON 配置文件，换电脑或调乱外观时可一键恢复；API Key 默认不勾选。",
+                    details: "导出和导入时都能按模块勾选（外观与皮肤、屏幕布局与快捷键、翻译偏好与单价、API Key 与 Spotify Client ID）。只有你主动勾选时才会包含钥匙串里的翻译 API Key。"
+                )
+            }
         }
         .settingsPage()
+        .sheet(isPresented: $showsExportSheet) {
+            ConfigurationExportSheet(model: model) { note in
+                backupNote = note
+            }
+        }
+        .sheet(item: $pendingImport) { sheet in
+            sheet
+        }
         .onAppear {
             launchAtLogin = LaunchAtLogin.isEnabled
             needsApproval = LaunchAtLogin.needsApproval
+        }
+    }
+
+    private func chooseImportFile() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要导入的 Lyris 配置文件"
+        panel.prompt = "读取配置"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            let backup = try ConfigurationBackup.decode(from: data)
+            pendingImport = ConfigurationImportSheet(
+                model: model,
+                backup: backup,
+                fileName: url.lastPathComponent
+            ) { note in
+                backupNote = note
+            }
+        } catch {
+            backupNote = "读取配置文件失败：\(error.localizedDescription)"
         }
     }
 
@@ -555,8 +613,6 @@ private enum StyleChoice: Hashable {
 private struct DisplaySettings: View {
     let model: AppModel
 
-    @State private var showsMoreCard = false
-
     var body: some View {
         @Bindable var preferences = model.preferences
         let displays = model.displays.displays
@@ -585,31 +641,58 @@ private struct DisplaySettings: View {
                     }
                 }
                 Toggle("在全屏应用上方也显示", isOn: $preferences.showsOverFullScreenApps)
-                Toggle("在灵动岛、卡片、桌面歌词上换样式时，所有屏幕一起换", isOn: $preferences.styleSwitchEverywhere)
+                Toggle("在灵动岛、小卡片、桌面歌词上切换样式时，所有屏幕一起换（默认关闭，各显示器独立）", isOn: $preferences.styleSwitchEverywhere)
             } header: {
                 Text("每块屏幕（共 \(displays.count) 块）")
             } footer: {
                 SettingsNote(
-                    "样式按显示器记住，拔掉再接上会自动恢复。",
-                    details: "每块屏幕各显示一份。没单独选过的屏幕用默认样式。悬停栏和右键菜单里都能换样式；打开「所有屏幕一起换」时，换完不会有旧样式留在别的屏幕上，设成隐藏的屏幕保持隐藏。"
+                    "每块显示器默认独立切换样式，拔掉再接上会自动恢复；皮肤和透明度请到「外观」页调节。",
+                    details: "支持三种桌面悬浮样式：顶部「灵动岛」、角落「小卡片」、大号悬浮「桌面歌词」，另外还可同时开启下方的「顶部菜单栏实时歌词」。"
                 )
             }
 
             Section {
-                ForEach(OverlayStyle.allCases.filter { $0 != .hidden }) { style in
-                    LabeledContent {
-                        Text(style.detail)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                    } label: {
-                        Label(style.title, systemImage: style.symbol)
+                Toggle("在顶部菜单栏图标旁显示实时歌词", isOn: $preferences.showsMenuBarLyrics)
+                if preferences.showsMenuBarLyrics {
+                    Picker("显示内容", selection: $preferences.menuBarLyricsContent) {
+                        ForEach(MenuBarLyricsContent.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("最大宽度") {
+                        HStack {
+                            Slider(value: $preferences.menuBarLyricsWidth, in: 100...320, step: 10)
+                                .frame(width: 180)
+                            Text("\(Int(preferences.menuBarLyricsWidth)) pt")
+                                .monospacedDigit()
+                                .frame(width: 52, alignment: .trailing)
+                        }
                     }
                 }
             } header: {
-                Text("三种样式")
+                Text("顶部菜单栏歌词")
+            } footer: {
+                SettingsNote(
+                    "「双语跟随滚动」会在固定宽度内随着演唱进度平滑滚出后面的译文；也可切为「优先显示译文」。",
+                    details: "歌词超过最大宽度时，菜单栏占位宽度保持固定不跳动，随着当前这句的演唱进度从原文平滑滑向译文，既看得到完整译文又不会撞到屏幕中央刘海。菜单栏弹窗里也能一键切换。"
+                )
             }
 
             Section {
+                Picker("皮肤", selection: $preferences.islandBackdrop) {
+                    ForEach(IslandBackdropStyle.allCases) { backdrop in
+                        Text(backdrop.title).tag(backdrop)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if preferences.islandBackdrop != .black {
+                    Picker("刘海衔接", selection: $preferences.islandNotchMode) {
+                        ForEach(IslandNotchMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                }
                 Picker("展开方式", selection: $preferences.islandTrigger) {
                     ForEach(IslandTrigger.allCases) { trigger in
                         Text(trigger.title).tag(trigger)
@@ -627,110 +710,29 @@ private struct DisplaySettings: View {
                 Text("灵动岛")
             } footer: {
                 SettingsNote(
-                    "收起时两行：歌词和翻译，长句会慢慢滚过去。",
-                    details: "没有翻译时第二行是下一句。打开「短句时收窄」后，句子短时灵动岛跟着变窄，长句恢复全宽。没有刘海的屏幕上，灵动岛挂在菜单栏正中。"
+                    "支持随封面渐变，并按屏幕是否有物理刘海自动衔接黑色摄像头区域。",
+                    details: "选「自动」时：有刘海的 MacBook 内建屏顶部保持纯黑，与中央硬件黑块融为一体并向下溶入封面色彩；无刘海的外接显示器则整块铺满渐变。也可手动切换「有刘海 / 无刘海」效果。"
                 )
             }
 
             Section {
-                Picker("背景", selection: $preferences.cardAppearance.background) {
-                    ForEach(CardAppearance.Background.allCases) { background in
-                        Text(background.title).tag(background)
-                    }
-                }
-                .pickerStyle(.segmented)
-                let card = preferences.cardAppearance
-                let cardUsesLevel = card.background == .glass || card.background == .frosted
-                LabeledContent("浓淡") {
-                    BackgroundLevelSlider(
-                        value: cardUsesLevel ? $preferences.cardAppearance.frost : $preferences.cardAppearance.opacity,
-                        range: cardUsesLevel ? 0...1 : CardAppearance.opacityRange
-                    )
-                }
-                if card.background != .artwork && card.background != .brand {
-                    DisclosureGroup("更多调节", isExpanded: $showsMoreCard) {
-                        if cardUsesLevel {
-                            Picker("玻璃深浅", selection: $preferences.cardAppearance.shade) {
-                                ForEach(LyricsAppearance.Shade.allCases) { shade in
-                                    Text(shade.title).tag(shade)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                        }
-                        Picker("色调", selection: $preferences.cardAppearance.tint) {
-                            ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
-                                Text(choice.title).tag(choice)
-                            }
-                        }
-                        if card.tint == .custom {
-                            ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
-                        }
-                    }
-                }
                 Toggle("拖动后松手，吸附到屏幕边缘或正中", isOn: $preferences.snapsToEdges)
+                Toggle("锁定桌面歌词（鼠标穿透）", isOn: $preferences.desktopLyricsLocked)
                 HStack {
-                    Button("放回右上角") { model.resetPlacements(for: .card) }
-                    Button("恢复默认外观") { preferences.cardAppearance = CardAppearance() }
+                    Button("小卡片放回右上角") { model.resetPlacements(for: .card) }
+                    Button("桌面歌词放回默认位置") { model.resetPlacements(for: .desktopLyrics) }
                     Spacer()
                 }
             } header: {
-                Text("小卡片")
+                Text("位置与吸附")
             } footer: {
                 SettingsNote(
-                    "一根滑块管浓淡：左边通透，右边实心。",
-                    details: "液态玻璃往右玻璃越来越实，最后三成再加一层色调；磨砂往右材质变厚；封面渐变、刘海光和纯色管背景不透明度，最低 35%，卡片在任何窗口上都看得清。卡片可以拖到屏幕任意位置，每块屏幕各记各的；吸附距离约 18 点，贴边时留 12 点空隙。右键卡片可以在这块屏幕上隐藏它。"
-                )
-            }
-
-            Section {
-                Picker("背景", selection: $preferences.popupStyle) {
-                    ForEach(PopupStyle.allCases) { style in
-                        Label(style.title, systemImage: style.symbol).tag(style)
-                    }
-                }
-                if preferences.popupStyle.hasGlow {
-                    LabeledContent("浓淡") {
-                        PercentSlider(value: $preferences.popupBackdrop, range: 0.2...1)
-                    }
-                }
-            } header: {
-                Text("菜单栏弹窗")
-            } footer: {
-                SettingsNote(
-                    "弹窗底部的调色盘按钮也能直接换。",
-                    details: "封面渐变跟歌词窗同款；刘海光是 Lyris 图标的配色；系统玻璃是 macOS 原样的深色弹窗；纯黑最安静。字都是白色，所以背景都是深色。"
-                )
-            }
-
-            Section {
-                Picker("皮肤", selection: $preferences.settingsStyle) {
-                    ForEach(PopupStyle.allCases) { style in
-                        Label(style.title, systemImage: style.symbol).tag(style)
-                    }
-                }
-                if preferences.settingsStyle.hasGlow {
-                    LabeledContent("浓淡") {
-                        PercentSlider(value: $preferences.settingsBackdrop, range: 0.2...1)
-                    }
-                }
-            } header: {
-                Text("设置界面")
-            } footer: {
-                SettingsNote(
-                    "设置窗口右上角的「皮肤」按钮也能随时切换，整窗与顶部栏保持同色。",
-                    details: "封面渐变跟随当前播放的专辑封面，刘海光是 Lyris 品牌渐变，系统玻璃呈现通透深色玻璃，纯黑最安静。"
+                    "同时管小卡片和桌面歌词的贴边吸附与位置重置。",
+                    details: "松手时离屏幕上下左右边缘或水平正中约 18 点以内会自动贴齐并留 12 点空隙。桌面歌词锁定后鼠标会穿透，按住 ⌥ 移上去或点菜单栏弹窗可随时解锁。"
                 )
             }
         }
         .settingsPage()
-    }
-
-    private var cardTintBinding: Binding<Color> {
-        Binding {
-            model.preferences.cardAppearance.tintColor.color
-        } set: { color in
-            model.preferences.cardAppearance.tintColor = RGBAColor(color)
-        }
     }
 
     private func choice(for display: DisplayDescriptor) -> Binding<StyleChoice> {
@@ -764,18 +766,61 @@ enum DisplayLabel {
     }
 }
 
-// MARK: - Desktop lyrics
+// MARK: - Appearance (unified skins & glass)
+
+private enum AppearanceTarget: String, CaseIterable, Identifiable {
+    case desktopLyrics
+    case card
+    case windows
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .desktopLyrics: "桌面歌词"
+        case .card: "小卡片"
+        case .windows: "弹窗与设置"
+        }
+    }
+}
 
 private struct DesktopLyricsSettings: View {
     let model: AppModel
 
-    @State private var showsMore = false
+    @AppStorage("v2.settings.appearanceTarget") private var target: AppearanceTarget = .desktopLyrics
+    @State private var showsMoreDesktop = false
+    @State private var showsMoreCard = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
-        let appearance = preferences.appearance
 
-        Form {
+        VStack(spacing: 0) {
+            Picker("外观对象", selection: $target) {
+                ForEach(AppearanceTarget.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+
+            switch target {
+            case .desktopLyrics:
+                desktopLyricsForm(preferences: preferences)
+            case .card:
+                cardForm(preferences: preferences)
+            case .windows:
+                windowsForm(preferences: preferences)
+            }
+        }
+    }
+
+    private func desktopLyricsForm(preferences: Preferences) -> some View {
+        @Bindable var preferences = preferences
+        let appearance = preferences.appearance
+        return Form {
             Section {
                 DesktopLyricsPreview(model: model)
                     .listRowInsets(EdgeInsets())
@@ -796,14 +841,15 @@ private struct DesktopLyricsSettings: View {
                         .foregroundStyle(.secondary)
                 }
                 if appearance.background != .none {
-                    LabeledContent("浓淡") {
+                    LabeledContent("通透 / 浓淡") {
                         BackgroundLevelSlider(
                             value: appearance.usesLevelSlider ? $preferences.appearance.frost : $preferences.appearance.backgroundOpacity,
-                            range: appearance.usesLevelSlider ? 0...1 : 0.1...1
+                            range: appearance.usesLevelSlider ? 0...1 : 0.1...1,
+                            defaultValue: appearance.usesLevelSlider ? 0.25 : 0.9
                         )
                     }
                 }
-                DisclosureGroup("更多调节", isExpanded: $showsMore) {
+                DisclosureGroup("更多调节", isExpanded: $showsMoreDesktop) {
                     LabeledContent("整体不透明度") {
                         PercentSlider(value: $preferences.appearance.overallOpacity, range: LyricsAppearance.overallOpacityRange)
                     }
@@ -830,8 +876,8 @@ private struct DesktopLyricsSettings: View {
                 Text("背景")
             } footer: {
                 SettingsNote(
-                    "一根滑块管浓淡：左边通透的玻璃，右边实心磨砂。",
-                    details: "液态玻璃滑到最左几乎只剩一圈边光，往右玻璃越来越实，最后三成再加一层色调；用的是系统的常规玻璃，不用「透明」款，因为它在浅色页面上自带一层灰。系统是深色模式时玻璃也是深色的，盖在白色网页上会显得灰；「更多调节」里把「玻璃深浅」改成浅色就好。磨砂往右材质变厚；封面渐变、刘海光和纯色管背景不透明度。「更多调节」里的整体不透明度连字带背景一起变淡，鼠标移上去恢复清晰，锁定（鼠标穿透）时一直变淡。"
+                    "一根滑块管通透与浓淡：左边最通透，右边最实心。",
+                    details: "液态玻璃滑到最左几乎只剩一圈边光，往右玻璃越来越实，最后三成再加一层色调。系统是深色模式时盖在白色网页上若显灰，可在「更多调节」里把「玻璃深浅」切为浅色。"
                 )
             }
 
@@ -880,7 +926,7 @@ private struct DesktopLyricsSettings: View {
                 Toggle("显示歌名和歌手", isOn: $preferences.appearance.showsTrackInfo)
                 Toggle("显示封面（贴着歌词）", isOn: $preferences.appearance.showsArtwork)
             } header: {
-                Text("文字")
+                Text("文字与排版")
             } footer: {
                 SettingsNote(
                     "「防看不清」管歌词在浅色窗口上的可读性。",
@@ -894,23 +940,124 @@ private struct DesktopLyricsSettings: View {
                     Slider(value: $preferences.desktopLyricsWidth, in: LyricsAppearance.widthRange, step: 20)
                         .frame(width: 220)
                 }
-                Toggle("锁定位置，鼠标可以穿透", isOn: $preferences.desktopLyricsLocked)
-                Toggle("拖动后松手，吸附到屏幕边缘或正中", isOn: $preferences.snapsToEdges)
                 HStack {
-                    Button("放回默认位置") { model.resetPlacements(for: .desktopLyrics) }
-                    Button("恢复默认外观") { preferences.appearance = LyricsAppearance() }
+                    Button("恢复桌面歌词默认外观") { preferences.appearance = LyricsAppearance() }
                     Spacer()
                 }
             } header: {
-                Text("位置")
+                Text("尺寸")
+            }
+        }
+        .settingsPage()
+    }
+
+    private func cardForm(preferences: Preferences) -> some View {
+        @Bindable var preferences = preferences
+        let card = preferences.cardAppearance
+        let cardUsesLevel = card.background == .glass || card.background == .frosted
+        return Form {
+            Section {
+                Picker("样式", selection: $preferences.cardAppearance.background) {
+                    ForEach(CardAppearance.Background.allCases) { background in
+                        Text(background.title).tag(background)
+                    }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("通透 / 浓淡") {
+                    BackgroundLevelSlider(
+                        value: cardUsesLevel ? $preferences.cardAppearance.frost : $preferences.cardAppearance.opacity,
+                        range: cardUsesLevel ? 0...1 : CardAppearance.opacityRange,
+                        defaultValue: cardUsesLevel ? 0.25 : 0.92
+                    )
+                }
+                if card.background != .artwork && card.background != .brand {
+                    DisclosureGroup("更多调节", isExpanded: $showsMoreCard) {
+                        if cardUsesLevel {
+                            Picker("玻璃深浅", selection: $preferences.cardAppearance.shade) {
+                                ForEach(LyricsAppearance.Shade.allCases) { shade in
+                                    Text(shade.title).tag(shade)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        Picker("色调", selection: $preferences.cardAppearance.tint) {
+                            ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
+                                Text(choice.title).tag(choice)
+                            }
+                        }
+                        if card.tint == .custom {
+                            ColorPicker("色调颜色", selection: cardTintBinding, supportsOpacity: false)
+                        }
+                    }
+                }
+                HStack {
+                    Button("恢复小卡片默认外观") { preferences.cardAppearance = CardAppearance() }
+                    Spacer()
+                }
+            } header: {
+                Text("小卡片背景")
             } footer: {
                 SettingsNote(
-                    "在「显示」里把某块屏幕设成「桌面歌词」才会出现。",
-                    details: "锁定后鼠标点不到它，可以在菜单栏或这里解锁。"
+                    "一根滑块管通透与浓淡（右侧 ↺ 可一键回到默认浓度），跟桌面歌词互不影响。",
+                    details: "为了在任何窗口上都看得清，小卡片不设「无背景」；悬停在小卡片右上角点齿轮（⚙）即可直达本页。位置复位与边缘吸附统一在「屏幕 › 位置与吸附」里。"
                 )
             }
         }
         .settingsPage()
+    }
+
+    private func windowsForm(preferences: Preferences) -> some View {
+        @Bindable var preferences = preferences
+        return Form {
+            Section {
+                Picker("皮肤", selection: $preferences.settingsStyle) {
+                    ForEach(PopupStyle.allCases) { style in
+                        Label(style.title, systemImage: style.symbol).tag(style)
+                    }
+                }
+                if preferences.settingsStyle != .solid {
+                    LabeledContent("通透 / 浓淡") {
+                        BackgroundLevelSlider(value: $preferences.settingsBackdrop, range: 0.15...1, defaultValue: 1.0)
+                    }
+                }
+            } header: {
+                Text("设置界面")
+            } footer: {
+                SettingsNote(
+                    "选择「系统玻璃」「封面渐变」或「刘海光」都可直接调节通透度；窗口右上角「皮肤」按钮也能随时切。",
+                    details: "向左拖动更通透，可透出背后桌面与窗口；向右更厚实、文字对比更强。「纯黑」为固定深色底。"
+                )
+            }
+
+            Section {
+                Picker("皮肤", selection: $preferences.popupStyle) {
+                    ForEach(PopupStyle.allCases) { style in
+                        Label(style.title, systemImage: style.symbol).tag(style)
+                    }
+                }
+                if preferences.popupStyle != .solid {
+                    LabeledContent("通透 / 浓淡") {
+                        BackgroundLevelSlider(value: $preferences.popupBackdrop, range: 0.15...1, defaultValue: 1.0)
+                    }
+                }
+            } header: {
+                Text("菜单栏弹窗")
+            } footer: {
+                SettingsNote(
+                    "弹窗底部的调色盘按钮也能随时换皮肤和透明度。",
+                    details: "封面渐变跟歌词窗同款；刘海光是 Lyris 图标配色；系统玻璃是深色通透玻璃；纯黑最安静。"
+                )
+            }
+        }
+        .settingsPage()
+    }
+
+    private var cardTintBinding: Binding<Color> {
+        Binding {
+            model.preferences.cardAppearance.tintColor.color
+        } set: { color in
+            model.preferences.cardAppearance.tintColor = RGBAColor(color)
+        }
     }
 
     private static var hasLiquidGlass: Bool {
@@ -950,6 +1097,12 @@ private struct PercentSlider: View {
 private struct BackgroundLevelSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
+    var defaultValue: Double? = nil
+
+    private var canReset: Bool {
+        guard let defaultValue else { return false }
+        return abs(value - defaultValue) > 0.005
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -959,7 +1112,7 @@ private struct BackgroundLevelSlider: View {
             .help("最通透")
             .accessibilityLabel("最通透")
             Slider(value: $value, in: range)
-                .frame(width: 170)
+                .frame(width: 156)
             Button { value = range.upperBound } label: {
                 Image(systemName: "rectangle.fill.on.rectangle.fill")
             }
@@ -968,6 +1121,18 @@ private struct BackgroundLevelSlider: View {
             Text("\(Int((value * 100).rounded()))%")
                 .monospacedDigit()
                 .frame(width: 40, alignment: .trailing)
+            if let defaultValue {
+                Button {
+                    value = defaultValue
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .disabled(!canReset)
+                .opacity(canReset ? 0.92 : 0.25)
+                .help("恢复初始默认值（\(Int((defaultValue * 100).rounded()))%）")
+                .accessibilityLabel("恢复初始默认值")
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
@@ -1121,6 +1286,8 @@ private struct TranslationSettings: View {
     @State private var storedCount: Int?
     @State private var folderNote: String?
     @State private var confirmsClear = false
+    @State private var showsArchiveClear = false
+    @State private var isOrganizingArchive = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -1369,17 +1536,25 @@ private struct TranslationSettings: View {
 
     @ViewBuilder
     private var archiveSection: some View {
-        let folder = model.preferences.translationFolder
+        @Bindable var preferences = model.preferences
+        let folder = preferences.translationFolder
         Section {
-            LabeledContent("位置") {
-                Text(folder.isEmpty ? "默认（Lyris 数据文件夹）" : (folder as NSString).abbreviatingWithTildeInPath)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.secondary)
-                    .help(folder.isEmpty ? Self.defaultArchiveFolder.path : folder)
+            LabeledContent("已存与位置") {
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let storedCount, let storedBytes {
+                        Text("\(storedCount) 份译文 · \(ByteCountFormatter.string(fromByteCount: Int64(storedBytes), countStyle: .file))")
+                    } else {
+                        Text("计算中…")
+                    }
+                    Text(folder.isEmpty ? "默认（Lyris 数据文件夹 / Translations）" : (folder as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                        .help(folder.isEmpty ? Self.defaultArchiveFolder.path : folder)
+                }
             }
             HStack {
-                Button("更改位置…") { chooseFolder() }
                 Button("在访达中显示") {
                     Task {
                         let url = await model.lyrics.store.currentTranslationDirectory
@@ -1387,9 +1562,20 @@ private struct TranslationSettings: View {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     }
                 }
+                Button("更改位置…") { chooseFolder() }
                 if !folder.isEmpty {
                     Button("改回默认位置") { moveArchive(to: nil) }
                 }
+                Spacer()
+                Button("重新翻译当前歌曲") { model.lyrics.retranslate() }
+                    .disabled(model.lyrics.document == nil)
+            }
+            Toggle("按歌手自动分文件夹存放（启动时自动把旧译文归类到 Translations/歌手名/）", isOn: $preferences.organizesArchiveByArtist)
+            HStack {
+                Button(isOrganizingArchive ? "正在整理…" : "立即按歌手整理现有存档") {
+                    organizeArchiveByArtist()
+                }
+                .disabled(isOrganizingArchive || (storedCount ?? 0) == 0)
                 Spacer()
             }
             if let folderNote {
@@ -1398,26 +1584,37 @@ private struct TranslationSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            LabeledContent("已存") {
-                if let storedCount, let storedBytes {
-                    Text("\(storedCount) 份译文 · \(ByteCountFormatter.string(fromByteCount: Int64(storedBytes), countStyle: .file))")
-                } else {
-                    Text("计算中…")
+            DisclosureGroup("清空存档（危险操作）", isExpanded: $showsArchiveClear) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("注意：免费下载的原文歌词缓存在「歌词 › 歌词缓存」页清理（清完可免费重下）；这里的翻译存档包含已消耗 API 额度译好的译文，移走后需要重新付费翻译。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("把全部翻译存档移到废纸篓…", role: .destructive) {
+                        confirmsClear = true
+                    }
                 }
-            }
-            HStack {
-                Button("重新翻译当前歌曲") { model.lyrics.retranslate() }
-                    .disabled(model.lyrics.document == nil)
-                Button("移到废纸篓…", role: .destructive) { confirmsClear = true }
-                Spacer()
+                .padding(.top, 4)
             }
         } header: {
-            Text("翻译存档")
+            Text("翻译存档（付费资产）")
         } footer: {
             SettingsNote(
-                "翻好就存一份，再听直接读。",
-                details: "文件名是「歌名 - 歌手 [语言·引擎·短哈希].json」，旧版的纯哈希文件照样能读，读到时自动改成新名字。想换个引擎重翻某首歌，播放它时点「重新翻译当前歌曲」。位置可以改到 iCloud 云盘，几台 Mac 共用一份存档；换位置时会把已有存档复制过去，原文件夹里的不动。"
+                "按歌手分文件夹后照样自动识别并命中（0 消耗），跨播放器 1 秒时长差也不重复扣费。",
+                details: "存档递归扫描所有子文件夹，并同时按歌曲标识与歌词指纹双重索引：不管整理进「歌手名/」子目录，还是同一首歌在 Spotify 与 Apple Music 之间差 1 秒时长，只要歌词正文一致就直接读已有译文，绝不让 AI 重新付费翻译。位置可改到 iCloud 云盘多台 Mac 共用。"
             )
+        }
+    }
+
+    private func organizeArchiveByArtist() {
+        isOrganizingArchive = true
+        Task {
+            let moved = await model.lyrics.store.organizeTranslationsByArtist()
+            isOrganizingArchive = false
+            folderNote = moved > 0
+                ? "已将 \(moved) 份散落的译文按歌手归入对应文件夹，后续播放照常直接命中。"
+                : "所有译文都已经按歌手文件夹整理好了。"
+            await refreshArchiveStats()
         }
     }
 
@@ -1449,6 +1646,9 @@ private struct TranslationSettings: View {
         Task {
             do {
                 let copied = try await model.lyrics.store.useTranslationDirectory(destination)
+                if model.preferences.organizesArchiveByArtist {
+                    _ = await model.lyrics.store.organizeTranslationsByArtist()
+                }
                 model.preferences.translationFolder = url?.path ?? ""
                 folderNote = copied > 0
                     ? "已把 \(copied) 份译文复制到新位置，原来的文件夹没动。"

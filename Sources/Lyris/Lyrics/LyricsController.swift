@@ -79,7 +79,8 @@ final class LyricsController {
         let folder = preferences.translationFolder
         store = LyricsStore(
             rootDirectory: directory,
-            translationDirectory: folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true)
+            translationDirectory: folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true),
+            groupByArtist: preferences.organizesArchiveByArtist
         )
         service = LyricsService(
             provider: LRCLIBProvider(userAgent: userAgent),

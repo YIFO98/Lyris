@@ -207,6 +207,12 @@ final class PlayerController {
         send(.playContext(uri))
     }
 
+    /// Spotify only: plays a track from the queue, keeping the current playlist/album context if possible.
+    func playTrack(_ uri: String, inContext context: String? = nil) {
+        guard source == .spotify else { return }
+        send(.playTrack(uri: uri, context: context))
+    }
+
     /// Reads the Music app's next songs; Spotify's queue comes from the
     /// Web API instead.
     func refreshUpNext() {

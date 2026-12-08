@@ -187,7 +187,27 @@ struct UpNextList: View {
 
     @ViewBuilder
     private func row(_ item: UpNextItem) -> some View {
-        let line = HStack(spacing: 10) {
+        UpNextRow(item: item, rowHeight: rowHeight, fontSize: fontSize) {
+            model.playUpNext(item)
+        }
+    }
+}
+
+private struct UpNextRow: View {
+    let item: UpNextItem
+    let rowHeight: CGFloat
+    let fontSize: CGFloat
+    let onSelect: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let content = HStack(spacing: 8) {
+            if item.isPlayable && hovering {
+                Image(systemName: "play.fill")
+                    .font(.system(size: max(8, fontSize - 3)))
+                    .foregroundStyle(BrandBackdrop.coral)
+                    .frame(width: 10)
+            }
             (Text(item.title).fontWeight(.medium)
                 + Text(item.artist.isEmpty ? "" : " • " + item.artist).foregroundColor(.secondary))
                 .lineLimit(1)
@@ -200,19 +220,26 @@ struct UpNextList: View {
             }
         }
         .font(.system(size: fontSize))
+        .padding(.horizontal, 6)
         .frame(height: rowHeight)
+        .background {
+            if item.isPlayable && hovering {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.primary.opacity(0.1))
+            }
+        }
         .contentShape(Rectangle())
-        if item.playlistIndex != nil {
-            Button {
-                model.playUpNext(item)
-            } label: {
-                line
+
+        if item.isPlayable {
+            Button(action: onSelect) {
+                content
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
-            .help("播放这首")
+            .onHover { hovering = $0 }
+            .help("点击播放：\(item.title)")
         } else {
-            line
+            content
         }
     }
 }

@@ -9,13 +9,27 @@ public struct UpNextItem: Equatable, Hashable, Sendable, Identifiable {
     public var duration: TimeInterval?
     /// Music only: the song's place in the playing playlist, to play it.
     public var playlistIndex: Int?
+    /// Spotify only: track URI (`spotify:track:...`) so clicking plays it.
+    public var uri: String?
 
-    public init(id: String, title: String, artist: String, duration: TimeInterval? = nil, playlistIndex: Int? = nil) {
+    public var isPlayable: Bool {
+        playlistIndex != nil || uri != nil
+    }
+
+    public init(
+        id: String,
+        title: String,
+        artist: String,
+        duration: TimeInterval? = nil,
+        playlistIndex: Int? = nil,
+        uri: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.artist = artist
         self.duration = duration
         self.playlistIndex = playlistIndex
+        self.uri = uri
     }
 }
 
@@ -45,6 +59,6 @@ public enum MusicUpNextOutput {
 
 extension SpotifyQueueItem {
     public var upNext: UpNextItem {
-        UpNextItem(id: uri, title: title, artist: artist, duration: duration)
+        UpNextItem(id: uri, title: title, artist: artist, duration: duration, uri: uri)
     }
 }

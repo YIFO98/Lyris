@@ -18,6 +18,7 @@ final class OverlayPanel: NSPanel {
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
         acceptsMouseMovedEvents = true
+        allowsToolTipsWhenApplicationIsInactive = true
         isReleasedWhenClosed = false
         animationBehavior = .none
     }

@@ -22,6 +22,8 @@ enum PlayerCommand: Sendable {
     case setFavorite(Bool)
     /// Spotify only: starts a playlist or album URI in the local app.
     case playContext(String)
+    /// Spotify only: plays a specific track URI, keeping the current playlist/album context when possible.
+    case playTrack(uri: String, context: String?)
     /// Music only: plays the track at this place in the playing playlist.
     case playPlaylistTrack(Int)
 }
@@ -99,6 +101,26 @@ struct PlayerBridge: Sendable {
         case .playContext(let uri):
             guard source == .spotify else { return }
             _ = try await run(commandScript("play track (item 1 of argv)"), arguments: [uri])
+        case .playTrack(let uri, let context):
+            guard source == .spotify else { return }
+            if let context, !context.isEmpty {
+                let script = """
+                on run argv
+                    if application id "\(bundleIdentifier)" is not running then return "notrunning"
+                    tell application id "\(bundleIdentifier)"
+                        try
+                            play track (item 1 of argv) in context (item 2 of argv)
+                        on error
+                            play track (item 1 of argv)
+                        end try
+                    end tell
+                    return "ok"
+                end run
+                """
+                _ = try await run(script, arguments: [uri, context])
+            } else {
+                _ = try await run(commandScript("play track (item 1 of argv)"), arguments: [uri])
+            }
         case .playPlaylistTrack(let index):
             guard source == .appleMusic else { return }
             _ = try await run(

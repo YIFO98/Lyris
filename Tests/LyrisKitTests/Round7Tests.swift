@@ -187,7 +187,7 @@ final class SpotifyPlayerTests: XCTestCase {
         XCTAssertEqual(queue.map(\.title), ["一路向北", "第 12 期"])
         XCTAssertEqual(queue.map(\.artist), ["周杰倫", "播客"])
         XCTAssertEqual(queue.map(\.duration), [295, nil])
-        XCTAssertEqual(queue[0].upNext, UpNextItem(id: "spotify:track:1", title: "一路向北", artist: "周杰倫", duration: 295))
+        XCTAssertEqual(queue[0].upNext, UpNextItem(id: "spotify:track:1", title: "一路向北", artist: "周杰倫", duration: 295, uri: "spotify:track:1"))
     }
 
     func testRepeatShuffleAndPlayRequests() async throws {

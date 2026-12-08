@@ -21,13 +21,14 @@ public actor LyricsStore {
     private let cacheDirectory: URL
     private let manualDirectory: URL
     private var translationDirectory: URL
-    /// Song and language → file names of its stored translations, built on
-    /// first use by reading the folder once.
-    private var archiveIndex: [String: Set<String>]?
-    /// Per folder: short hash of a key → names of files that may hold it.
+    private var groupByArtist: Bool
+    /// Song and language → file URLs of its stored translations, built on
+    /// first use by reading the folder (and any subfolders) once.
+    private var archiveIndex: [String: Set<URL>]?
+    /// Per folder: short hash of a key → URLs of files that may hold it.
     /// File names carry that hash, so a key finds its file without
     /// reading the others.
-    private var nameIndexes: [URL: [String: [String]]] = [:]
+    private var nameIndexes: [URL: [String: [URL]]] = [:]
     private let fileManager = FileManager.default
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -42,10 +43,15 @@ public actor LyricsStore {
 
     /// `translationDirectory` moves stored translations elsewhere, such as
     /// a folder in iCloud Drive. Without it they live under `rootDirectory`.
-    public init(rootDirectory: URL, translationDirectory: URL? = nil) {
+    public init(rootDirectory: URL, translationDirectory: URL? = nil, groupByArtist: Bool = false) {
         cacheDirectory = rootDirectory.appendingPathComponent("Cache", isDirectory: true)
         manualDirectory = rootDirectory.appendingPathComponent("Manual", isDirectory: true)
         self.translationDirectory = translationDirectory ?? Self.defaultTranslationDirectory(in: rootDirectory)
+        self.groupByArtist = groupByArtist
+    }
+
+    public func setGroupTranslationsByArtist(_ enabled: Bool) {
+        groupByArtist = enabled
     }
 
     public static func defaultTranslationDirectory(in rootDirectory: URL) -> URL {
@@ -91,8 +97,8 @@ public actor LyricsStore {
         let previous = cacheRecord(for: key)?.url
         let url = cacheDirectory.appendingPathComponent(name)
         guard write(try? encoder.encode(record), to: url) else { return }
-        noteWritten(name, for: key, in: cacheDirectory)
-        if let previous, previous.lastPathComponent != name, !isSameFile(previous, url) {
+        noteWritten(url, for: key, in: cacheDirectory)
+        if let previous, previous.standardizedFileURL != url.standardizedFileURL, !isSameFile(previous, url) {
             remove(previous, in: cacheDirectory)
         }
     }
@@ -135,8 +141,8 @@ public actor LyricsStore {
         let previous = candidates(for: key, in: manualDirectory)
         let destination = manualDirectory.appendingPathComponent(name)
         try Data(lrc.utf8).write(to: destination, options: .atomic)
-        noteWritten(name, for: key, in: manualDirectory)
-        for url in previous where url.lastPathComponent != name && !isSameFile(url, destination) {
+        noteWritten(destination, for: key, in: manualDirectory)
+        for url in previous where url.standardizedFileURL != destination.standardizedFileURL && !isSameFile(url, destination) {
             remove(url, in: manualDirectory)
         }
     }
@@ -152,9 +158,16 @@ public actor LyricsStore {
     /// Translations stay when the lyrics cache is cleared: an API engine
     /// would have to be paid again to rebuild them.
     public func translations(for key: String, fingerprint: String) -> [String: String]? {
-        guard let record = translationRecord(forKey: key)?.record,
-              record.fingerprint == fingerprint else { return nil }
-        return record.translations
+        if let record = translationRecord(forKey: key)?.record,
+           record.fingerprint == fingerprint {
+            return record.translations
+        }
+        guard let parts = TranslationRecord.parts(ofKey: key) else { return nil }
+        return archivedTranslations(
+            lyricsKey: parts.lyricsKey,
+            targetLanguage: parts.targetLanguage,
+            fingerprint: fingerprint
+        ).first(where: { $0.identity == parts.identity })?.translations
     }
 
     private func translationRecord(forKey key: String) -> (url: URL, record: TranslationRecord)? {
@@ -192,27 +205,55 @@ public actor LyricsStore {
         save(record)
     }
 
-    /// Writes a record under its readable name and removes the file it had
-    /// before, if the name changed and the new file was written. Nothing
-    /// else is touched.
+    /// Writes a record under its readable name (and artist subfolder when
+    /// enabled) and removes the file it had before, if the path changed and
+    /// the new file was written. Nothing else is touched.
     private func save(_ record: TranslationRecord) {
         let name = Self.translationFileName(for: record)
         let previous = translationRecord(forKey: record.key)?.url
-        let destination = translationDirectory.appendingPathComponent(name)
+        let destination: URL
+        if groupByArtist {
+            destination = translationDirectory
+                .appendingPathComponent(Self.artistFolderName(for: record), isDirectory: true)
+                .appendingPathComponent(name)
+        } else if let previous {
+            destination = previous.deletingLastPathComponent().appendingPathComponent(name)
+        } else {
+            destination = translationDirectory.appendingPathComponent(name)
+        }
         guard write(try? encoder.encode(record), to: destination) else { return }
-        noteWritten(name, for: record.key, in: translationDirectory)
+        noteWritten(destination, for: record.key, in: translationDirectory)
         let song = record.parts.map { Self.songKey($0.lyricsKey, $0.targetLanguage) }
         if let song, archiveIndex != nil {
-            archiveIndex?[song, default: []].insert(name)
+            archiveIndex?[song, default: []].insert(destination.standardizedFileURL)
+            if let loose = Self.looseSongKey(lyricsKey: record.parts?.lyricsKey ?? "", targetLanguage: record.parts?.targetLanguage ?? "") {
+                archiveIndex?[loose, default: []].insert(destination.standardizedFileURL)
+            }
         }
-        if let previous, previous.lastPathComponent != name {
-            // On a Mac's usual disk "hello - adele" and "Hello - Adele" are
-            // one file: the write above replaced it, so it must stay.
+        if let previous, previous.standardizedFileURL != destination.standardizedFileURL {
+            // On a Mac's usual disk "hello - adele" and "Hello - Adele" in the
+            // same directory are one file: the write above replaced it, so it must stay.
             if !isSameFile(previous, destination) {
                 remove(previous, in: translationDirectory)
             }
-            if let song { archiveIndex?[song]?.remove(previous.lastPathComponent) }
+            if let song {
+                archiveIndex?[song]?.remove(previous.standardizedFileURL)
+                if let loose = Self.looseSongKey(lyricsKey: record.parts?.lyricsKey ?? "", targetLanguage: record.parts?.targetLanguage ?? "") {
+                    archiveIndex?[loose]?.remove(previous.standardizedFileURL)
+                }
+            }
         }
+    }
+
+    static func artistFolderName(for record: TranslationRecord) -> String {
+        let pieces = record.parts?.lyricsKey.components(separatedBy: "|") ?? []
+        let rawArtist = record.artist ?? (pieces.count > 1 ? pieces[1] : nil) ?? ""
+        let primary = TextNormalizer.primaryArtist(rawArtist)
+        let cleaned = StoredFileName.clean(primary.isEmpty ? rawArtist : primary, limit: 40)
+        if cleaned.isEmpty || cleaned.caseInsensitiveCompare("Explanations") == .orderedSame {
+            return "_未分类"
+        }
+        return cleaned
     }
 
     /// `Title - Artist [zh-Hans·DeepSeek·1a2b3c4d].json`. Records from before
@@ -248,21 +289,33 @@ public actor LyricsStore {
         title: String? = nil,
         artist: String? = nil
     ) -> [ArchivedTranslation] {
-        let names = index()[Self.songKey(lyricsKey, targetLanguage)] ?? []
-        let records = names.compactMap { readTranslationRecord(at: translationDirectory.appendingPathComponent($0)) }
+        let builtIndex = index()
+        var urls = builtIndex[Self.songKey(lyricsKey, targetLanguage)] ?? []
+        if let loose = Self.looseSongKey(lyricsKey: lyricsKey, targetLanguage: targetLanguage),
+           let looseURLs = builtIndex[loose] {
+            urls.formUnion(looseURLs)
+        }
+        let records = urls.compactMap { url -> (URL, TranslationRecord)? in
+            guard let record = readTranslationRecord(at: url) else { return nil }
+            return (url, record)
+        }
         if let title {
-            for var record in records where record.title == nil && record.parts?.lyricsKey == lyricsKey {
+            for (_, var record) in records where record.title == nil && record.parts?.lyricsKey == lyricsKey {
                 record.title = title
                 record.artist = artist
                 save(record)
             }
         }
+        let wantedLoose = Self.looseSongKey(lyricsKey: lyricsKey, targetLanguage: targetLanguage)
         return records
-            .compactMap { record -> ArchivedTranslation? in
+            .compactMap { _, record -> ArchivedTranslation? in
                 guard record.fingerprint == fingerprint,
                       let parts = record.parts,
-                      parts.lyricsKey == lyricsKey,
                       parts.targetLanguage == targetLanguage else { return nil }
+                let exactMatch = parts.lyricsKey == lyricsKey
+                let fingerprintAndTitleMatch = wantedLoose != nil
+                    && Self.looseSongKey(lyricsKey: parts.lyricsKey, targetLanguage: parts.targetLanguage) == wantedLoose
+                guard exactMatch || fingerprintAndTitleMatch else { return nil }
                 return ArchivedTranslation(identity: parts.identity, storedAt: record.storedAt, translations: record.translations)
             }
             .sorted { $0.storedAt > $1.storedAt }
@@ -340,18 +393,23 @@ public actor LyricsStore {
     @discardableResult
     public func useTranslationDirectory(_ directory: URL) throws -> Int {
         let directory = directory.standardizedFileURL
-        guard directory != translationDirectory.standardizedFileURL else { return 0 }
+        let sourceRoot = translationDirectory.standardizedFileURL
+        guard directory != sourceRoot else { return 0 }
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         var copied = 0
+        let prefix = sourceRoot.path.hasSuffix("/") ? sourceRoot.path : sourceRoot.path + "/"
         for file in translationFiles(in: translationDirectory) {
-            let destination = directory.appendingPathComponent(file.lastPathComponent)
+            let full = file.standardizedFileURL.path
+            let relative = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count)) : file.lastPathComponent
+            let destination = directory.appendingPathComponent(relative)
             guard !fileManager.fileExists(atPath: destination.path) else { continue }
+            try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fileManager.copyItem(at: file, to: destination)
             copied += 1
         }
         let oldExplanations = translationDirectory.appendingPathComponent("Explanations", isDirectory: true)
         let newExplanations = directory.appendingPathComponent("Explanations", isDirectory: true)
-        let explanationFiles = translationFiles(in: oldExplanations)
+        let explanationFiles = flatJSONFiles(in: oldExplanations)
         if !explanationFiles.isEmpty {
             try fileManager.createDirectory(at: newExplanations, withIntermediateDirectories: true)
             for file in explanationFiles {
@@ -362,41 +420,99 @@ public actor LyricsStore {
         }
         translationDirectory = directory
         archiveIndex = nil
+        nameIndexes[sourceRoot] = nil
+        nameIndexes[translationDirectory] = nil
         return copied
     }
 
-    /// Reads the folder once. Files with the old hash-only names are
-    /// renamed to readable ones on the way; their contents stay as they are.
-    private func index() -> [String: Set<String>] {
+    /// Moves stored translations into `<Artist>/<Title - Artist […]>.json`
+    /// subfolders without altering their contents or keys. Returns how many
+    /// files moved.
+    @discardableResult
+    public func organizeTranslationsByArtist() -> Int {
+        var moved = 0
+        for file in translationFiles(in: translationDirectory) {
+            guard let record = readTranslationRecord(at: file) else { continue }
+            let name = Self.translationFileName(for: record)
+            let folder = translationDirectory.appendingPathComponent(Self.artistFolderName(for: record), isDirectory: true)
+            let destination = folder.appendingPathComponent(name)
+            guard file.standardizedFileURL != destination.standardizedFileURL else { continue }
+            try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            if !fileManager.fileExists(atPath: destination.path),
+               (try? fileManager.moveItem(at: file, to: destination)) != nil {
+                moved += 1
+                cleanEmptyArtistDirectory(file.deletingLastPathComponent())
+            }
+        }
+        if moved > 0 {
+            archiveIndex = nil
+            nameIndexes[translationDirectory] = nil
+        }
+        return moved
+    }
+
+    /// Reads the folder (and any subfolders) once. Files with the old
+    /// hash-only names are renamed to readable ones on the way; their
+    /// contents stay as they are.
+    private func index() -> [String: Set<URL>] {
         if let archiveIndex { return archiveIndex }
-        var built: [String: Set<String>] = [:]
+        var built: [String: Set<URL>] = [:]
         var renamed = false
         for file in translationFiles(in: translationDirectory) {
             guard let record = readTranslationRecord(at: file), let parts = record.parts else { continue }
-            var name = file.lastPathComponent
+            var currentURL = file.standardizedFileURL
+            let name = currentURL.lastPathComponent
             if StoredFileName.isLegacy(name) {
                 let readable = Self.translationFileName(for: record)
-                let destination = translationDirectory.appendingPathComponent(readable)
+                let destination = currentURL.deletingLastPathComponent().appendingPathComponent(readable)
                 if readable != name, !fileManager.fileExists(atPath: destination.path),
-                   (try? fileManager.moveItem(at: file, to: destination)) != nil {
-                    name = readable
+                   (try? fileManager.moveItem(at: currentURL, to: destination)) != nil {
+                    currentURL = destination.standardizedFileURL
                     renamed = true
                 }
             }
-            built[Self.songKey(parts.lyricsKey, parts.targetLanguage), default: []].insert(name)
+            built[Self.songKey(parts.lyricsKey, parts.targetLanguage), default: []].insert(currentURL)
+            if let loose = Self.looseSongKey(lyricsKey: parts.lyricsKey, targetLanguage: parts.targetLanguage) {
+                built[loose, default: []].insert(currentURL)
+            }
         }
         if renamed { nameIndexes[translationDirectory] = nil }
         archiveIndex = built
         return built
     }
 
+    /// Recursively finds all translation `.json` files under `directory`,
+    /// excluding `Explanations/` and hidden files/folders.
     private func translationFiles(in directory: URL) -> [URL] {
+        let root = directory.standardizedFileURL
+        let explanationsPath = root.appendingPathComponent("Explanations", isDirectory: true).standardizedFileURL.path
+        guard let enumerator = fileManager.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var result: [URL] = []
+        for case let url as URL in enumerator {
+            let standardized = url.standardizedFileURL
+            if standardized.path == explanationsPath {
+                enumerator.skipDescendants()
+                continue
+            }
+            let isDir = (try? standardized.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if !isDir, standardized.pathExtension.lowercased() == "json" {
+                result.append(standardized)
+            }
+        }
+        return result
+    }
+
+    private func flatJSONFiles(in directory: URL) -> [URL] {
         let files = (try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )) ?? []
-        return files.filter { $0.pathExtension == "json" }
+        return files.filter { $0.pathExtension.lowercased() == "json" }
     }
 
     private func readTranslationRecord(at url: URL) -> TranslationRecord? {
@@ -410,6 +526,18 @@ public actor LyricsStore {
 
     private static func songKey(_ lyricsKey: String, _ targetLanguage: String) -> String {
         lyricsKey + "\u{1F}" + targetLanguage
+    }
+
+    /// Duration-independent song key (`comparisonTitle|comparisonArtist␟target`)
+    /// used only when the lyric `fingerprint` also matches line-for-line, so
+    /// switching between Spotify and Apple Music (1s duration difference) or
+    /// Simplified/Traditional metadata reuses existing paid translations.
+    private static func looseSongKey(lyricsKey: String, targetLanguage: String) -> String? {
+        let pieces = lyricsKey.components(separatedBy: "|")
+        guard pieces.count >= 2, !pieces[0].isEmpty else { return nil }
+        let titleKey = TextNormalizer.comparisonKey(pieces[0])
+        let artistKey = TextNormalizer.comparisonKey(pieces[1])
+        return "loose:\(titleKey)|\(artistKey)\u{1F}\(targetLanguage)"
     }
 
     // MARK: Files
@@ -429,41 +557,59 @@ public actor LyricsStore {
     /// Files in `directory` whose name carries the short hash of `key`.
     /// Callers check the key inside, since short hashes can collide.
     private func candidates(for key: String, in directory: URL) -> [URL] {
-        let names = nameIndex(of: directory)[StoredFileName.shortHash(of: key)] ?? []
-        return names.map { directory.appendingPathComponent($0) }
+        nameIndex(of: directory)[StoredFileName.shortHash(of: key)] ?? []
     }
 
-    private func nameIndex(of directory: URL) -> [String: [String]] {
+    private func nameIndex(of directory: URL) -> [String: [URL]] {
         if let index = nameIndexes[directory] { return index }
-        var built: [String: [String]] = [:]
-        let files = (try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        )) ?? []
+        var built: [String: [URL]] = [:]
+        let files: [URL]
+        if directory.standardizedFileURL == translationDirectory.standardizedFileURL {
+            files = translationFiles(in: directory)
+        } else {
+            files = (try? fileManager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )) ?? []
+        }
         for file in files {
-            let name = file.lastPathComponent
-            if let hash = StoredFileName.shortHash(ofName: name) {
-                built[hash, default: []].append(name)
+            let standardized = file.standardizedFileURL
+            if let hash = StoredFileName.shortHash(ofName: standardized.lastPathComponent) {
+                built[hash, default: []].append(standardized)
             }
         }
         nameIndexes[directory] = built
         return built
     }
 
-    private func noteWritten(_ name: String, for key: String, in directory: URL) {
+    private func noteWritten(_ url: URL, for key: String, in directory: URL) {
         guard nameIndexes[directory] != nil else { return }
+        let standardized = url.standardizedFileURL
         let hash = StoredFileName.shortHash(of: key)
-        if nameIndexes[directory]?[hash]?.contains(name) != true {
-            nameIndexes[directory]?[hash, default: []].append(name)
+        if nameIndexes[directory]?[hash]?.contains(standardized) != true {
+            nameIndexes[directory]?[hash, default: []].append(standardized)
         }
     }
 
     private func remove(_ url: URL, in directory: URL) {
-        try? fileManager.removeItem(at: url)
-        let name = url.lastPathComponent
-        if let hash = StoredFileName.shortHash(ofName: name) {
-            nameIndexes[directory]?[hash]?.removeAll { $0 == name }
+        let standardized = url.standardizedFileURL
+        try? fileManager.removeItem(at: standardized)
+        if let hash = StoredFileName.shortHash(ofName: standardized.lastPathComponent) {
+            nameIndexes[directory]?[hash]?.removeAll { $0.standardizedFileURL == standardized }
+        }
+        if directory.standardizedFileURL == translationDirectory.standardizedFileURL {
+            cleanEmptyArtistDirectory(standardized.deletingLastPathComponent())
+        }
+    }
+
+    private func cleanEmptyArtistDirectory(_ directory: URL) {
+        let parent = directory.standardizedFileURL
+        let root = translationDirectory.standardizedFileURL
+        guard parent != root, parent.path.hasPrefix(root.path) else { return }
+        let remaining = (try? fileManager.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        if remaining.isEmpty {
+            try? fileManager.removeItem(at: parent)
         }
     }
 
