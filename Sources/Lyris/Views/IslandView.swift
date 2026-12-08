@@ -144,7 +144,7 @@ struct IslandView: View {
         .onTapGesture { state.isExpanded = true }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("展开播放控制")
+        .accessibilityHint(tr("展开播放控制", "Expand playback controls"))
     }
 
     // MARK: Expanded

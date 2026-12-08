@@ -33,7 +33,7 @@ final class LoopbackServer: @unchecked Sendable {
     /// Opens the port and returns once it accepts connections, so the
     /// browser is never sent to a closed port.
     func start() async throws {
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw Failure.portUnavailable("端口号不对") }
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw Failure.portUnavailable(tr("端口号不对", "Invalid port number")) }
         let parameters = NWParameters.tcp
         parameters.acceptLocalOnly = true
         parameters.allowLocalEndpointReuse = true
@@ -62,7 +62,7 @@ final class LoopbackServer: @unchecked Sendable {
             }
             listener.start(queue: queue)
             queue.asyncAfter(deadline: .now() + 5) {
-                once.run { started.resume(throwing: Failure.portUnavailable("5 秒内没能打开")) }
+                once.run { started.resume(throwing: Failure.portUnavailable(tr("5 秒内没能打开", "did not open within 5 seconds"))) }
             }
         }
     }
@@ -107,12 +107,12 @@ final class LoopbackServer: @unchecked Sendable {
     /// What reached the port, in words: nothing, https, or other requests.
     private func diagnosis() -> String {
         lock.withLock {
-            if connections == 0 { return "浏览器一次也没有连到 Lyris" }
+            if connections == 0 { return tr("浏览器一次也没有连到 Lyris", "The browser never reached Lyris") }
             if strayRequests.contains("https") {
-                return "浏览器用 https 连过来，Lyris 只认 http（可能开了「总是使用安全连接」）"
+                return tr("浏览器用 https 连过来，Lyris 只认 http（可能开了「总是使用安全连接」）", "The browser connected over https, but Lyris only accepts http (“Always use secure connections” may be on)")
             }
-            let last = strayRequests.last ?? "空连接"
-            return "收到 \(connections) 次连接，都不是登录回传，最后一次是「\(last)」"
+            let last = strayRequests.last ?? tr("空连接", "empty connection")
+            return tr("收到 \(connections) 次连接，都不是登录回传，最后一次是「\(last)」", "Got \(connections) connections, none of them the sign-in callback; the last one was “\(last)”")
         }
     }
 
@@ -157,7 +157,7 @@ final class LoopbackServer: @unchecked Sendable {
             let summary = SpotifyAuth.describeRequest(request)
             lock.withLock { strayRequests.append(summary) }
             // Nothing sensible to say to a TLS handshake.
-            if summary == "https" || summary == "空连接" {
+            if summary == "https" || summary == tr("空连接", "empty connection") {
                 connection.cancel()
                 return
             }
@@ -179,18 +179,18 @@ final class LoopbackServer: @unchecked Sendable {
         switch callback {
         case .success:
             status = "200 OK"
-            message = "Lyris 已连上 Spotify，可以关掉这个页面了。"
+            message = tr("Lyris 已连上 Spotify，可以关掉这个页面了。", "Lyris is connected to Spotify. You can close this page.")
         case .failure(let error, _):
             status = "200 OK"
             message = error == "access_denied"
-                ? "你在 Spotify 页面上点了取消。回到 Lyris 可以再试一次。"
-                : "Spotify 没有完成登录，返回的原因是：\(error)。回到 Lyris 可以再试一次。"
+                ? tr("你在 Spotify 页面上点了取消。回到 Lyris 可以再试一次。", "You clicked Cancel on the Spotify page. Go back to Lyris to try again.")
+                : tr("Spotify 没有完成登录，返回的原因是：\(error)。回到 Lyris 可以再试一次。", "Spotify did not finish signing in. The reason it gave: \(error). Go back to Lyris to try again.")
         case .other:
             status = "404 Not Found"
-            message = "Lyris 在等 Spotify 的登录回传，这个地址不是。"
+            message = tr("Lyris 在等 Spotify 的登录回传，这个地址不是。", "Lyris is waiting for the sign-in callback from Spotify, and this address is not it.")
         }
         let html = """
-        <!doctype html><html lang="zh-Hans"><meta charset="utf-8"><title>Lyris</title>
+        <!doctype html><html lang="\(L10n.language.rawValue)"><meta charset="utf-8"><title>Lyris</title>
         <body style="font: 17px -apple-system, sans-serif; display: grid; place-items: center; height: 90vh; color: #333">
         <p>\(message)</p></body></html>
         """

@@ -45,9 +45,9 @@ public enum TranslationStyle: String, Codable, CaseIterable, Sendable, Identifia
 
     public var title: String {
         switch self {
-        case .literal: "直译"
-        case .natural: "意译"
-        case .poetic: "诗意押韵"
+        case .literal: tr("直译", "Literal")
+        case .natural: tr("意译", "Natural")
+        case .poetic: tr("诗意押韵", "Poetic, rhymed")
         }
     }
 
@@ -448,7 +448,7 @@ public enum TranslationIdentity {
     /// "DeepSeek · deepseek-flash", "Claude · claude-haiku-5-5 · 诗意押韵",
     /// or "系统翻译".
     public static func displayName(of identity: String) -> String {
-        let service = serviceName(of: identity)
+        let service = L10n.service(serviceName(of: identity))
         guard let model = model(of: identity), !model.isEmpty else { return service }
         let style = style(of: identity)
         return style == .natural ? "\(service) · \(model)" : "\(service) · \(model) · \(style.title)"

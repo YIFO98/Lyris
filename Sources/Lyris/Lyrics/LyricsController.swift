@@ -141,7 +141,7 @@ final class LyricsController {
         self.track = track
         original = document
         state = .loaded(document)
-        translation = .translated("预览")
+        translation = .translated(tr("预览", "Preview"))
     }
 
     // MARK: Translation
@@ -287,15 +287,15 @@ final class LyricsController {
 
             let apiWillRun = plan.api != nil && apiAllowed
             if shown == nil, let system = plan.system, !apiWillRun || systemFirst {
-                translation = .translating("系统翻译")
+                translation = .translating(tr("系统翻译", "System translation"))
                 do {
                     let outcome = try await TranslationService(translator: system, store: store)
                         .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
                     guard self.isCurrent(track, document) else { return }
                     state = .loaded(outcome.document)
-                    shown = "系统翻译"
+                    shown = tr("系统翻译", "System translation")
                     if !apiWillRun {
-                        translation = .translated("系统翻译")
+                        translation = .translated(tr("系统翻译", "System translation"))
                         return
                     }
                 } catch is CancellationError {
@@ -312,15 +312,15 @@ final class LyricsController {
             guard let api = plan.api, apiAllowed else {
                 if shown == nil {
                     translation = .failed(plan.api == nil
-                        ? "系统翻译需要 macOS 26 或更新版本，请在设置里选一种 API"
-                        : "API 已暂停，这台 Mac 也用不了系统翻译")
+                        ? tr("系统翻译需要 macOS 26 或更新版本，请在设置里选一种 API", "System translation needs macOS 26 or later. Choose an API engine in Settings")
+                        : tr("API 已暂停，这台 Mac 也用不了系统翻译", "The API is paused, and this Mac cannot use system translation"))
                 }
                 return
             }
             if let shown {
-                translation = .polishing(shown: shown, by: api.name)
+                translation = .polishing(shown: shown, by: L10n.service(api.name))
             } else {
-                translation = .translating(api.name)
+                translation = .translating(L10n.service(api.name))
             }
             do {
                 let outcome = try await TranslationService(translator: api.translator, store: store)
@@ -340,7 +340,7 @@ final class LyricsController {
                 return
             } catch {
                 guard self.isCurrent(track, document) else { return }
-                let note = "\(api.name)没成功：\(Self.translationMessage(for: error))"
+                let note = tr("\(api.name)没成功：\(Self.translationMessage(for: error))", "\(L10n.service(api.name)) failed: \(Self.translationMessage(for: error))")
                 if let shown {
                     translation = .translated(shown, note: note)
                     return
@@ -355,7 +355,7 @@ final class LyricsController {
                         .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
                     guard self.isCurrent(track, document) else { return }
                     state = .loaded(outcome.document)
-                    translation = .translated("系统翻译", note: note)
+                    translation = .translated(tr("系统翻译", "System translation"), note: note)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -416,7 +416,7 @@ final class LyricsController {
     /// Keychain; a missing key shows when the user asks.
     var explanationUnavailableReason: String? {
         preferences.translationEngine.keychainAccount == nil
-            ? "解释要用 API 引擎，系统翻译做不了。在设置的「翻译」里选一个 API"
+            ? tr("解释要用 API 引擎，系统翻译做不了。在设置的「翻译」里选一个 API", "Explanations need an API engine; system translation cannot do them. Choose an API in Settings › Translation")
             : nil
     }
 
@@ -428,7 +428,7 @@ final class LyricsController {
         explanationTask?.cancel()
         let engine = preferences.translationEngine
         guard let explainer = apiTranslator() else {
-            let reason = explanationUnavailableReason ?? "还没有填\(engine.shortName)的 API Key"
+            let reason = explanationUnavailableReason ?? tr("还没有填\(engine.shortName)的 API Key", "No API key for \(engine.shortName) yet")
             explanation = LineExplanation(lineID: line.id, line: line.text, phase: .failed(reason))
             return
         }
@@ -446,14 +446,14 @@ final class LyricsController {
         let paused = preferences.translationAPIPaused
         let key = track.lyricsKey
         let usage = usage
-        explanation = LineExplanation(lineID: line.id, line: line.text, phase: .loading("\(engine.shortName)正在看这一句…"))
+        explanation = LineExplanation(lineID: line.id, line: line.text, phase: .loading(tr("\(engine.shortName)正在看这一句…", "\(engine.shortName) is reading this line…")))
         explanationTask = Task {
             let result: Explanation
             do {
                 if paused {
                     guard let stored = await service.archived(request, lyricsKey: key) else {
                         guard !Task.isCancelled, self.explanation?.lineID == line.id else { return }
-                        explanation?.phase = .failed("API 已暂停，这一句还没有存档的解释")
+                        explanation?.phase = .failed(tr("API 已暂停，这一句还没有存档的解释", "The API is paused, and this line has no archived explanation yet"))
                         return
                     }
                     result = stored
@@ -475,7 +475,7 @@ final class LyricsController {
             let name = TranslationIdentity.displayName(of: result.identity)
             explanation?.phase = .done(
                 text: result.text,
-                source: result.fromArchive ? "本地存档（0 消耗）· \(name)" : "\(name) · 新解释"
+                source: result.fromArchive ? tr("本地存档（0 消耗）· \(name)", "Local archive (no cost) · \(name)") : tr("\(name) · 新解释", "\(name) · new explanation")
             )
         }
     }
@@ -487,22 +487,22 @@ final class LyricsController {
     }
 
     static func translationMessage(for error: Error?) -> String {
-        guard let error else { return "翻译失败" }
+        guard let error else { return tr("翻译失败", "Translation failed") }
         if let translationError = error as? TranslationError {
             switch translationError {
-            case .missingAPIKey: return "还没有填 API Key"
-            case .unauthorized: return "API Key 无效或没有权限"
-            case .rateLimited: return "翻译接口请求太频繁，稍后再试"
-            case .server(let status, let message): return "翻译接口出错（\(status)）：\(message)"
-            case .refused: return "模型拒绝翻译这首歌"
-            case .truncated: return "译文太长被截断了"
-            case .invalidResponse: return "翻译接口返回了看不懂的内容"
-            case .countMismatch: return "译文行数对不上，已放弃这次翻译"
+            case .missingAPIKey: return tr("还没有填 API Key", "No API key yet")
+            case .unauthorized: return tr("API Key 无效或没有权限", "The API key is invalid or lacks permission")
+            case .rateLimited: return tr("翻译接口请求太频繁，稍后再试", "Too many requests to the translation API. Try again later")
+            case .server(let status, let message): return tr("翻译接口出错（\(status)）：\(message)", "The translation API returned an error (\(status)): \(message)")
+            case .refused: return tr("模型拒绝翻译这首歌", "The model declined to translate this song")
+            case .truncated: return tr("译文太长被截断了", "The translation was too long and got cut off")
+            case .invalidResponse: return tr("翻译接口返回了看不懂的内容", "The translation API returned something unreadable")
+            case .countMismatch: return tr("译文行数对不上，已放弃这次翻译", "The translated line count did not match, so this translation was dropped")
             case .unavailable(let reason): return reason
             }
         }
         if (error as? URLError)?.code == .notConnectedToInternet {
-            return "没有网络连接"
+            return tr("没有网络连接", "No network connection")
         }
         return error.localizedDescription
     }
@@ -512,7 +512,7 @@ final class LyricsController {
     func importLRC() {
         guard let track else { return }
         let panel = NSOpenPanel()
-        panel.title = "为「\(track.title)」导入歌词"
+        panel.title = tr("为「\(track.title)」导入歌词", "Import lyrics for “\(track.title)”")
         panel.allowedContentTypes = [UTType(filenameExtension: "lrc") ?? .plainText, .plainText]
         panel.allowsMultipleSelection = false
         NSApp.activate(ignoringOtherApps: true)
@@ -521,7 +521,7 @@ final class LyricsController {
             let text = try Self.readText(at: url)
             let parsed = LRCParser.parse(text, source: LyricsDocument.manualSource)
             guard !parsed.lines.isEmpty else {
-                state = .failed("这个文件里没有可用的歌词")
+                state = .failed(tr("这个文件里没有可用的歌词", "This file has no usable lyrics"))
                 return
             }
             let key = track.lyricsKey
@@ -531,11 +531,11 @@ final class LyricsController {
                     try await store.saveManualLyrics(text, for: key, title: track.title, artist: track.artist)
                     if self.track?.lyricsKey == key { load(refresh: false) }
                 } catch {
-                    state = .failed("保存失败：\(error.localizedDescription)")
+                    state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
                 }
             }
         } catch {
-            state = .failed("读取失败：\(error.localizedDescription)")
+            state = .failed(tr("读取失败：\(error.localizedDescription)", "Could not read: \(error.localizedDescription)"))
         }
     }
 
@@ -584,15 +584,15 @@ final class LyricsController {
         if let providerError = error as? LyricsProviderError {
             switch providerError {
             case .server(let status) where status == 429:
-                return "歌词服务太忙，稍后再试"
+                return tr("歌词服务太忙，稍后再试", "The lyrics service is busy. Try again later")
             case .server(let status):
-                return "歌词服务暂时不可用（\(status)）"
+                return tr("歌词服务暂时不可用（\(status)）", "The lyrics service is temporarily unavailable (\(status))")
             case .invalidResponse:
-                return "歌词服务返回了无法识别的内容"
+                return tr("歌词服务返回了无法识别的内容", "The lyrics service returned something unrecognizable")
             }
         }
         if (error as? URLError)?.code == .notConnectedToInternet {
-            return "没有网络连接"
+            return tr("没有网络连接", "No network connection")
         }
         return error.localizedDescription
     }

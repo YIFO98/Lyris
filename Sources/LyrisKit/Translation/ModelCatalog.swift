@@ -32,7 +32,7 @@ public enum ModelCatalog {
         var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         guard let url = URL(string: base + "/models"), url.scheme?.hasPrefix("http") == true else {
-            throw TranslationError.unavailable("接口地址不正确")
+            throw TranslationError.unavailable(tr("接口地址不正确", "The API address is not valid"))
         }
         let response = try await client.send(HTTPRequest(
             url: url,

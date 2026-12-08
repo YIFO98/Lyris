@@ -40,12 +40,12 @@ struct TransportControls: View {
     var body: some View {
         HStack(spacing: spacing) {
             Button(action: player.previousTrack) {
-                Label("上一首", systemImage: "backward.fill")
+                Label(tr("上一首", "Previous"), systemImage: "backward.fill")
             }
             .noKeyboardFocus()
             Button(action: player.togglePlayPause) {
                 Label(
-                    player.isPlaying ? "暂停" : "播放",
+                    player.isPlaying ? tr("暂停", "Pause") : tr("播放", "Play"),
                     systemImage: player.isPlaying ? "pause.fill" : "play.fill"
                 )
                 .font(.system(size: size * 1.35, weight: .semibold))
@@ -54,7 +54,7 @@ struct TransportControls: View {
             }
             .noKeyboardFocus()
             Button(action: player.nextTrack) {
-                Label("下一首", systemImage: "forward.fill")
+                Label(tr("下一首", "Next"), systemImage: "forward.fill")
             }
             .noKeyboardFocus()
         }
@@ -87,8 +87,8 @@ struct LikeButton: View {
             let saved = model.isCurrentTrackLiked == true
             let music = model.player.source == .appleMusic
             let title = music
-                ? (saved ? "取消喜爱" : "喜爱这首歌")
-                : (saved ? "从喜欢的歌曲中移除" : "加入喜欢的歌曲")
+                ? (saved ? tr("取消喜爱", "Remove from Favorites") : tr("喜爱这首歌", "Add to Favorites"))
+                : (saved ? tr("从喜欢的歌曲中移除", "Remove from Liked Songs") : tr("加入喜欢的歌曲", "Add to Liked Songs"))
             Button {
                 model.toggleLike()
             } label: {
@@ -131,7 +131,7 @@ struct VolumeButton: View {
             Button {
                 model.player.toggleMute()
             } label: {
-                Label(volume == 0 ? "取消静音" : "静音", systemImage: VolumeSymbol.name(for: volume))
+                Label(volume == 0 ? tr("取消静音", "Unmute") : tr("静音", "Mute"), systemImage: VolumeSymbol.name(for: volume))
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
                     .frame(width: size * 1.5, alignment: .leading)
@@ -139,7 +139,7 @@ struct VolumeButton: View {
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
-            .help("音量 \(volume ?? 0)%：点一下静音，在歌词上滚动滚轮调大小")
+            .help(tr("音量 \(volume ?? 0)%：点一下静音，在歌词上滚动滚轮调大小", "Volume \(volume ?? 0)%: click to mute, scroll over the lyrics to adjust"))
         }
     }
 }
@@ -153,14 +153,14 @@ struct ShuffleButton: View {
             Button {
                 model.player.setShuffle(!on)
             } label: {
-                Label(on ? "关闭随机播放" : "随机播放", systemImage: "shuffle")
+                Label(on ? tr("关闭随机播放", "Turn shuffle off") : tr("随机播放", "Shuffle"), systemImage: "shuffle")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(on ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.secondary))
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
-            .help(on ? "随机播放：开" : "随机播放：关")
+            .help(on ? tr("随机播放：开", "Shuffle: on") : tr("随机播放：关", "Shuffle: off"))
         }
     }
 }
@@ -190,16 +190,16 @@ struct RepeatButton: View {
 enum RepeatTitle {
     static func of(_ mode: RepeatMode) -> String {
         switch mode {
-        case .off: "不循环"
-        case .all: "列表循环"
-        case .one: "单曲循环"
+        case .off: tr("不循环", "Repeat off")
+        case .all: tr("列表循环", "Repeat all")
+        case .one: tr("单曲循环", "Repeat one")
         }
     }
 
     static func help(_ mode: RepeatMode, canRepeatOne: Bool) -> String {
         let next = mode.next(allowsOne: canRepeatOne)
-        let hint = canRepeatOne ? "" : "（Spotify 单曲循环要在设置里登录）"
-        return "\(of(mode))，点一下换成\(of(next))\(hint)"
+        let hint = canRepeatOne ? "" : tr("（Spotify 单曲循环要在设置里登录）", " (sign in under Settings for Spotify repeat one)")
+        return tr("\(of(mode))，点一下换成\(of(next))\(hint)", "\(of(mode)). Click for \(of(next))\(hint)")
     }
 }
 
@@ -214,7 +214,7 @@ struct PlaybackMenu: View {
             Menu {
                 content
             } label: {
-                Label("播放选项", systemImage: "music.note.list")
+                Label(tr("播放选项", "Playback options"), systemImage: "music.note.list")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
             }
@@ -222,7 +222,7 @@ struct PlaybackMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help("随机、循环、播放设备、接下来播放、播放歌单")
+            .help(tr("随机、循环、播放设备、接下来播放、播放歌单", "Shuffle, repeat, playback device, up next, play a playlist"))
             .onAppear { model.spotify.refreshPlaybackExtras() }
         }
     }
@@ -234,11 +234,11 @@ struct PlaybackMenu: View {
             Button {
                 player.setShuffle(!shuffling)
             } label: {
-                if shuffling { Label("随机播放", systemImage: "checkmark") } else { Text("随机播放") }
+                if shuffling { Label(tr("随机播放", "Shuffle"), systemImage: "checkmark") } else { Text(tr("随机播放", "Shuffle")) }
             }
         }
         if let current = model.repeatMode {
-            Menu("循环：\(RepeatTitle.of(current))") {
+            Menu(tr("循环：\(RepeatTitle.of(current))", "Repeat: \(RepeatTitle.of(current))")) {
                 ForEach(RepeatMode.allCases, id: \.self) { mode in
                     Button {
                         model.setRepeat(mode)
@@ -253,8 +253,8 @@ struct PlaybackMenu: View {
             spotifyExtras
         } else if player.source == .spotify {
             Divider()
-            Text("登录 Spotify 后还能换播放设备、看接下来播放、直接放歌单")
-            Button("去设置里登录…") { model.openSettings() }
+            Text(tr("登录 Spotify 后还能换播放设备、看接下来播放、直接放歌单", "Sign in to Spotify to also switch devices, see what is up next and play playlists"))
+            Button(tr("去设置里登录…", "Sign in under Settings…")) { model.openSettings() }
         }
     }
 
@@ -263,41 +263,41 @@ struct PlaybackMenu: View {
         let spotify = model.spotify
         Divider()
         if spotify.playbackAccess == .needsSignIn {
-            Text("播放控制要多一项权限")
-            Button("去设置里重新登录 Spotify…") { model.openSettings() }
+            Text(tr("播放控制要多一项权限", "Playback controls need one more permission"))
+            Button(tr("去设置里重新登录 Spotify…", "Sign in to Spotify again under Settings…")) { model.openSettings() }
         } else {
-            Menu("播放设备") {
+            Menu(tr("播放设备", "Playback device")) {
                 if spotify.devices.isEmpty {
-                    Text("没有找到其他设备")
+                    Text(tr("没有找到其他设备", "No other devices found"))
                 }
                 ForEach(spotify.devices) { device in
                     Button {
                         spotify.transfer(to: device)
                     } label: {
-                        Label(device.isActive ? "\(device.name)（正在播放）" : device.name, systemImage: device.isActive ? "checkmark" : device.symbol)
+                        Label(device.isActive ? tr("\(device.name)（正在播放）", "\(device.name) (playing)") : device.name, systemImage: device.isActive ? "checkmark" : device.symbol)
                     }
                     .disabled(device.isActive || device.isRestricted)
                 }
                 Divider()
-                Button("刷新") { spotify.refreshPlaybackExtras(force: true) }
+                Button(tr("刷新", "Refresh")) { spotify.refreshPlaybackExtras(force: true) }
             }
-            Menu("接下来播放") {
+            Menu(tr("接下来播放", "Up next")) {
                 if spotify.queue.isEmpty {
-                    Text("队列是空的")
+                    Text(tr("队列是空的", "The queue is empty"))
                 }
                 ForEach(Array(spotify.queue.enumerated()), id: \.offset) { _, item in
                     Text(item.artist.isEmpty ? item.title : "\(item.title) · \(item.artist)")
                 }
             }
-            Menu("播放歌单") {
-                Button("喜欢的歌曲") { spotify.playLikedSongs() }
+            Menu(tr("播放歌单", "Play a playlist")) {
+                Button(tr("喜欢的歌曲", "Liked Songs")) { spotify.playLikedSongs() }
                     .disabled(spotify.userID == nil)
                 if !spotify.allPlaylists.isEmpty { Divider() }
                 ForEach(spotify.allPlaylists) { playlist in
                     Button(playlist.name) { spotify.play(playlist) }
                 }
                 if spotify.allPlaylists.isEmpty {
-                    Text(spotify.playlistState == .loading ? "正在读取歌单…" : "没有读到歌单")
+                    Text(spotify.playlistState == .loading ? tr("正在读取歌单…", "Loading playlists…") : tr("没有读到歌单", "No playlists found"))
                 }
             }
             if let message = spotify.playerMessage {
@@ -370,7 +370,7 @@ struct PlaylistMenu: View {
             Menu {
                 content(spotify)
             } label: {
-                Label("加到歌单", systemImage: spotify.justAddedToPlaylist ? "text.badge.checkmark" : "text.badge.plus")
+                Label(tr("加到歌单", "Add to playlist"), systemImage: spotify.justAddedToPlaylist ? "text.badge.checkmark" : "text.badge.plus")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
@@ -379,7 +379,7 @@ struct PlaylistMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help(spotify.playlistMessage ?? "加到歌单")
+            .help(spotify.playlistMessage ?? tr("加到歌单", "Add to playlist"))
             .onAppear { spotify.loadPlaylistsIfStale() }
         }
     }
@@ -388,18 +388,18 @@ struct PlaylistMenu: View {
     private func content(_ spotify: SpotifyAccount) -> some View {
         switch spotify.playlistState {
         case .needsSignIn:
-            Text("加到歌单要多一项权限")
-            Button("去设置里重新登录 Spotify…") { model.openSettings() }
+            Text(tr("加到歌单要多一项权限", "Adding to playlists needs one more permission"))
+            Button(tr("去设置里重新登录 Spotify…", "Sign in to Spotify again under Settings…")) { model.openSettings() }
         case .loading where spotify.playlists.isEmpty, .idle where spotify.playlists.isEmpty:
-            Text("正在读取歌单…")
+            Text(tr("正在读取歌单…", "Loading playlists…"))
         case .failed(let message) where spotify.playlists.isEmpty:
             Text(message)
-            Button("再试一次") { spotify.loadPlaylists() }
+            Button(tr("再试一次", "Try again")) { spotify.loadPlaylists() }
         default:
             if spotify.playlists.isEmpty {
-                Text("没有可以加歌的歌单")
+                Text(tr("没有可以加歌的歌单", "No playlists you can add songs to"))
             } else {
-                Text("加到歌单")
+                Text(tr("加到歌单", "Add to playlist"))
                 ForEach(spotify.playlists) { playlist in
                     Button {
                         spotify.addCurrentTrack(to: playlist)
@@ -414,19 +414,19 @@ struct PlaylistMenu: View {
             }
             Divider()
             if model.showsSpotifyPlaybackExtras, spotify.playbackAccess != .needsSignIn {
-                Menu("播放我的歌单") {
-                    Button("喜欢的歌曲") { spotify.playLikedSongs() }
+                Menu(tr("播放我的歌单", "Play my playlists")) {
+                    Button(tr("喜欢的歌曲", "Liked Songs")) { spotify.playLikedSongs() }
                         .disabled(spotify.userID == nil)
                     if !spotify.allPlaylists.isEmpty { Divider() }
                     ForEach(spotify.allPlaylists) { playlist in
                         Button(playlist.name) { spotify.play(playlist) }
                     }
                     if spotify.allPlaylists.isEmpty {
-                        Text(spotify.playlistState == .loading ? "正在读取歌单…" : "没有读到歌单")
+                        Text(spotify.playlistState == .loading ? tr("正在读取歌单…", "Loading playlists…") : tr("没有读到歌单", "No playlists found"))
                     }
                 }
             }
-            Button("刷新歌单列表") { spotify.loadPlaylists() }
+            Button(tr("刷新歌单列表", "Refresh playlists")) { spotify.loadPlaylists() }
         }
         if let message = spotify.playlistMessage {
             Divider()
@@ -480,19 +480,19 @@ struct StyleSwitchMenu: View {
         } else {
             Menu {
                 if let switchStyle {
-                    let sectionTitle = model.preferences.styleSwitchEverywhere ? "所有屏幕显示" : "当前屏幕显示"
+                    let sectionTitle = model.preferences.styleSwitchEverywhere ? tr("所有屏幕显示", "Shown on all displays") : tr("当前屏幕显示", "Shown on this display")
                     Section(sectionTitle) {
                         ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
                             Button {
                                 switchStyle(style)
                             } label: {
-                                Label(style == current ? "\(style.title)（当前）" : "换成\(style.title)", systemImage: style.symbol)
+                                Label(style == current ? tr("\(style.title)（当前）", "\(style.title) (current)") : tr("换成\(style.title)", "Switch to \(style.title)"), systemImage: style.symbol)
                             }
                             .disabled(style == current)
                         }
                     }
                     if !model.preferences.styleSwitchEverywhere, model.displays.displays.count > 1 {
-                        Menu("所有屏幕一起换成") {
+                        Menu(tr("所有屏幕一起换成", "Switch all displays to")) {
                             ForEach([OverlayStyle.island, .card, .desktopLyrics], id: \.self) { style in
                                 Button {
                                     model.setStyleEverywhere(style)
@@ -503,17 +503,17 @@ struct StyleSwitchMenu: View {
                         }
                     }
                 }
-                Section("窗口") {
+                Section(tr("窗口", "Windows")) {
                     Button {
                         model.openLyricsWindow()
                     } label: {
-                        Label("歌词窗口（整页歌词）", systemImage: "quote.bubble")
+                        Label(tr("歌词窗口（整页歌词）", "Lyrics window (full lyrics)"), systemImage: "quote.bubble")
                     }
                     if let immersive {
                         Button {
                             immersive()
                         } label: {
-                            Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                            Label(tr("沉浸全屏", "Immersive full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
                         }
                     }
                 }
@@ -521,10 +521,10 @@ struct StyleSwitchMenu: View {
                 Button {
                     model.openSettings(for: current)
                 } label: {
-                    Label("设置…", systemImage: "gear")
+                    Label(tr("设置…", "Settings…"), systemImage: "gear")
                 }
             } label: {
-                Label("切换显示画面", systemImage: "rectangle.on.rectangle")
+                Label(tr("切换显示画面", "Change view"), systemImage: "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
             }
@@ -532,7 +532,7 @@ struct StyleSwitchMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help("切换显示画面（灵动岛 / 小卡片 / 桌面歌词 / 整页歌词）")
+            .help(tr("切换显示画面（灵动岛 / 小卡片 / 桌面歌词 / 整页歌词）", "Change view (Island / Card / Desktop lyrics / full lyrics)"))
         }
     }
 }
@@ -545,10 +545,10 @@ struct SettingsGearButton: View {
 
     private var tooltip: String {
         switch surface {
-        case .card: "小卡片外观与设置"
-        case .desktopLyrics: "桌面歌词外观与设置"
-        case .island: "灵动岛与屏幕设置"
-        default: "打开设置"
+        case .card: tr("小卡片外观与设置", "Card appearance and settings")
+        case .desktopLyrics: tr("桌面歌词外观与设置", "Desktop lyrics appearance and settings")
+        case .island: tr("灵动岛与屏幕设置", "Island and display settings")
+        default: tr("打开设置", "Open Settings")
         }
     }
 
@@ -604,11 +604,11 @@ struct ScreenStyleMenu: View {
                 .font(.system(size: size))
         } else {
             Menu {
-                Section("屏幕上显示") {
+                Section(tr("屏幕上显示", "Show on screen")) {
                     ScreenStyleMenuItems(model: model)
                 }
             } label: {
-                Label("屏幕上显示", systemImage: "rectangle.on.rectangle")
+                Label(tr("屏幕上显示", "Show on screen"), systemImage: "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size))
             }
@@ -617,7 +617,7 @@ struct ScreenStyleMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help("屏幕上显示灵动岛、小卡片、桌面歌词，或不显示")
+            .help(tr("屏幕上显示灵动岛、小卡片、桌面歌词，或不显示", "Show the Island, Card or Desktop lyrics on screen, or nothing"))
         }
     }
 }
@@ -671,7 +671,7 @@ struct PlaybackProgress: View {
                             )
                         )
                         .accessibilityElement()
-                        .accessibilityLabel("播放进度")
+                        .accessibilityLabel(tr("播放进度", "Playback position"))
                         .accessibilityValue(TimeFormatter.string(fraction * duration))
                         .accessibilityAdjustableAction { direction in
                             let step = direction == .increment ? 5.0 : -5.0
@@ -808,7 +808,7 @@ struct ProgressBar: View {
         }
         .frame(height: 3)
         .accessibilityElement()
-        .accessibilityLabel("播放进度")
+        .accessibilityLabel(tr("播放进度", "Playback position"))
         .accessibilityValue("\(Int(min(max(fraction, 0), 1) * 100))%")
     }
 }

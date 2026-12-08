@@ -19,12 +19,12 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .artwork: "封面渐变"
-            case .glass: "液态玻璃"
-            case .frosted: "磨砂"
-            case .brand: "刘海光"
-            case .solid: "纯色"
-            case .none: "无背景"
+            case .artwork: tr("封面渐变", "Cover gradient")
+            case .glass: tr("液态玻璃", "Liquid Glass")
+            case .frosted: tr("磨砂", "Frosted")
+            case .brand: tr("刘海光", "Notch glow")
+            case .solid: tr("纯色", "Solid")
+            case .none: tr("无背景", "No background")
             }
         }
     }
@@ -38,9 +38,9 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .automatic: "自动"
-            case .artwork: "跟随封面"
-            case .custom: "自选"
+            case .automatic: tr("自动", "Automatic")
+            case .artwork: tr("跟随封面", "Match cover")
+            case .custom: tr("自选", "Custom")
             }
         }
     }
@@ -57,9 +57,9 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .system: "跟随系统"
-            case .light: "浅色"
-            case .dark: "深色"
+            case .system: tr("跟随系统", "Match system")
+            case .light: tr("浅色", "Light")
+            case .dark: tr("深色", "Dark")
             }
         }
     }
@@ -74,9 +74,9 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .translation: "翻译"
-            case .next: "下一句"
-            case .none: "不显示"
+            case .translation: tr("翻译", "Translation")
+            case .next: tr("下一句", "Next line")
+            case .none: tr("不显示", "Off")
             }
         }
     }
@@ -89,8 +89,8 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .center: "居中"
-            case .leading: "靠左"
+            case .center: tr("居中", "Center")
+            case .leading: tr("靠左", "Left")
             }
         }
     }
@@ -105,10 +105,10 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .light: "细"
-            case .regular: "常规"
-            case .medium: "中等"
-            case .bold: "粗"
+            case .light: tr("细", "Light")
+            case .regular: tr("常规", "Regular")
+            case .medium: tr("中等", "Medium")
+            case .bold: tr("粗", "Bold")
             }
         }
 
@@ -146,11 +146,11 @@ struct LyricsAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .automatic: "自动"
-            case .shadow: "柔和阴影"
-            case .outline: "描边"
-            case .backing: "衬底"
-            case .none: "不加"
+            case .automatic: tr("自动", "Automatic")
+            case .shadow: tr("柔和阴影", "Soft shadow")
+            case .outline: tr("描边", "Outline")
+            case .backing: tr("衬底", "Backing")
+            case .none: tr("不加", "None")
             }
         }
     }
@@ -333,11 +333,11 @@ struct CardAppearance: Equatable, Codable {
 
         var title: String {
             switch self {
-            case .artwork: "封面渐变"
-            case .glass: "液态玻璃"
-            case .frosted: "磨砂"
-            case .brand: "刘海光"
-            case .solid: "纯色"
+            case .artwork: tr("封面渐变", "Cover gradient")
+            case .glass: tr("液态玻璃", "Liquid Glass")
+            case .frosted: tr("磨砂", "Frosted")
+            case .brand: tr("刘海光", "Notch glow")
+            case .solid: tr("纯色", "Solid")
             }
         }
     }
@@ -715,19 +715,19 @@ enum LyricFont {
     }
 
     static let presets: [Preset] = [
-        Preset(name: "", title: "系统默认"),
-        Preset(name: "PingFang SC", title: "苹方（现代黑体）"),
-        Preset(name: "Songti SC", title: "宋体（文艺衬线）"),
-        Preset(name: "Kaiti SC", title: "楷体（温润手写）"),
-        Preset(name: "Yuanti SC", title: "圆体（柔和圆润）"),
-        Preset(name: "Menlo", title: "等宽（Menlo）"),
+        Preset(name: "", title: tr("系统默认", "System default")),
+        Preset(name: "PingFang SC", title: tr("苹方（现代黑体）", "PingFang (modern sans)")),
+        Preset(name: "Songti SC", title: tr("宋体（文艺衬线）", "Songti (literary serif)")),
+        Preset(name: "Kaiti SC", title: tr("楷体（温润手写）", "Kaiti (warm brush script)")),
+        Preset(name: "Yuanti SC", title: tr("圆体（柔和圆润）", "Yuanti (soft and rounded)")),
+        Preset(name: "Menlo", title: tr("等宽（Menlo）", "Monospaced (Menlo)")),
     ]
 
     static func displayName(for familyName: String) -> String {
         if let preset = presets.first(where: { $0.name == familyName }) {
             return preset.title
         }
-        return familyName.isEmpty ? "系统默认" : familyName
+        return familyName.isEmpty ? tr("系统默认", "System default") : familyName
     }
 
     static var installedFamilies: [String] {

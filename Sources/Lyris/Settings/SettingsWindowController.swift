@@ -1,3 +1,4 @@
+import LyrisKit
 import AppKit
 import SwiftUI
 
@@ -15,7 +16,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         window.identifier = NSUserInterfaceItemIdentifier("lyris.settings")
-        window.title = "Lyris 设置"
+        window.title = tr("Lyris 设置", "Lyris Settings")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true

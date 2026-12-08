@@ -48,8 +48,14 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: |
-          LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris
+          # The runner's system language is English; the main set stays Chinese.
+          LYRIS_LANGUAGE=zh-Hans LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris
           ls -la .build/previews
+      - name: Render English previews
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          LYRIS_LANGUAGE=en LYRIS_PREVIEW_SET=english LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris
       - name: Print previews for review (base64 JPEG)
         continue-on-error: true
         run: |

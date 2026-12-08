@@ -115,7 +115,7 @@ final class SpotifyAccount {
     func signIn() {
         let clientID = self.clientID
         guard !clientID.isEmpty else {
-            state = .failed("先填 Client ID")
+            state = .failed(tr("先填 Client ID", "Enter a Client ID first"))
             return
         }
         cancelSignIn()
@@ -137,7 +137,7 @@ final class SpotifyAccount {
         func fail(_ reason: String) {
             if hadSignIn, KeychainStore.read(.spotify)?.isEmpty == false {
                 state = previousState == .expired ? .expired : .signedIn
-                signInMessage = "这次重新登录没完成：\(reason)"
+                signInMessage = tr("这次重新登录没完成：\(reason)", "Signing in again did not finish: \(reason)")
             } else {
                 state = .failed(reason)
             }
@@ -162,7 +162,7 @@ final class SpotifyAccount {
                     ))
                     let tokens = try SpotifyAuth.parseTokens(response.data)
                     guard KeychainStore.save(tokens.refreshToken, for: .spotify) else {
-                        fail("登录成功，但没能存进钥匙串")
+                        fail(tr("登录成功，但没能存进钥匙串", "Signed in, but could not save to the Keychain"))
                         return
                     }
                     self.tokens = tokens
@@ -174,16 +174,16 @@ final class SpotifyAccount {
                     extrasLoadedAt = nil
                     loadPlaylists()
                 case .failure(let error, _):
-                    fail(error == "access_denied" ? "你在 Spotify 页面上点了取消" : "Spotify 返回：\(error)")
+                    fail(error == "access_denied" ? tr("你在 Spotify 页面上点了取消", "You clicked Cancel on the Spotify page") : tr("Spotify 返回：\(error)", "Spotify returned: \(error)"))
                 default:
-                    fail("登录回传对不上（可能是上一次登录的页面），请再试一次")
+                    fail(tr("登录回传对不上（可能是上一次登录的页面），请再试一次", "The sign-in callback does not match (it may be a page from an earlier attempt). Please try again"))
                 }
             } catch is CancellationError {
                 if state == .signingIn { state = hadSignIn ? (previousState == .expired ? .expired : .signedIn) : .signedOut }
             } catch LoopbackServer.Failure.portUnavailable(let reason) {
-                fail("本机端口 \(SpotifyAuth.callbackPort) 打不开（\(reason)），关掉占用它的程序后再试")
+                fail(tr("本机端口 \(SpotifyAuth.callbackPort) 打不开（\(reason)），关掉占用它的程序后再试", "Could not open local port \(SpotifyAuth.callbackPort) (\(reason)). Quit the program using it and try again"))
             } catch LoopbackServer.Failure.timedOut(let diagnosis) {
-                fail("5 分钟内没收到登录回传：\(diagnosis)。下次可以把浏览器地址栏里的地址粘贴进来完成登录")
+                fail(tr("5 分钟内没收到登录回传：\(diagnosis)。下次可以把浏览器地址栏里的地址粘贴进来完成登录", "No sign-in callback within 5 minutes: \(diagnosis). Next time you can paste the address from the browser’s address bar to finish signing in"))
             } catch {
                 fail(Self.message(for: error))
             }
@@ -338,15 +338,15 @@ final class SpotifyAccount {
                     try await self.playlistAPI.add(uri: uri, to: playlist.id, accessToken: token)
                 }
                 addedPlaylists[uri, default: []].insert(playlist.id)
-                playlistMessage = "已加入「\(playlist.name)」"
+                playlistMessage = tr("已加入「\(playlist.name)」", "Added to “\(playlist.name)”")
                 justAddedToPlaylist = true
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 justAddedToPlaylist = false
             } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
                 playlistState = .needsSignIn
-                playlistMessage = "要重新登录 Spotify 一次，才能加到歌单"
+                playlistMessage = tr("要重新登录 Spotify 一次，才能加到歌单", "Sign in to Spotify again to add songs to playlists")
             } catch {
-                playlistMessage = "没能加入「\(playlist.name)」：\(Self.message(for: error))"
+                playlistMessage = tr("没能加入「\(playlist.name)」：\(Self.message(for: error))", "Could not add to “\(playlist.name)”: \(Self.message(for: error))")
             }
         }
     }
@@ -417,7 +417,7 @@ final class SpotifyAccount {
             let done = await runPlayerCommand { token in
                 try await self.playerAPI.transfer(to: device.id, accessToken: token)
             }
-            if done { playerMessage = "已换到「\(device.name)」播放" }
+            if done { playerMessage = tr("已换到「\(device.name)」播放", "Now playing on “\(device.name)”") }
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             refreshPlaybackExtras(force: true)
         }
@@ -429,7 +429,7 @@ final class SpotifyAccount {
 
     func playLikedSongs() {
         guard let userID else { return }
-        play(contextURI: SpotifyPlayer.likedSongsURI(userID: userID), name: "喜欢的歌曲")
+        play(contextURI: SpotifyPlayer.likedSongsURI(userID: userID), name: tr("喜欢的歌曲", "Liked Songs"))
     }
 
     /// Plays a queued track over the Web API so Spotify switches silently in
@@ -446,7 +446,7 @@ final class SpotifyAccount {
             let done = await runPlayerCommand { token in
                 try await self.playerAPI.play(contextURI: contextURI, accessToken: token)
             }
-            if done { playerMessage = "正在播放「\(name)」" }
+            if done { playerMessage = tr("正在播放「\(name)」", "Playing “\(name)”") }
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             refreshPlaybackExtras(force: true)
         }
@@ -459,7 +459,7 @@ final class SpotifyAccount {
             return true
         } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
             playbackAccess = .needsSignIn
-            playerMessage = "要重新登录 Spotify 一次，才能用播放控制"
+            playerMessage = tr("要重新登录 Spotify 一次，才能用播放控制", "Sign in to Spotify again to use playback controls")
         } catch {
             playerMessage = Self.playerMessage(for: error)
         }
@@ -469,9 +469,9 @@ final class SpotifyAccount {
     static func playerMessage(for error: Error) -> String {
         switch error {
         case SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("premium"):
-            return "这个功能要 Spotify Premium"
+            return tr("这个功能要 Spotify Premium", "This needs Spotify Premium")
         case SpotifyError.server(let status, _) where status == 404:
-            return "没有找到正在用的播放设备：先在 Spotify 里放一首歌再试"
+            return tr("没有找到正在用的播放设备：先在 Spotify 里放一首歌再试", "No active playback device found: play a song in Spotify first, then try again")
         default:
             return message(for: error)
         }
@@ -534,19 +534,19 @@ final class SpotifyAccount {
     static func message(for error: Error) -> String {
         if let spotifyError = error as? SpotifyError {
             switch spotifyError {
-            case .notSignedIn: return "还没有登录 Spotify"
-            case .signInExpired: return "Spotify 登录已过期，请在设置里重新登录"
-            case .denied(let reason): return "Spotify 拒绝了登录：\(reason)"
-            case .unauthorized: return "Spotify 登录失效了，请重新登录"
+            case .notSignedIn: return tr("还没有登录 Spotify", "Not signed in to Spotify")
+            case .signInExpired: return tr("Spotify 登录已过期，请在设置里重新登录", "The Spotify sign-in has expired. Sign in again in Settings")
+            case .denied(let reason): return tr("Spotify 拒绝了登录：\(reason)", "Spotify refused the sign-in: \(reason)")
+            case .unauthorized: return tr("Spotify 登录失效了，请重新登录", "The Spotify sign-in is no longer valid. Please sign in again")
             case .forbidden(let reason):
-                return "Spotify 拒绝了请求（\(reason)）。开发模式的应用要求创建者有 Premium，登录的账号也要在应用的用户名单里。"
-            case .rateLimited: return "请求太频繁，稍后再试"
-            case .server(let status, _): return "Spotify 暂时出错（\(status)）"
-            case .invalidResponse: return "Spotify 返回了看不懂的内容"
+                return tr("Spotify 拒绝了请求（\(reason)）。开发模式的应用要求创建者有 Premium，登录的账号也要在应用的用户名单里。", "Spotify refused the request (\(reason)). An app in development mode needs a creator with Premium, and the account signing in must be on the app’s user list.")
+            case .rateLimited: return tr("请求太频繁，稍后再试", "Too many requests. Try again later")
+            case .server(let status, _): return tr("Spotify 暂时出错（\(status)）", "Spotify has a temporary problem (\(status))")
+            case .invalidResponse: return tr("Spotify 返回了看不懂的内容", "Spotify returned something unreadable")
             }
         }
         if (error as? URLError)?.code == .notConnectedToInternet {
-            return "没有网络连接"
+            return tr("没有网络连接", "No network connection")
         }
         return error.localizedDescription
     }

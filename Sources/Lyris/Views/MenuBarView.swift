@@ -60,26 +60,27 @@ struct MenuBarView: View {
             Button {
                 model.openLyricsWindow()
             } label: {
-                Label("歌词窗口", systemImage: "quote.bubble")
+                Label(tr("歌词窗口", "Lyrics"), systemImage: "quote.bubble")
             }
             Spacer()
             PopupStyleMenu(model: model)
             Button {
                 model.openSettings()
             } label: {
-                Label("设置", systemImage: "gear")
+                Label(tr("设置", "Settings"), systemImage: "gear")
             }
             .keyboardShortcut(",", modifiers: .command)
             Button {
                 NSApp.terminate(nil)
             } label: {
-                Label("退出", systemImage: "power")
+                Label(tr("退出", "Quit"), systemImage: "power")
             }
             .keyboardShortcut("q", modifiers: .command)
         }
         .buttonStyle(QuietButtonStyle())
         .labelStyle(.titleAndIcon)
         .font(.callout)
+        .lineLimit(1)
     }
 }
 
@@ -118,29 +119,29 @@ private struct PopupStyleMenu: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         Menu {
-            Picker("背景", selection: $preferences.popupStyle) {
+            Picker(tr("背景", "Background"), selection: $preferences.popupStyle) {
                 ForEach(PopupStyle.allCases) { style in
                     Label(style.title, systemImage: style.symbol).tag(style)
                 }
             }
             .pickerStyle(.inline)
             if preferences.popupStyle != .solid {
-                Picker("透明度 / 浓淡", selection: $preferences.popupBackdrop) {
-                    Text("浓 (100%)").tag(1.0)
-                    Text("中 (70%)").tag(0.7)
-                    Text("淡 (40%)").tag(0.4)
-                    Text("极透 (20%)").tag(0.2)
+                Picker(tr("透明度 / 浓淡", "Opacity / density"), selection: $preferences.popupBackdrop) {
+                    Text(tr("浓 (100%)", "Dense (100%)")).tag(1.0)
+                    Text(tr("中 (70%)", "Medium (70%)")).tag(0.7)
+                    Text(tr("淡 (40%)", "Light (40%)")).tag(0.4)
+                    Text(tr("极透 (20%)", "Sheer (20%)")).tag(0.2)
                 }
                 .pickerStyle(.inline)
             }
         } label: {
-            Label("外观", systemImage: "paintpalette")
+            Label(tr("外观", "Skin"), systemImage: "paintpalette")
         }
         .menuStyle(.button)
         .buttonStyle(QuietButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("换弹窗背景")
+        .help(tr("换弹窗背景", "Change popup background"))
     }
 }
 
@@ -217,59 +218,59 @@ private struct PlayerStatusView: View {
         case .starting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("正在连接 \(name)…").foregroundStyle(.secondary)
+                Text(tr("正在连接 \(name)…", "Connecting to \(name)…")).foregroundStyle(.secondary)
             }
         case .notInstalled:
             Notice(
                 symbol: "exclamationmark.triangle",
-                title: "没有找到 \(name)",
+                title: tr("没有找到 \(name)", "\(name) not found"),
                 detail: player.source == .spotify
-                    ? "Lyris 读取 Spotify 桌面版或「音乐」App 的播放信息。请先安装 Spotify，或在设置里改成跟着 Apple Music。"
-                    : "没有找到「音乐」App。可以在设置里改成跟着 Spotify。"
+                    ? tr("Lyris 读取 Spotify 桌面版或「音乐」App 的播放信息。请先安装 Spotify，或在设置里改成跟着 Apple Music。", "Lyris reads playback from the Spotify desktop app or the Music app. Install Spotify first, or switch to Apple Music in Settings.")
+                    : tr("没有找到「音乐」App。可以在设置里改成跟着 Spotify。", "The Music app was not found. You can switch to Spotify in Settings.")
             ) {
                 HStack {
                     if player.source == .spotify {
-                        Link("下载 Spotify", destination: URL(string: "https://www.spotify.com/download/mac/")!)
+                        Link(tr("下载 Spotify", "Download Spotify"), destination: URL(string: "https://www.spotify.com/download/mac/")!)
                     }
-                    Button("设置…") { model.openSettings() }
+                    Button(tr("设置…", "Settings…")) { model.openSettings() }
                 }
             }
         case .notRunning:
             if followsBoth {
-                Notice(symbol: "moon.zzz", title: "没有在运行的播放器", detail: "打开 Spotify 或 Apple Music 播放音乐，歌词会自动出现。") {
+                Notice(symbol: "moon.zzz", title: tr("没有在运行的播放器", "No player is running"), detail: tr("打开 Spotify 或 Apple Music 播放音乐，歌词会自动出现。", "Open Spotify or Apple Music and play something; lyrics appear on their own.")) {
                     HStack {
                         ForEach(PlayerSource.allCases, id: \.self) { source in
                             if PlayerBridge.isInstalled(source) {
-                                Button("打开 \(source.displayName)") { player.open(source) }
+                                Button(tr("打开 \(source.displayName)", "Open \(source.displayName)")) { player.open(source) }
                             }
                         }
                     }
                 }
             } else {
-                Notice(symbol: "moon.zzz", title: "\(name) 没有在运行", detail: "打开 \(name) 播放音乐，歌词会自动出现。") {
-                    Button("打开 \(name)") { player.open(player.source) }
+                Notice(symbol: "moon.zzz", title: tr("\(name) 没有在运行", "\(name) is not running"), detail: tr("打开 \(name) 播放音乐，歌词会自动出现。", "Open \(name) and play something; lyrics appear on their own.")) {
+                    Button(tr("打开 \(name)", "Open \(name)")) { player.open(player.source) }
                 }
             }
         case .needsPermission:
             Notice(
                 symbol: "lock.shield",
-                title: "需要允许 Lyris 控制 \(name)",
-                detail: "在「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面的 \(player.source == .spotify ? "Spotify" : "「音乐」") 开关。"
+                title: tr("需要允许 Lyris 控制 \(name)", "Allow Lyris to control \(name)"),
+                detail: tr("在「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面的 \(player.source == .spotify ? "Spotify" : "「音乐」") 开关。", "In System Settings › Privacy & Security › Automation, turn on the \(player.source == .spotify ? "Spotify" : "Music") switch under Lyris.")
             ) {
                 HStack {
-                    Button("打开系统设置") { SystemSettings.openAutomation() }
-                    Button("重新检查") { player.refresh() }
+                    Button(tr("打开系统设置", "Open System Settings")) { SystemSettings.openAutomation() }
+                    Button(tr("重新检查", "Check again")) { player.refresh() }
                 }
             }
         case .failed(let message):
-            Notice(symbol: "exclamationmark.triangle", title: "读取 \(name) 出错", detail: message) {
-                Button("重试") { player.refresh() }
+            Notice(symbol: "exclamationmark.triangle", title: tr("读取 \(name) 出错", "Error reading \(name)"), detail: message) {
+                Button(tr("重试", "Retry")) { player.refresh() }
             }
         case .ready:
             if player.track != nil {
                 NowPlayingSection(model: model)
             } else {
-                Notice(symbol: "pause.circle", title: "\(name) 没有在播放", detail: "开始播放后，这里会显示歌曲和歌词。") {
+                Notice(symbol: "pause.circle", title: tr("\(name) 没有在播放", "\(name) is not playing"), detail: tr("开始播放后，这里会显示歌曲和歌词。", "Start playing and the song and lyrics show here.")) {
                     EmptyView()
                 }
             }
@@ -384,14 +385,14 @@ private struct MenuLyricPreview: View {
     private var statusText: String {
         switch model.lyrics.state {
         case .idle: return ""
-        case .loading: return "正在找歌词…"
-        case .notFound: return "没有找到这首歌的歌词。可以在歌词窗口里导入 LRC 文件。"
+        case .loading: return tr("正在找歌词…", "Looking for lyrics…")
+        case .notFound: return tr("没有找到这首歌的歌词。可以在歌词窗口里导入 LRC 文件。", "No lyrics found for this song. You can import an LRC file in the lyrics window.")
         case .failed(let message): return message
         case .loaded(let document):
             switch document.kind {
-            case .instrumental: return "纯音乐，请欣赏"
-            case .unsynced: return "这份歌词没有时间轴，可以在歌词窗口里阅读全文。"
-            case .synced: return "前奏中…"
+            case .instrumental: return tr("纯音乐，请欣赏", "Instrumental. Enjoy")
+            case .unsynced: return tr("这份歌词没有时间轴，可以在歌词窗口里阅读全文。", "These lyrics have no timing. Read them in full in the lyrics window.")
+            case .synced: return tr("前奏中…", "Intro…")
             }
         }
     }
@@ -404,19 +405,19 @@ private struct PresentationControls: View {
         @Bindable var preferences = model.preferences
         let displays = model.displays.displays
         VStack(alignment: .leading, spacing: 8) {
-            Text(displays.count > 1 ? "每块屏幕上显示" : "屏幕上显示")
+            Text(displays.count > 1 ? tr("每块屏幕上显示", "Show on each display") : tr("屏幕上显示", "Show on screen"))
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.6))
             if displays.count > 1 {
                 let shared = Set(displays.map { model.style(for: $0) })
                 HStack(spacing: 4) {
-                    Text("全部")
+                    Text(tr("全部", "All"))
                         .font(.callout)
                         .foregroundStyle(.white.opacity(0.7))
                     Spacer(minLength: 2)
                     ForEach(OverlayStyle.allCases) { style in
                         let selected = shared == [style]
-                        Button(style.title) { model.setStyleEverywhere(style) }
+                        Button(style.chipTitle) { model.setStyleEverywhere(style) }
                             .buttonStyle(ChipButtonStyle(selected: selected))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                     }
@@ -441,14 +442,14 @@ private struct PresentationControls: View {
                 let current = displays.first.map { model.style(for: $0) } ?? preferences.defaultStyle
                 HStack(spacing: 4) {
                     ForEach(OverlayStyle.allCases) { style in
-                        Button(style.title) { model.setStyleEverywhere(style) }
+                        Button(style.chipTitle) { model.setStyleEverywhere(style) }
                             .buttonStyle(ChipButtonStyle(selected: style == current, fills: true))
                             .accessibilityAddTraits(style == current ? .isSelected : [])
                     }
                 }
             }
             HStack(spacing: 8) {
-                Label("顶部菜单栏实时歌词", systemImage: "menubar.rectangle")
+                Label(tr("顶部菜单栏实时歌词", "Live lyrics in the menu bar"), systemImage: "menubar.rectangle")
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.88))
                 Spacer(minLength: 4)
@@ -491,10 +492,10 @@ private struct PresentationControls: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "lock.fill")
-                        Text("桌面歌词已锁定，鼠标会穿透")
+                        Text(tr("桌面歌词已锁定，鼠标会穿透", "Desktop lyrics are locked"))
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        Text("点这里解锁")
+                        Text(tr("点这里解锁", "Unlock"))
                             .fontWeight(.semibold)
                     }
                     .font(.callout)
@@ -505,7 +506,7 @@ private struct PresentationControls: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("解锁后可以拖动桌面歌词、点它上面的按钮")
+                .help(tr("解锁后可以拖动桌面歌词、点它上面的按钮", "Unlock to drag the desktop lyrics and click their buttons"))
             }
         }
     }
@@ -555,15 +556,15 @@ private struct HideAndImmersiveRow: View {
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                Button("仍然显示") { model.showLyricsAnyway() }
+                Button(tr("仍然显示", "Show anyway")) { model.showLyricsAnyway() }
                     .buttonStyle(ChipButtonStyle())
             } else {
                 Button {
                     model.lyricsHiddenManually = true
                 } label: {
-                    Label("暂时隐藏", systemImage: "eye.slash")
+                    Label(tr("暂时隐藏", "Hide for now"), systemImage: "eye.slash")
                 }
-                .help(hint(for: .toggleLyrics, fallback: "隐藏屏幕上的歌词，歌词窗口不受影响"))
+                .help(hint(for: .toggleLyrics, fallback: tr("隐藏屏幕上的歌词，歌词窗口不受影响", "Hide the lyrics on screen; the lyrics window is not affected")))
                 Spacer(minLength: 8)
                 immersiveButton
             }
@@ -583,20 +584,20 @@ private struct HideAndImmersiveRow: View {
                     }
                 }
             } label: {
-                Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label(tr("沉浸全屏", "Immersive full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
             }
             .menuStyle(.button)
             .buttonStyle(QuietButtonStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(hint(for: .immersive, fallback: "选一块屏幕铺满大字歌词"))
+            .help(hint(for: .immersive, fallback: tr("选一块屏幕铺满大字歌词", "Pick a display to fill with large lyrics")))
         } else {
             Button {
                 model.toggleImmersive()
             } label: {
-                Label("沉浸全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label(tr("沉浸全屏", "Immersive full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
             }
-            .help(hint(for: .immersive, fallback: "铺满屏幕的大字歌词"))
+            .help(hint(for: .immersive, fallback: tr("铺满屏幕的大字歌词", "Large lyrics that fill the screen")))
         }
     }
 
@@ -607,8 +608,8 @@ private struct HideAndImmersiveRow: View {
 
     static func text(for reason: AutoHide.Reason) -> String {
         switch reason {
-        case .manual: "歌词已隐藏"
-        case .app(let name): "\(name) 正在运行，歌词已隐藏"
+        case .manual: tr("歌词已隐藏", "Lyrics hidden")
+        case .app(let name): tr("\(name) 正在运行，歌词已隐藏", "\(name) is running, lyrics hidden")
         }
     }
 }

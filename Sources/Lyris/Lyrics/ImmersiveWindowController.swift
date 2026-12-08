@@ -22,7 +22,7 @@ final class ImmersiveWindowController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         window.identifier = Self.identifier
-        window.title = "Lyris 沉浸歌词"
+        window.title = tr("Lyris 沉浸歌词", "Lyris Immersive Lyrics")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -232,10 +232,10 @@ struct ImmersiveNowPlaying: View {
             ArtworkView(artwork: model.player.artwork, size: coverSize, cornerRadius: coverSize * 0.05)
                 .shadow(color: .black.opacity(0.45), radius: coverSize * 0.1, y: coverSize * 0.04)
             VStack(alignment: .leading, spacing: 6) {
-                Text(model.player.track?.title ?? "没有在播放")
+                Text(model.player.track?.title ?? tr("没有在播放", "Nothing playing"))
                     .font(.system(size: metrics.title * 0.78, weight: .semibold))
                     .lineLimit(2)
-                Text(model.player.track?.artist ?? "在 Spotify 或 Apple Music 里播放一首歌")
+                Text(model.player.track?.artist ?? tr("在 Spotify 或 Apple Music 里播放一首歌", "Play a song in Spotify or Apple Music"))
                     .font(.system(size: metrics.title * 0.55))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -261,7 +261,7 @@ private struct ImmersiveLyricsColumn: View {
         case .loaded(let document) where document.kind == .unsynced:
             ImmersivePlainLyrics(model: model, document: document, metrics: metrics, centered: centered)
         default:
-            Text(model.player.track == nil ? "在 Spotify 或 Apple Music 里播放一首歌" : model.statusLine())
+            Text(model.player.track == nil ? tr("在 Spotify 或 Apple Music 里播放一首歌", "Play a song in Spotify or Apple Music") : model.statusLine())
                 .font(.system(size: metrics.line * 0.7, weight: .bold))
                 .foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(centered ? .center : .leading)
@@ -426,22 +426,22 @@ private struct ImmersiveControls: View {
             Button {
                 model.preferences.showsTranslation.toggle()
             } label: {
-                Label(model.preferences.showsTranslation ? "隐藏翻译" : "显示翻译", systemImage: "character.bubble")
+                Label(model.preferences.showsTranslation ? tr("隐藏翻译", "Hide translation") : tr("显示翻译", "Show translation"), systemImage: "character.bubble")
                     .labelStyle(.iconOnly)
                     .font(.system(size: 16, weight: .semibold))
                     .opacity(model.preferences.showsTranslation ? 1 : 0.5)
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
-            .help(model.preferences.showsTranslation ? "隐藏翻译" : "显示翻译")
+            .help(model.preferences.showsTranslation ? tr("隐藏翻译", "Hide translation") : tr("显示翻译", "Show translation"))
             Button(action: onClose) {
-                Label("退出沉浸歌词", systemImage: "arrow.down.right.and.arrow.up.left")
+                Label(tr("退出沉浸歌词", "Exit immersive lyrics"), systemImage: "arrow.down.right.and.arrow.up.left")
                     .labelStyle(.iconOnly)
                     .font(.system(size: 16, weight: .semibold))
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
-            .help("退出沉浸歌词（Esc）")
+            .help(tr("退出沉浸歌词（Esc）", "Exit immersive lyrics (Esc)"))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 26)
@@ -464,7 +464,7 @@ struct ImmersiveMenuItems: View {
             ? model.preferences.hotkeys[.immersive].map { "（\($0.displayString)）" } ?? ""
             : ""
         if displays.count > 1 {
-            Menu("沉浸全屏歌词" + shortcut) {
+            Menu(tr("沉浸全屏歌词", "Immersive full-screen lyrics") + shortcut) {
                 ForEach(displays, id: \.id) { display in
                     Button(display.name) {
                         model.toggleImmersive(on: model.displays.screen(for: display))
@@ -472,7 +472,7 @@ struct ImmersiveMenuItems: View {
                 }
             }
         } else {
-            Button("沉浸全屏歌词" + shortcut) { model.toggleImmersive() }
+            Button(tr("沉浸全屏歌词", "Immersive full-screen lyrics") + shortcut) { model.toggleImmersive() }
         }
     }
 }

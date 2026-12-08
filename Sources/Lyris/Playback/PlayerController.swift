@@ -348,7 +348,7 @@ final class PlayerController {
             }
             let snapshot = candidate == .spotify ? SpotifyScriptOutput.parse(output) : MusicScriptOutput.parse(output)
             guard let snapshot else {
-                return Reading(status: .failed("读不懂 \(candidate.displayName) 返回的播放状态"), snapshot: nil, time: finished)
+                return Reading(status: .failed(tr("读不懂 \(candidate.displayName) 返回的播放状态", "Could not read the playback state from \(candidate.displayName)")), snapshot: nil, time: finished)
             }
             // The reading was taken somewhere during the script; the middle
             // is the best estimate.

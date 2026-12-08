@@ -6,6 +6,11 @@ import SwiftUI
 struct LyrisApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // Before anything builds a string.
+        AppLanguage.applyAtLaunch()
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuBarView(model: AppModel.shared)
@@ -15,11 +20,32 @@ struct LyrisApp: App {
         .menuBarExtraStyle(.window)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("设置…") {
+                Button(tr("设置…", "Settings…")) {
                     AppModel.shared.openSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+        }
+    }
+}
+
+enum AppRelauncher {
+    /// Quits and opens Lyris again once this process is gone, so the new
+    /// one never competes with the old for hotkeys or the menu bar.
+    @MainActor
+    static func relaunch() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = [
+            "-c",
+            "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.1; done; open \"$0\"",
+            Bundle.main.bundlePath,
+        ]
+        do {
+            try task.run()
+            NSApp.terminate(nil)
+        } catch {
+            NSSound.beep()
         }
     }
 }

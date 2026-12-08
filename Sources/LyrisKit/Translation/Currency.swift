@@ -18,10 +18,10 @@ public enum Currency: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case .usd: "美元"
-        case .cny: "人民币"
-        case .eur: "欧元"
-        case .jpy: "日元"
+        case .usd: tr("美元", "US dollar")
+        case .cny: tr("人民币", "Chinese yuan")
+        case .eur: tr("欧元", "Euro")
+        case .jpy: tr("日元", "Japanese yen")
         }
     }
 

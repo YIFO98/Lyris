@@ -221,10 +221,10 @@ private struct NowPlayingColumn: View {
                     .transition(.opacity)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.player.track?.title ?? "没有在播放")
+                Text(model.player.track?.title ?? tr("没有在播放", "Nothing playing"))
                     .font(.title2.weight(.semibold))
                     .lineLimit(2)
-                Text(model.player.track?.artist ?? "在 Spotify 或 Apple Music 里播放一首歌")
+                Text(model.player.track?.artist ?? tr("在 Spotify 或 Apple Music 里播放一首歌", "Play a song in Spotify or Apple Music"))
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -278,10 +278,10 @@ private struct LyricsToolbar: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 if let source = lyrics.document?.source {
-                    Text("歌词来源：\(source)")
+                    Text(tr("歌词来源：\(source)", "Lyrics source: \(L10n.service(source))"))
                 }
                 if preferences.lyricOffset != 0 {
-                    Text("时间校准：\(OffsetFormatter.string(preferences.lyricOffset))")
+                    Text(tr("时间校准：\(OffsetFormatter.string(preferences.lyricOffset))", "Timing offset: \(OffsetFormatter.string(preferences.lyricOffset))"))
                 }
                 if let status = LyricsToolbarStatus.text(lyrics.translation) {
                     Text(status)
@@ -293,36 +293,36 @@ private struct LyricsToolbar: View {
             Spacer()
             ScreenStyleMenu(model: model, size: 15)
             Menu {
-                Button("重新搜索歌词") { lyrics.retry() }
+                Button(tr("重新搜索歌词", "Search for lyrics again")) { lyrics.retry() }
                     .disabled(lyrics.track == nil)
                 Divider()
-                Button("导入 LRC 文件…") { lyrics.importLRC() }
+                Button(tr("导入 LRC 文件…", "Import LRC File…")) { lyrics.importLRC() }
                     .disabled(lyrics.track == nil)
-                Button("导出 LRC 文件…") { lyrics.exportLRC() }
+                Button(tr("导出 LRC 文件…", "Export LRC File…")) { lyrics.exportLRC() }
                     .disabled(lyrics.document == nil)
                 if lyrics.isShowingImportedLyrics {
-                    Button("删除导入的歌词") { lyrics.removeImportedLyrics() }
+                    Button(tr("删除导入的歌词", "Delete imported lyrics")) { lyrics.removeImportedLyrics() }
                 }
                 Divider()
                 if lyrics.canTranslateAnyway {
-                    Button("翻译这首（不管语言设置）") { lyrics.translateAnyway() }
+                    Button(tr("翻译这首（不管语言设置）", "Translate this song (ignore language rules)")) { lyrics.translateAnyway() }
                 } else if lyrics.isTranslationForced {
-                    Button("这首恢复按语言设置") { lyrics.stopTranslatingAnyway() }
+                    Button(tr("这首恢复按语言设置", "Follow language rules for this song again")) { lyrics.stopTranslatingAnyway() }
                 }
-                Button("重新翻译") { lyrics.retranslate() }
+                Button(tr("重新翻译", "Translate again")) { lyrics.retranslate() }
                     .disabled(lyrics.document == nil || lyrics.canTranslateAnyway)
                 Divider()
-                Menu("屏幕上显示") {
+                Menu(tr("屏幕上显示", "Show on screen")) {
                     ScreenStyleMenuItems(model: model)
                 }
                 ImmersiveMenuItems(model: model)
                 Divider()
-                Button("歌词提前 0.5 秒") { preferences.lyricOffset -= 0.5 }
-                Button("歌词推后 0.5 秒") { preferences.lyricOffset += 0.5 }
-                Button("时间校准归零") { preferences.lyricOffset = 0 }
+                Button(tr("歌词提前 0.5 秒", "Lyrics 0.5 s earlier")) { preferences.lyricOffset -= 0.5 }
+                Button(tr("歌词推后 0.5 秒", "Lyrics 0.5 s later")) { preferences.lyricOffset += 0.5 }
+                Button(tr("时间校准归零", "Reset timing offset")) { preferences.lyricOffset = 0 }
                     .disabled(preferences.lyricOffset == 0)
                 Divider()
-                Button("打开设置…") { model.openSettings() }
+                Button(tr("打开设置…", "Open Settings…")) { model.openSettings() }
                     .keyboardShortcut(",", modifiers: .command)
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -332,7 +332,7 @@ private struct LyricsToolbar: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("歌词选项")
+            .help(tr("歌词选项", "Lyrics options"))
         }
     }
 }
@@ -342,17 +342,17 @@ enum LyricsToolbarStatus {
         switch status {
         case .idle, .notNeeded(.sameLanguage): nil
         case .notNeeded(.otherChineseScript(let script)):
-            "\(script == .traditional ? "繁体" : "简体")中文，按设置没翻（「…」里可翻这首）"
+            tr("\(script == .traditional ? "繁体" : "简体")中文，按设置没翻（「…」里可翻这首）", "\(script == .traditional ? "Traditional" : "Simplified") Chinese, skipped by your settings (translate it from the “…” menu)")
         case .notNeeded(.language(let code)):
-            "\(TranslationLanguageChoice.name(for: code))，按设置没翻（「…」里可翻这首）"
-        case .off: "自动翻译已关，这首歌还没有存档"
-        case .builtIn: "翻译：歌词自带"
-        case .translating(let engine): "正在用\(engine)翻译…"
-        case .archived(let engine): "本地存档（0 消耗）· \(engine)"
-        case .translated(let engine, nil): "新翻译 · \(engine)"
+            tr("\(TranslationLanguageChoice.name(for: code))，按设置没翻（「…」里可翻这首）", "\(TranslationLanguageChoice.name(for: code)), skipped by your settings (translate it from the “…” menu)")
+        case .off: tr("自动翻译已关，这首歌还没有存档", "Auto-translate is off, and this song has no archive yet")
+        case .builtIn: tr("翻译：歌词自带", "Translation: included with the lyrics")
+        case .translating(let engine): tr("正在用\(engine)翻译…", "Translating with \(engine)…")
+        case .archived(let engine): tr("本地存档（0 消耗）· \(engine)", "Local archive (no cost) · \(engine)")
+        case .translated(let engine, nil): tr("新翻译 · \(engine)", "New translation · \(engine)")
         case .translated(let engine, let note?): "\(engine)（\(note)）"
-        case .polishing(let shown, let engine): "\(shown)，\(engine) 润色中…"
-        case .failed(let message): "翻译失败：\(message)"
+        case .polishing(let shown, let engine): tr("\(shown)，\(engine) 润色中…", "\(shown), \(engine) polishing…")
+        case .failed(let message): tr("翻译失败：\(message)", "Translation failed: \(message)")
         }
     }
 }
@@ -360,9 +360,9 @@ enum LyricsToolbarStatus {
 enum OffsetFormatter {
     static func string(_ offset: Double) -> String {
         let value = String(format: "%.1f", abs(offset))
-        if offset > 0 { return "推后 \(value) 秒" }
-        if offset < 0 { return "提前 \(value) 秒" }
-        return "无"
+        if offset > 0 { return tr("推后 \(value) 秒", "\(value) s later") }
+        if offset < 0 { return tr("提前 \(value) 秒", "\(value) s earlier") }
+        return tr("无", "None")
     }
 }
 
@@ -376,31 +376,31 @@ private struct LyricsColumn: View {
         Group {
             if model.player.track == nil {
                 ContentUnavailableView(
-                    "没有在播放",
+                    tr("没有在播放", "Nothing playing"),
                     systemImage: "music.note",
-                    description: Text("在 Spotify 或 Apple Music 里播放一首歌，歌词会显示在这里。")
+                    description: Text(tr("在 Spotify 或 Apple Music 里播放一首歌，歌词会显示在这里。", "Play a song in Spotify or Apple Music and its lyrics will show here."))
                 )
             } else {
                 switch lyrics.state {
                 case .idle, .loading:
-                    ProgressView("正在找歌词…")
+                    ProgressView(tr("正在找歌词…", "Looking for lyrics…"))
                         .controlSize(.large)
                 case .notFound:
                     ContentUnavailableView {
-                        Label("没有找到歌词", systemImage: "text.magnifyingglass")
+                        Label(tr("没有找到歌词", "No lyrics found"), systemImage: "text.magnifyingglass")
                     } description: {
-                        Text("LRCLIB 里还没有这首歌。可以导入自己的 LRC 文件，以后播放会自动使用。")
+                        Text(tr("LRCLIB 里还没有这首歌。可以导入自己的 LRC 文件，以后播放会自动使用。", "LRCLIB does not have this song yet. Import your own LRC file and it will be used whenever the song plays."))
                     } actions: {
-                        Button("导入 LRC 文件…") { lyrics.importLRC() }
-                        Button("重新搜索") { lyrics.retry() }
+                        Button(tr("导入 LRC 文件…", "Import LRC File…")) { lyrics.importLRC() }
+                        Button(tr("重新搜索", "Search again")) { lyrics.retry() }
                     }
                 case .failed(let message):
                     ContentUnavailableView {
-                        Label("歌词加载失败", systemImage: "exclamationmark.triangle")
+                        Label(tr("歌词加载失败", "Could not load lyrics"), systemImage: "exclamationmark.triangle")
                     } description: {
                         Text(message)
                     } actions: {
-                        Button("重试") { lyrics.retry() }
+                        Button(tr("重试", "Retry")) { lyrics.retry() }
                     }
                 case .loaded(let document):
                     switch document.kind {
@@ -410,9 +410,9 @@ private struct LyricsColumn: View {
                         PlainLyricsList(model: model, document: document)
                     case .instrumental:
                         ContentUnavailableView(
-                            "纯音乐",
+                            tr("纯音乐", "Instrumental"),
                             systemImage: "music.note",
-                            description: Text("这首歌没有歌词，请欣赏。")
+                            description: Text(tr("这首歌没有歌词，请欣赏。", "This song has no lyrics. Enjoy."))
                         )
                     }
                 }
@@ -454,7 +454,7 @@ struct ExplanationCard: View {
                 }
                 .buttonStyle(.plain)
                 .noKeyboardFocus()
-                .help("收起解释")
+                .help(tr("收起解释", "Close explanation"))
             }
             switch explanation.phase {
             case .loading(let text):
@@ -502,16 +502,16 @@ private struct LyricLineMenu: View {
 
     var body: some View {
         if canSeek {
-            Button("从这一句开始播放", systemImage: "play") { model.seek(to: line) }
+            Button(tr("从这一句开始播放", "Play from this line"), systemImage: "play") { model.seek(to: line) }
         }
         let reason = model.lyrics.explanationUnavailableReason
-        Button("解释这一句", systemImage: "sparkles") { model.lyrics.explain(line) }
+        Button(tr("解释这一句", "Explain this line"), systemImage: "sparkles") { model.lyrics.explain(line) }
             .disabled(line.isInterlude)
         if let reason {
             Text(reason)
         }
         Divider()
-        Button("复制这一句", systemImage: "doc.on.doc") {
+        Button(tr("复制这一句", "Copy this line"), systemImage: "doc.on.doc") {
             let text = [line.text, line.translation].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -631,7 +631,7 @@ private struct SyncedLyricRow: View {
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .onTapGesture(perform: onSelect)
-        .help("点一下从这一句开始播放，右键可以让 AI 解释这一句")
+        .help(tr("点一下从这一句开始播放，右键可以让 AI 解释这一句", "Click to play from this line; right-click to have AI explain it"))
         .animation(.easeOut(duration: 0.3), value: distance)
         .animation(.easeOut(duration: 0.15), value: isHovering)
     }
@@ -646,7 +646,7 @@ private struct PlainLyricsList: View {
         let showsTranslation = model.preferences.showsTranslation
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Label("这份歌词没有时间轴，不会跟着播放滚动。", systemImage: "info.circle")
+                Label(tr("这份歌词没有时间轴，不会跟着播放滚动。", "These lyrics have no timing and will not scroll with playback."), systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 8)

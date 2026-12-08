@@ -14,7 +14,7 @@ enum LanguageDetector {
     }
 
     static func displayName(for code: String) -> String {
-        Locale(identifier: "zh-Hans").localizedString(forIdentifier: code) ?? code
+        Locale(identifier: L10n.language.rawValue).localizedString(forIdentifier: code) ?? code
     }
 }
 
@@ -38,7 +38,7 @@ struct SystemTranslator: LyricsTranslator {
             return try await Self.run(request, source: sourceLanguage)
         }
         #endif
-        throw TranslationError.unavailable("系统翻译需要 macOS 26 或更新版本，可以改用 API 翻译")
+        throw TranslationError.unavailable(tr("系统翻译需要 macOS 26 或更新版本，可以改用 API 翻译", "System translation needs macOS 26 or later. You can use an API engine instead"))
     }
 
     #if compiler(>=6.2)
@@ -53,10 +53,10 @@ struct SystemTranslator: LyricsTranslator {
             break
         case .supported:
             throw TranslationError.unavailable(
-                "还没下载「\(LanguageDetector.displayName(for: source))→\(LanguageDetector.displayName(for: request.targetLanguage))」翻译语言，到 Lyris 设置 › 翻译 里下载"
+                tr("还没下载「\(LanguageDetector.displayName(for: source))→\(LanguageDetector.displayName(for: request.targetLanguage))」翻译语言，到 Lyris 设置 › 翻译 里下载", "The “\(LanguageDetector.displayName(for: source)) → \(LanguageDetector.displayName(for: request.targetLanguage))” translation languages are not downloaded yet. Download them in Lyris Settings › Translation")
             )
         case .unsupported:
-            throw TranslationError.unavailable("系统翻译不支持\(LanguageDetector.displayName(for: source))")
+            throw TranslationError.unavailable(tr("系统翻译不支持\(LanguageDetector.displayName(for: source))", "System translation does not support \(LanguageDetector.displayName(for: source))"))
         @unknown default:
             break
         }

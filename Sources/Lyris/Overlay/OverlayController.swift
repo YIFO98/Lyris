@@ -495,19 +495,19 @@ private struct OverlayMenu: ViewModifier {
                 Button {
                     switchTo(other)
                 } label: {
-                    Label("换成\(other.title)", systemImage: other.symbol)
+                    Label(tr("换成\(other.title)", "Switch to \(other.title)"), systemImage: other.symbol)
                 }
             }
             Divider()
-            Button("打开歌词窗口") { model.openLyricsWindow() }
-            Button("在这块屏幕上沉浸全屏", action: immersive)
+            Button(tr("打开歌词窗口", "Open lyrics window")) { model.openLyricsWindow() }
+            Button(tr("在这块屏幕上沉浸全屏", "Immersive full screen on this display"), action: immersive)
             if style == .desktopLyrics {
-                Button("锁定（鼠标穿透）") { model.preferences.desktopLyricsLocked = true }
+                Button(tr("锁定（鼠标穿透）", "Lock (click-through)")) { model.preferences.desktopLyricsLocked = true }
             }
-            Button("打开设置…") { model.openSettings(for: style) }
+            Button(tr("打开设置…", "Open Settings…")) { model.openSettings(for: style) }
             Divider()
-            Button("暂时隐藏歌词") { model.lyricsHiddenManually = true }
-            Button("在这块屏幕上隐藏", action: hide)
+            Button(tr("暂时隐藏歌词", "Hide lyrics for now")) { model.lyricsHiddenManually = true }
+            Button(tr("在这块屏幕上隐藏", "Hide on this display"), action: hide)
         }
     }
 }

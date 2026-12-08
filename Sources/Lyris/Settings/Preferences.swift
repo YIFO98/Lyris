@@ -2,6 +2,67 @@ import Foundation
 import LyrisKit
 import Observation
 
+/// The interface language the user picked. It applies when Lyris opens,
+/// see `L10n`.
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case system
+    case chinese
+    case english
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: tr("跟随系统", "Match system")
+        case .chinese: "简体中文"
+        case .english: "English"
+        }
+    }
+
+    static let key = "v2.general.language"
+
+    static var stored: AppLanguage {
+        UserDefaults.standard.string(forKey: key).flatMap(AppLanguage.init(rawValue:)) ?? .system
+    }
+
+    /// The Mac's own language order, not the override `save` writes for
+    /// this app.
+    static var systemLanguages: [String] {
+        let global = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)
+        return global?["AppleLanguages"] as? [String] ?? Locale.preferredLanguages
+    }
+
+    var resolved: L10n.Language {
+        switch self {
+        case .system: L10n.language(forPreferred: Self.systemLanguages)
+        case .chinese: .chinese
+        case .english: .english
+        }
+    }
+
+    /// Call first thing at launch. `LYRIS_LANGUAGE=en` or `zh-Hans` wins,
+    /// for previews.
+    static func applyAtLaunch() {
+        if let forced = ProcessInfo.processInfo.environment["LYRIS_LANGUAGE"],
+           let language = L10n.Language(rawValue: forced) {
+            L10n.language = language
+        } else {
+            L10n.language = stored.resolved
+        }
+    }
+
+    /// Stores the choice. `AppleLanguages` makes the system's own panels
+    /// and menus follow it from the next launch too.
+    func save(to defaults: UserDefaults) {
+        defaults.set(rawValue, forKey: Self.key)
+        switch self {
+        case .system: defaults.removeObject(forKey: "AppleLanguages")
+        case .chinese: defaults.set(["zh-Hans"], forKey: "AppleLanguages")
+        case .english: defaults.set(["en"], forKey: "AppleLanguages")
+        }
+    }
+}
+
 enum IslandTrigger: String, CaseIterable, Identifiable {
     case hover
     case click
@@ -10,8 +71,8 @@ enum IslandTrigger: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .hover: "鼠标悬停"
-        case .click: "点击"
+        case .hover: tr("鼠标悬停", "Hover")
+        case .click: tr("点击", "Click")
         }
     }
 }
@@ -28,20 +89,20 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .system: "系统翻译（免费）"
+        case .system: tr("系统翻译（免费）", "System translation (free)")
         case .claude: "Claude"
         case .deepSeek: "DeepSeek"
-        case .qwen: "通义千问"
+        case .qwen: tr("通义千问", "Qwen")
         case .gemini: "Gemini"
-        case .openAI: "其他 OpenAI 兼容接口"
+        case .openAI: tr("其他 OpenAI 兼容接口", "Other OpenAI-compatible API")
         }
     }
 
     /// Short name for status lines.
     var shortName: String {
         switch self {
-        case .system: "系统翻译"
-        case .openAI: "OpenAI 兼容接口"
+        case .system: tr("系统翻译", "System translation")
+        case .openAI: tr("OpenAI 兼容接口", "OpenAI-compatible API")
         default: title
         }
     }
@@ -85,8 +146,8 @@ enum IslandSize: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .standard: "标准"
-        case .large: "大字"
+        case .standard: tr("标准", "Standard")
+        case .large: tr("大字", "Large")
         }
     }
 
@@ -108,10 +169,10 @@ enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .artwork: "封面渐变"
-        case .brand: "刘海光"
-        case .glass: "液态玻璃"
-        case .black: "纯黑"
+        case .artwork: tr("封面渐变", "Cover gradient")
+        case .brand: tr("刘海光", "Notch glow")
+        case .glass: tr("液态玻璃", "Liquid Glass")
+        case .black: tr("纯黑", "Black")
         }
     }
 }
@@ -125,9 +186,9 @@ enum IslandNotchMode: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .automatic: "自动（按屏幕刘海）"
-        case .notched: "有刘海（黑顶溶彩）"
-        case .notchless: "无刘海（整块铺满）"
+        case .automatic: tr("自动（按屏幕刘海）", "Automatic (by the display’s notch)")
+        case .notched: tr("有刘海（黑顶溶彩）", "Notch (black top fading into color)")
+        case .notchless: tr("无刘海（整块铺满）", "No notch (filled edge to edge)")
         }
     }
 }
@@ -141,17 +202,17 @@ enum MenuBarLyricsContent: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .bilingualScroll: "双语跟随滚动"
-        case .translationFirst: "优先显示译文"
-        case .originalOnly: "仅显示原文"
+        case .bilingualScroll: tr("双语跟随滚动", "Bilingual, scrolling along")
+        case .translationFirst: tr("优先显示译文", "Translation first")
+        case .originalOnly: tr("仅显示原文", "Original only")
         }
     }
 
     var shortTitle: String {
         switch self {
-        case .bilingualScroll: "双语滚动"
-        case .translationFirst: "优先译文"
-        case .originalOnly: "仅原文"
+        case .bilingualScroll: tr("双语滚动", "Bilingual scroll")
+        case .translationFirst: tr("优先译文", "Translation first")
+        case .originalOnly: tr("仅原文", "Original only")
         }
     }
 }
@@ -161,19 +222,24 @@ extension OverlayStyle: Identifiable {
 
     var title: String {
         switch self {
-        case .island: "灵动岛"
-        case .card: "小卡片"
-        case .desktopLyrics: "桌面歌词"
-        case .hidden: "不显示"
+        case .island: tr("灵动岛", "Island")
+        case .card: tr("小卡片", "Card")
+        case .desktopLyrics: tr("桌面歌词", "Desktop lyrics")
+        case .hidden: tr("不显示", "Off")
         }
+    }
+
+    /// Short enough for the four chips in the menu-bar window.
+    var chipTitle: String {
+        self == .desktopLyrics ? tr("桌面歌词", "Desktop") : title
     }
 
     var detail: String {
         switch self {
-        case .island: "挂在屏幕顶部正中，悬停或点击展开；有刘海自动黑顶溶彩，无刘海整块渐变"
-        case .card: "角落里的小卡片，封面、歌词和翻译都在，可以拖动"
-        case .desktopLyrics: "大号歌词条，玻璃、透明度、字号都能调"
-        case .hidden: "这块屏幕不显示"
+        case .island: tr("挂在屏幕顶部正中，悬停或点击展开；有刘海自动黑顶溶彩，无刘海整块渐变", "Sits at the top center of the screen and expands on hover or click; black top with a notch, full gradient without one")
+        case .card: tr("角落里的小卡片，封面、歌词和翻译都在，可以拖动", "A small card in a corner with the cover, lyrics and translation; drag it anywhere")
+        case .desktopLyrics: tr("大号歌词条，玻璃、透明度、字号都能调", "A large lyrics bar; glass, opacity and font size are all adjustable")
+        case .hidden: tr("这块屏幕不显示", "Nothing on this display")
         }
     }
 
@@ -250,6 +316,11 @@ final class Preferences {
     /// Whether the top menu bar shows bilingual follow-scrolling lyrics, translation first, or original only.
     var menuBarLyricsContent: MenuBarLyricsContent {
         didSet { defaults.set(menuBarLyricsContent.rawValue, forKey: Keys.menuBarLyricsContent) }
+    }
+
+    /// Interface language; takes effect when Lyris reopens.
+    var appLanguage: AppLanguage {
+        didSet { appLanguage.save(to: defaults) }
     }
 
     /// Automatically stores new translations inside `<Artist>/` subfolders.
@@ -520,7 +591,9 @@ final class Preferences {
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
         placements = Self.load([OverlayPlacement].self, from: defaults, key: Keys.placements) ?? []
         translationEnabled = defaults.object(forKey: Keys.translationEnabled) as? Bool ?? true
-        translationTarget = defaults.string(forKey: Keys.translationTarget) ?? TranslationTarget.defaultCode
+        // Someone reading Lyris in English most likely wants lyrics in English.
+        translationTarget = defaults.string(forKey: Keys.translationTarget)
+            ?? (L10n.isEnglish ? "en" : TranslationTarget.defaultCode)
         translationEngine = defaults.string(forKey: Keys.translationEngine)
             .flatMap(TranslationEngine.init(rawValue:)) ?? .system
         translationModels = defaults.dictionary(forKey: Keys.translationModels) as? [String: String] ?? [:]
@@ -560,6 +633,7 @@ final class Preferences {
         menuBarLyricsContent = defaults.string(forKey: Keys.menuBarLyricsContent)
             .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
+        appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
             save(hotkeys, forKey: Keys.hotkeys)
@@ -662,10 +736,10 @@ enum PopupStyle: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .artwork: "封面渐变"
-        case .brand: "刘海光"
-        case .glass: "系统玻璃"
-        case .solid: "纯黑"
+        case .artwork: tr("封面渐变", "Cover gradient")
+        case .brand: tr("刘海光", "Notch glow")
+        case .glass: tr("系统玻璃", "System glass")
+        case .solid: tr("纯黑", "Black")
         }
     }
 

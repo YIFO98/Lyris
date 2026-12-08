@@ -2,9 +2,11 @@
 
 # Lyris
 
-常驻菜单栏的 macOS 歌词应用：跟着 Spotify 或 Apple Music（「音乐」App）逐句同步，外语歌自动翻成中文。原生 SwiftUI + AppKit，开源免费。
+常驻菜单栏的 macOS 歌词应用：跟着 Spotify 或 Apple Music（「音乐」App）逐句同步，外语歌自动翻成中文。原生 SwiftUI + AppKit，开源免费。界面有简体中文和 English，默认跟随系统语言，可以在「设置 › 通用」里切换。
 
-**[下载 2.0 测试版](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0-beta.1)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon 和 Intel 通用
+> **English**: Lyris is a native macOS menu bar app that shows time-synced lyrics for Spotify and Apple Music, with automatic translation, an Island for notched displays, a card, desktop lyrics and an immersive full-screen view. The interface is available in English and Simplified Chinese (Settings › General › Language). Requires an Apple Silicon Mac with macOS 14 or later.
+
+**[下载 2.0 测试版](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0-beta.1)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
 
 <p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
 
@@ -125,7 +127,7 @@ scripts/icon/        从母版生成 Lyris.icns
 swift test                      # 核心测试
 swift build                     # 编译（macOS 上包含应用）
 scripts/build-app.sh            # 打包到 .build/Lyris.app
-scripts/build-app.sh --zip      # 另外打一个 Apple Silicon + Intel 通用的 .build/Lyris.zip
+scripts/build-app.sh --zip      # 另外打一个 .build/Lyris.zip
 python3 scripts/icon/make-icns.py  # 改了图标母版后重新生成 Lyris.icns（要 Node、Playwright 和 Pillow）
 ```
 

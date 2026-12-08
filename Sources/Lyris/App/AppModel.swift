@@ -353,12 +353,12 @@ final class AppModel {
     var upNextNote: String? {
         if previewUpNext != nil { return nil }
         if player.source == .appleMusic {
-            if player.isShuffling == true { return "随机播放中，实际顺序以「音乐」为准" }
-            return player.upNext.isEmpty ? "当前歌单后面没有歌了" : nil
+            if player.isShuffling == true { return tr("随机播放中，实际顺序以「音乐」为准", "Shuffle is on; Music decides the real order") }
+            return player.upNext.isEmpty ? tr("当前歌单后面没有歌了", "Nothing left in this playlist") : nil
         }
-        if !spotify.isSignedIn { return "在「设置 › 通用」登录 Spotify 后能看队列" }
-        if spotify.playbackAccess == .needsSignIn { return "要在设置里重新登录 Spotify 一次才能看队列" }
-        if spotify.queue.isEmpty { return spotify.playerMessage ?? "队列是空的" }
+        if !spotify.isSignedIn { return tr("在「设置 › 通用」登录 Spotify 后能看队列", "Sign in to Spotify in Settings › General to see the queue") }
+        if spotify.playbackAccess == .needsSignIn { return tr("要在设置里重新登录 Spotify 一次才能看队列", "Sign in to Spotify again in Settings to see the queue") }
+        if spotify.queue.isEmpty { return spotify.playerMessage ?? tr("队列是空的", "The queue is empty") }
         return nil
     }
 
@@ -580,11 +580,11 @@ final class AppModel {
     func statusLine() -> String {
         guard let track = player.track else { return "" }
         switch lyrics.state {
-        case .loading: return "正在找歌词…"
-        case .notFound: return "\(track.title) · 没有找到歌词"
+        case .loading: return tr("正在找歌词…", "Looking for lyrics…")
+        case .notFound: return tr("\(track.title) · 没有找到歌词", "\(track.title) · no lyrics found")
         case .failed(let message): return message
-        case .loaded(let document) where document.kind == .instrumental: return "纯音乐 · \(track.title)"
-        case .loaded(let document) where document.kind == .unsynced: return "\(track.title) · 歌词没有时间轴"
+        case .loaded(let document) where document.kind == .instrumental: return tr("纯音乐 · \(track.title)", "Instrumental · \(track.title)")
+        case .loaded(let document) where document.kind == .unsynced: return tr("\(track.title) · 歌词没有时间轴", "\(track.title) · lyrics have no timing")
         default: return "\(track.title) · \(track.artist)"
         }
     }

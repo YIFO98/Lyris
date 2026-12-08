@@ -40,7 +40,7 @@ public enum ModelPricing {
     /// Official price pages, to check the built-in list against.
     public static let pricePages: [(service: String, url: URL)] = [
         ("DeepSeek", URL(string: "https://api-docs.deepseek.com/quick_start/pricing")!),
-        ("通义千问", URL(string: "https://www.alibabacloud.com/help/en/model-studio/model-pricing")!),
+        (tr("通义千问", "Qwen"), URL(string: "https://www.alibabacloud.com/help/en/model-studio/model-pricing")!),
         ("Gemini", URL(string: "https://aistudio.google.com/docs/pricing")!),
         ("Claude", URL(string: "https://platform.claude.com/docs/en/about-claude/pricing")!),
     ]

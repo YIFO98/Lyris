@@ -61,9 +61,9 @@ struct VolumeBar: View {
                     }
                 }
                 .frame(width: width)
-                .help("音量 \(Int((fraction * 100).rounded()))%")
+                .help(tr("音量 \(Int((fraction * 100).rounded()))%", "Volume \(Int((fraction * 100).rounded()))%"))
                 .accessibilityElement()
-                .accessibilityLabel("音量")
+                .accessibilityLabel(tr("音量", "Volume"))
                 .accessibilityValue("\(volume)%")
                 .accessibilityAdjustableAction { direction in
                     model.adjustVolume(by: direction == .increment ? 5 : -5)
@@ -82,14 +82,14 @@ struct QueueButton: View {
         Button {
             isOn.toggle()
         } label: {
-            Label(isOn ? "收起队列" : "队列", systemImage: "list.bullet")
+            Label(isOn ? tr("收起队列", "Close queue") : tr("队列", "Queue"), systemImage: "list.bullet")
                 .labelStyle(.iconOnly)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(isOn ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.primary))
         }
         .buttonStyle(.plain)
         .noKeyboardFocus()
-        .help(isOn ? "收起队列" : "看接下来播放什么")
+        .help(isOn ? tr("收起队列", "Close queue") : tr("看接下来播放什么", "See what plays next"))
     }
 }
 
@@ -104,23 +104,23 @@ struct DevicesMenu: View {
         if model.showsSpotifyPlaybackExtras, spotify.playbackAccess != .needsSignIn {
             Menu {
                 if spotify.devices.isEmpty {
-                    Text("没有找到设备")
+                    Text(tr("没有找到设备", "No devices found"))
                 }
                 ForEach(spotify.devices) { device in
                     Button {
                         spotify.transfer(to: device)
                     } label: {
-                        Label(device.isActive ? "\(device.name)（正在播放）" : device.name, systemImage: device.isActive ? "checkmark" : device.symbol)
+                        Label(device.isActive ? tr("\(device.name)（正在播放）", "\(device.name) (playing)") : device.name, systemImage: device.isActive ? "checkmark" : device.symbol)
                     }
                     .disabled(device.isActive || device.isRestricted)
                 }
                 Divider()
-                Button("刷新") { spotify.refreshPlaybackExtras(force: true) }
+                Button(tr("刷新", "Refresh")) { spotify.refreshPlaybackExtras(force: true) }
                 if let message = spotify.playerMessage {
                     Text(message)
                 }
             } label: {
-                Label("连接到设备", systemImage: "hifispeaker.2")
+                Label(tr("连接到设备", "Connect to a device"), systemImage: "hifispeaker.2")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
             }
@@ -128,7 +128,7 @@ struct DevicesMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help("连接到设备（Spotify Connect）")
+            .help(tr("连接到设备（Spotify Connect）", "Connect to a device (Spotify Connect)"))
             .onAppear { spotify.refreshPlaybackExtras() }
         }
     }
@@ -147,7 +147,7 @@ struct UpNextList: View {
         VStack(alignment: .leading, spacing: 4) {
             header
             if items.isEmpty {
-                Text(model.upNextNote ?? "队列是空的")
+                Text(model.upNextNote ?? tr("队列是空的", "The queue is empty"))
                     .font(.system(size: fontSize - 1))
                     .opacity(0.6)
                     .fixedSize(horizontal: false, vertical: true)
@@ -177,7 +177,7 @@ struct UpNextList: View {
     private var header: some View {
         HStack(spacing: 8) {
             Rectangle().frame(height: 0.5).opacity(0.25)
-            Text("队列")
+            Text(tr("队列", "Queue"))
                 .font(.system(size: fontSize - 1, weight: .medium))
                 .opacity(0.6)
                 .fixedSize()
@@ -237,7 +237,7 @@ private struct UpNextRow: View {
             .buttonStyle(.plain)
             .noKeyboardFocus()
             .onHover { hovering = $0 }
-            .help("点击播放：\(item.title)")
+            .help(tr("点击播放：\(item.title)", "Click to play: \(item.title)"))
         } else {
             content
         }

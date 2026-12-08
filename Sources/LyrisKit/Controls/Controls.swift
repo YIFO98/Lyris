@@ -46,7 +46,7 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
         18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7",
         27: "-", 28: "8", 29: "0", 30: "]", 31: "O", 32: "U", 33: "[", 34: "I", 35: "P",
         36: "↩", 37: "L", 38: "J", 39: "'", 40: "K", 41: ";", 42: "\\", 43: ",", 44: "/",
-        45: "N", 46: "M", 47: ".", 48: "⇥", 49: "空格", 50: "`",
+        45: "N", 46: "M", 47: ".", 48: "⇥", 49: tr("空格", "Space"), 50: "`",
         96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9", 103: "F11",
         109: "F10", 111: "F12", 118: "F4", 120: "F2", 122: "F1",
         115: "↖", 116: "⇞", 119: "↘", 121: "⇟",
@@ -75,13 +75,13 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable, Identifiable 
 
     public var title: String {
         switch self {
-        case .toggleLyrics: "显示 / 隐藏歌词"
-        case .toggleLike: "收藏 / 取消收藏当前歌"
-        case .earlier: "歌词提前 0.5 秒"
-        case .later: "歌词推后 0.5 秒"
-        case .immersive: "沉浸全屏 开 / 关"
-        case .volumeUp: "音量调高"
-        case .volumeDown: "音量调低"
+        case .toggleLyrics: tr("显示 / 隐藏歌词", "Show / hide lyrics")
+        case .toggleLike: tr("收藏 / 取消收藏当前歌", "Like / unlike this song")
+        case .earlier: tr("歌词提前 0.5 秒", "Lyrics 0.5 s earlier")
+        case .later: tr("歌词推后 0.5 秒", "Lyrics 0.5 s later")
+        case .immersive: tr("沉浸全屏 开 / 关", "Immersive full screen on / off")
+        case .volumeUp: tr("音量调高", "Volume up")
+        case .volumeDown: tr("音量调低", "Volume down")
         }
     }
 
@@ -183,11 +183,11 @@ public struct WatchedApp: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// not on by default.
     public static let suggestions = [
         WatchedApp(bundleID: "com.obsproject.obs-studio", name: "OBS Studio"),
-        WatchedApp(bundleID: "com.apple.screencaptureui", name: "截屏与录屏（⌘⇧5）"),
+        WatchedApp(bundleID: "com.apple.screencaptureui", name: tr("截屏与录屏（⌘⇧5）", "Screenshot and recording (⌘⇧5)")),
         WatchedApp(bundleID: "com.apple.QuickTimePlayerX", name: "QuickTime Player"),
         WatchedApp(bundleID: "com.loom.desktop", name: "Loom"),
         WatchedApp(bundleID: "us.zoom.xos", name: "Zoom"),
-        WatchedApp(bundleID: "com.tencent.meeting", name: "腾讯会议"),
+        WatchedApp(bundleID: "com.tencent.meeting", name: tr("腾讯会议", "Tencent Meeting")),
         WatchedApp(bundleID: "com.microsoft.teams2", name: "Microsoft Teams"),
     ]
 }
