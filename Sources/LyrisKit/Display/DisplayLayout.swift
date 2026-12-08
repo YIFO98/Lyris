@@ -295,6 +295,15 @@ public enum IslandLayout {
         )
     }
 
+    /// Whether the island reacts to the pointer: takes clicks and counts as
+    /// hovered. A pointer that arrives with the button already down is
+    /// carrying something (a file, a tab, a window), so the island stays out
+    /// of its way until the button is let go; a press that began on the
+    /// island keeps it until the pointer leaves.
+    public static func pointerIsOver(inside: Bool, buttonDown: Bool, wasOver: Bool) -> Bool {
+        inside && (wasOver || !buttonDown)
+    }
+
     /// Screen area covered by the island in the given state.
     public static func islandRect(
         on display: DisplayDescriptor,
