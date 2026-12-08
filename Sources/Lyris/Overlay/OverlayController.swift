@@ -1,0 +1,525 @@
+import AppKit
+import LyrisKit
+import Observation
+import SwiftUI
+
+/// Shared with `IslandView`.
+@MainActor
+@Observable
+final class IslandState {
+    var isExpanded = false {
+        didSet {
+            if !isExpanded, showsQueue {
+                showsQueue = false
+            }
+        }
+    }
+    var isHovering = false
+    /// Inline queue dropdown inside the expanded island.
+    var showsQueue = false
+    /// Display the island is on. Drives notch geometry in the view.
+    var display: DisplayDescriptor?
+    /// Width the current lyric lines need; the compact island narrows to
+    /// it when that setting is on.
+    var lyricWidth: CGFloat?
+}
+
+/// Shared with the card and the desktop lyrics.
+@MainActor
+@Observable
+final class HoverState {
+    var isHovering = false
+    /// The queue list shows under (or above) the card or the bar.
+    var showsQueue = false
+    /// The panel grew upward for the queue because it sits low on the
+    /// screen; the list is then drawn above.
+    var queueAbove = false
+}
+
+/// Shows the chosen style on every connected display and keeps each one in
+/// place when displays, Spaces or settings change.
+///
+/// Each display gets its own panel. Display changes only move panels; the
+/// SwiftUI content of a panel is rebuilt only when its style changes.
+@MainActor
+final class OverlayController {
+    private unowned let model: AppModel
+    private var overlays: [UInt32: DisplayOverlay] = [:]
+    private var mouseMonitors: [Any] = []
+
+    init(model: AppModel) {
+        self.model = model
+        trackChanges { [weak self] in self?.layout() }
+    }
+
+    /// For changes that observation does not see, such as a reset placement.
+    func relayout() {
+        layout()
+    }
+
+    private func layout() {
+        let preferences = model.preferences
+        let displays = model.displays.displays
+        // Nothing shows while hidden by hand or by a watched app.
+        let hasTrack = model.player.track != nil && model.hideReason == nil
+        let immersive = model.immersiveDisplayID
+        // Read here so observation re-runs layout when they change.
+        _ = preferences.appearance
+        _ = preferences.desktopLyricsWidth
+        _ = preferences.desktopLyricsLocked
+        _ = preferences.desktopFitsLyrics
+        _ = preferences.islandSize
+        _ = preferences.islandBackdrop
+        _ = preferences.islandNotchMode
+        _ = preferences.showsOverFullScreenApps
+
+        var wanted: [UInt32: (DisplayDescriptor, OverlayStyle)] = [:]
+        if hasTrack {
+            for display in displays {
+                let style = DisplayStyleResolver.style(
+                    for: display,
+                    among: displays,
+                    rules: preferences.displayRules,
+                    defaultStyle: preferences.defaultStyle
+                )
+                if style != .hidden, display.id != immersive { wanted[display.id] = (display, style) }
+            }
+        }
+
+        for (id, overlay) in overlays where wanted[id] == nil {
+            overlay.close()
+            overlays[id] = nil
+        }
+        for (id, entry) in wanted {
+            let overlay = overlays[id] ?? DisplayOverlay(model: model)
+            overlays[id] = overlay
+            overlay.show(entry.1, on: entry.0, among: displays)
+        }
+
+        let lockedLyrics = preferences.desktopLyricsLocked
+            && overlays.values.contains { $0.style == .desktopLyrics }
+        if lockedLyrics || overlays.values.contains(where: { $0.style == .island }) {
+            installMouseMonitors()
+        } else {
+            removeMouseMonitors()
+        }
+    }
+
+    // MARK: Island hover
+
+    private func installMouseMonitors() {
+        guard mouseMonitors.isEmpty else { return }
+        // Events go either to another app (global monitor) or to Lyris
+        // (local monitor), so together they see every pointer move.
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+        }) {
+            mouseMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+            return event
+        }) {
+            mouseMonitors.append(local)
+        }
+    }
+
+    private func removeMouseMonitors() {
+        for monitor in mouseMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        mouseMonitors.removeAll()
+    }
+
+    private func pointerMoved() {
+        let location = NSEvent.mouseLocation
+        for overlay in overlays.values {
+            switch overlay.style {
+            case .island: overlay.pointerMoved(to: location)
+            case .desktopLyrics: overlay.lockedPointerMoved(to: location)
+            default: break
+            }
+        }
+    }
+}
+
+/// One display's panel.
+@MainActor
+final class DisplayOverlay: NSObject, NSWindowDelegate {
+    private unowned let model: AppModel
+    private let panel = OverlayPanel()
+    private let island = IslandState()
+    private let hover = HoverState()
+    private(set) var style: OverlayStyle?
+    private var display: DisplayDescriptor?
+    private var isApplyingLayout = false
+    private var hoverTask: Task<Void, Never>?
+    /// Locked desktop lyrics taking clicks for a moment because ⌥ is held
+    /// over them, so the unlock button can be reached.
+    private var isPeeking = false
+    /// Scroll left over after whole volume points.
+    private var scrollRemainder: CGFloat = 0
+    /// Height the panel has grown by for the queue list right now.
+    private var appliedQueueExtra: CGFloat = 0
+    private var snapTask: Task<Void, Never>?
+
+    init(model: AppModel) {
+        self.model = model
+        super.init()
+        panel.delegate = self
+        // Registered outside the controller's layout pass, so expanding the
+        // island never triggers a full re-layout.
+        Task { @MainActor [weak self] in
+            trackChanges { [weak self] in self?.applyIslandExpansion() }
+            trackChanges { [weak self] in self?.applyQueueExpansion() }
+        }
+    }
+
+    func show(_ newStyle: OverlayStyle, on newDisplay: DisplayDescriptor, among displays: [DisplayDescriptor]) {
+        let preferences = model.preferences
+        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        if preferences.showsOverFullScreenApps {
+            behavior.insert(.fullScreenAuxiliary)
+        }
+        panel.collectionBehavior = behavior
+
+        let previousStyle = style
+        display = newDisplay
+        setContent(for: newStyle)
+        isApplyingLayout = true
+        defer { isApplyingLayout = false }
+
+        switch newStyle {
+        case .island:
+            if island.display != newDisplay { island.display = newDisplay }
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+            panel.hasShadow = false
+            panel.isMovable = false
+            panel.isMovableByWindowBackground = false
+            // The pointer monitor owns this flag while the island shows.
+            if previousStyle != .island { panel.ignoresMouseEvents = true }
+            panel.setFrame(IslandLayout.panelFrame(on: newDisplay, metrics: preferences.islandSize.metrics), display: true)
+        case .card, .desktopLyrics:
+            let locked = newStyle == .desktopLyrics && preferences.desktopLyricsLocked
+            let placement = FloatingLayout.placement(
+                for: newStyle,
+                on: newDisplay,
+                among: displays,
+                in: preferences.placements
+            )
+            let frame = FloatingLayout.frame(
+                size: size(for: newStyle),
+                placement: placement,
+                on: newDisplay,
+                defaultCenter: FloatingLayout.defaultCenter(for: newStyle)
+            )
+            panel.level = .floating
+            // The card and the bar draw their own shadow, outside their
+            // shape only: a window shadow shows through see-through glass
+            // and greys it, and fitted lyrics change shape every line.
+            panel.hasShadow = false
+            panel.isMovable = !locked
+            panel.isMovableByWindowBackground = !locked
+            if !locked { isPeeking = false }
+            panel.ignoresMouseEvents = locked && !isPeeking
+            if locked && !isPeeking { hover.isHovering = false }
+            appliedQueueExtra = queueExtra(for: newStyle)
+            panel.setFrame(expanded(frame), display: true)
+        case .hidden:
+            close()
+            return
+        }
+        panel.orderFrontRegardless()
+        panel.invalidateShadow()
+    }
+
+    func close() {
+        hoverTask?.cancel()
+        snapTask?.cancel()
+        island.isExpanded = false
+        island.isHovering = false
+        hover.isHovering = false
+        hover.showsQueue = false
+        appliedQueueExtra = 0
+        panel.orderOut(nil)
+    }
+
+    private func size(for style: OverlayStyle) -> CGSize {
+        if style == .card { return CardLayout.size }
+        let appearance = model.preferences.appearance
+        return CGSize(width: model.preferences.desktopLyricsWidth, height: appearance.desktopHeight)
+    }
+
+    private func setContent(for newStyle: OverlayStyle) {
+        guard newStyle != style else { return }
+        style = newStyle
+        hover.showsQueue = false
+        let root: AnyView
+        let switcher: (OverlayStyle) -> Void = { [weak self] style in self?.switchStyle(to: style) }
+        switch newStyle {
+        case .island:
+            root = AnyView(IslandView(model: model, state: island)
+                .overlayMenu(model: model, style: .island, hide: hide, immersive: immersive, switchTo: switcher)
+                .environment(\.switchOverlayStyle, switcher)
+                .environment(\.overlayImmersive, immersive))
+        case .card:
+            root = AnyView(CardView(model: model, hover: hover)
+                .overlayMenu(model: model, style: .card, hide: hide, immersive: immersive, switchTo: switcher)
+                .environment(\.switchOverlayStyle, switcher)
+                .environment(\.overlayImmersive, immersive))
+        case .desktopLyrics:
+            root = AnyView(DesktopLyricsView(model: model, hover: hover)
+                .overlayMenu(model: model, style: .desktopLyrics, hide: hide, immersive: immersive, switchTo: switcher)
+                .environment(\.switchOverlayStyle, switcher)
+                .environment(\.overlayImmersive, immersive))
+        case .hidden:
+            return
+        }
+        let hostingView = OverlayHostingView(rootView: root)
+        hostingView.onHoverChange = { [weak self] inside in
+            guard let self, self.style != .island else { return }
+            // Locked lyrics only show their bar while ⌥ lets them take
+            // clicks; a bar that clicks fall through is worse than none.
+            if inside, self.style == .desktopLyrics, self.model.preferences.desktopLyricsLocked, !self.isPeeking { return }
+            self.hover.isHovering = inside
+        }
+        hostingView.onScroll = { [weak self] amount in
+            guard let self, self.model.preferences.scrollAdjustsVolume, self.model.player.volume != nil else { return false }
+            // Small trackpad deltas add up to whole volume points.
+            self.scrollRemainder += amount
+            let steps = Int(self.scrollRemainder)
+            if steps != 0 {
+                self.scrollRemainder -= CGFloat(steps)
+                self.model.adjustVolume(by: steps)
+            }
+            return true
+        }
+        panel.contentView = hostingView
+    }
+
+    private var hide: () -> Void {
+        { [weak self] in self?.hideOnThisDisplay() }
+    }
+
+    private var immersive: () -> Void {
+        { [weak self] in
+            guard let self else { return }
+            self.model.toggleImmersive(on: self.panel.screen)
+        }
+    }
+
+    /// From the switch button or the right-click menu: replaces this
+    /// panel's style (by default on every display).
+    private func switchStyle(to newStyle: OverlayStyle) {
+        guard let display else { return }
+        island.isExpanded = false
+        model.switchStyle(newStyle, from: display)
+    }
+
+    /// "Hide on this display" in the right-click menu.
+    private func hideOnThisDisplay() {
+        guard let display else { return }
+        model.setStyle(.hidden, for: display)
+    }
+
+    // MARK: Island hover
+
+    func pointerMoved(to location: NSPoint) {
+        guard style == .island, let display else { return }
+        let metrics = model.preferences.islandSize.metrics
+        let area = IslandLayout.islandRect(
+            on: display,
+            metrics: metrics,
+            expanded: island.isExpanded,
+            showsQueue: island.showsQueue,
+            lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil
+        )
+            .insetBy(dx: -4, dy: -4)
+        let inside = area.contains(location)
+        // Clicks pass through the transparent parts of the panel.
+        if panel.ignoresMouseEvents == inside {
+            panel.ignoresMouseEvents = !inside
+        }
+        guard inside != island.isHovering else { return }
+        island.isHovering = inside
+        hoverTask?.cancel()
+        if inside {
+            guard !island.isExpanded, model.preferences.islandTrigger == .hover else { return }
+            hoverTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled, let self, self.island.isHovering else { return }
+                self.island.isExpanded = true
+            }
+        } else if island.isExpanded {
+            hoverTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled, let self, !self.island.isHovering else { return }
+                self.island.isExpanded = false
+            }
+        }
+    }
+
+    // MARK: Locked desktop lyrics
+
+    /// Holding ⌥ with the pointer over locked desktop lyrics makes them
+    /// take clicks and shows the bar with the unlock button. They stay that
+    /// way, ⌥ or not, until the pointer leaves them, so letting go of ⌥ and
+    /// nudging the mouse on the way to the button does not lock them under
+    /// it. Reading the modifier keys while the pointer moves needs no extra
+    /// permission.
+    func lockedPointerMoved(to location: NSPoint) {
+        guard style == .desktopLyrics, model.preferences.desktopLyricsLocked else {
+            isPeeking = false
+            return
+        }
+        let inside = panel.frame.contains(location)
+        let peek = isPeeking ? inside : inside && NSEvent.modifierFlags.contains(.option)
+        guard peek != isPeeking else { return }
+        isPeeking = peek
+        panel.ignoresMouseEvents = !peek
+        hover.isHovering = peek
+    }
+
+    /// The hit area grows with the island; re-check the pointer after the
+    /// state flips so a click-expanded island stays open under the cursor.
+    private func applyIslandExpansion() {
+        _ = island.isExpanded
+        _ = island.showsQueue
+        Task { [weak self] in self?.pointerMoved(to: NSEvent.mouseLocation) }
+    }
+
+    // MARK: Queue list
+
+    /// Extra height for the queue list under the card or the bar.
+    private func queueExtra(for style: OverlayStyle?) -> CGFloat {
+        guard hover.showsQueue else { return 0 }
+        switch style {
+        case .card: return CardLayout.queueHeight
+        case .desktopLyrics: return DesktopQueueLayout.height
+        default: return 0
+        }
+    }
+
+    /// The panel without the queue: what placements are stored from.
+    private func collapsed(_ frame: CGRect) -> CGRect {
+        guard appliedQueueExtra > 0 else { return frame }
+        var rect = frame
+        rect.size.height -= appliedQueueExtra
+        if !hover.queueAbove { rect.origin.y += appliedQueueExtra }
+        return rect
+    }
+
+    /// `frame` grown by the queue now applied: downward, or upward when
+    /// the panel sits in the lower half of the screen.
+    private func expanded(_ frame: CGRect) -> CGRect {
+        guard appliedQueueExtra > 0 else { return frame }
+        var rect = frame
+        rect.size.height += appliedQueueExtra
+        if !hover.queueAbove { rect.origin.y -= appliedQueueExtra }
+        return rect
+    }
+
+    private func applyQueueExpansion() {
+        let wanted = queueExtra(for: style)
+        guard wanted != appliedQueueExtra, let style, style == .card || style == .desktopLyrics, panel.isVisible else { return }
+        let base = collapsed(panel.frame)
+        if wanted > 0 {
+            let visible = panel.screen?.visibleFrame ?? display?.visibleFrame ?? base
+            hover.queueAbove = base.midY < visible.midY
+        }
+        appliedQueueExtra = wanted
+        isApplyingLayout = true
+        panel.setFrame(expanded(base), display: true)
+        isApplyingLayout = false
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowDidMove(_ notification: Notification) {
+        rememberPlacement()
+        scheduleSnap()
+    }
+
+    private func rememberPlacement() {
+        guard let style, style == .card || style == .desktopLyrics, !isApplyingLayout, let display else { return }
+        let displays = model.displays.displays
+        let placement = FloatingLayout.placement(for: collapsed(panel.frame), style: style, on: display)
+        model.preferences.placements = FloatingLayout.storing(placement, among: displays, in: model.preferences.placements)
+    }
+
+    // MARK: Snapping
+
+    /// Once a drag ends near an edge of the screen or its center line, the
+    /// panel slides the last few points into place.
+    private func scheduleSnap() {
+        guard model.preferences.snapsToEdges, !isApplyingLayout, style == .card || style == .desktopLyrics else { return }
+        snapTask?.cancel()
+        snapTask = Task { [weak self] in
+            // The drag is over when the button is up.
+            while NSEvent.pressedMouseButtons & 1 != 0 {
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                if Task.isCancelled { return }
+            }
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            guard !Task.isCancelled else { return }
+            self?.snap()
+        }
+    }
+
+    private func snap() {
+        guard let visible = panel.screen?.visibleFrame, panel.isVisible else { return }
+        let move = EdgeSnap.offset(for: panel.frame, in: visible)
+        guard move != .zero else { return }
+        let target = panel.frame.offsetBy(dx: move.width, dy: move.height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+        }
+    }
+}
+
+/// Right-click menu of the island, the card and the desktop lyrics. Hiding
+/// lives here instead of a close button that is easy to hit by mistake.
+private struct OverlayMenu: ViewModifier {
+    let model: AppModel
+    let style: OverlayStyle
+    let hide: () -> Void
+    let immersive: () -> Void
+    let switchTo: (OverlayStyle) -> Void
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            ForEach([OverlayStyle.island, .card, .desktopLyrics].filter { $0 != style }, id: \.self) { other in
+                Button {
+                    switchTo(other)
+                } label: {
+                    Label("换成\(other.title)", systemImage: other.symbol)
+                }
+            }
+            Divider()
+            Button("打开歌词窗口") { model.openLyricsWindow() }
+            Button("在这块屏幕上沉浸全屏", action: immersive)
+            if style == .desktopLyrics {
+                Button("锁定（鼠标穿透）") { model.preferences.desktopLyricsLocked = true }
+            }
+            Button("打开设置…") { model.openSettings(for: style) }
+            Divider()
+            Button("暂时隐藏歌词") { model.lyricsHiddenManually = true }
+            Button("在这块屏幕上隐藏", action: hide)
+        }
+    }
+}
+
+extension View {
+    fileprivate func overlayMenu(
+        model: AppModel,
+        style: OverlayStyle,
+        hide: @escaping () -> Void,
+        immersive: @escaping () -> Void,
+        switchTo: @escaping (OverlayStyle) -> Void
+    ) -> some View {
+        modifier(OverlayMenu(model: model, style: style, hide: hide, immersive: immersive, switchTo: switchTo))
+    }
+}

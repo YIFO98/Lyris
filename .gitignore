@@ -1,16 +1,15 @@
-apple/Lyris/.build/
-apple/Lyris/.swiftpm/
+# SwiftPM
 /.build/
-LyrisData/Cache/
-LyrisData/Config/
-LyrisData/Lyrics/
-/qa/
+/.swiftpm/
+Package.resolved
+
+# Data left by Lyris 1.x (user-owned, never commit)
+LyrisData/
+
+# Local scratch
 .scratch/
+/qa/
 releases/
-/videos/
-/docs/qa/
-/docs/brand/concepts/
-/docs/competitive-research/dynamic-lyrics/screenshots/
 
 .env
 .env.*
@@ -31,6 +30,8 @@ cookies.txt
 # Xcode and local IDE state
 DerivedData/
 xcuserdata/
+*.xcodeproj/
+*.xcworkspace/
 
 *.log
 .DS_Store
