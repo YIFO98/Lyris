@@ -6,7 +6,7 @@
 
 > **English**: Lyris is a native macOS menu bar app that shows time-synced lyrics for Spotify and Apple Music, with automatic translation, an Island for notched displays, a card, desktop lyrics and an immersive full-screen view. The interface is available in English and Simplified Chinese (Settings › General › Language). Requires an Apple Silicon Mac with macOS 14 or later.
 
-**[下载 2.0 测试版](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0-beta.1)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
+**[下载 2.0 测试版](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0-beta.2)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
 
 <p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
 
