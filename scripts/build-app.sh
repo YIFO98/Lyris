@@ -36,7 +36,7 @@ if [[ "$ZIP" == 1 ]]; then
   # A package for other people: one app that runs on Apple Silicon and Intel.
   SLICES=()
   for ARCH in arm64 x86_64; do
-    echo "› 编译（release，$ARCH）"
+    echo "› 编译（release，${ARCH}）"
     swift build -c release --arch "$ARCH" --product Lyris
     SLICES+=("$(swift build -c release --arch "$ARCH" --show-bin-path)/Lyris")
   done
