@@ -257,4 +257,16 @@ final class DisplayLayoutTests: XCTestCase {
         let data = try JSONEncoder().encode(value)
         XCTAssertEqual(try JSONDecoder().decode([DisplayStyleRule].self, from: data), value)
     }
+
+    func testIslandIgnoresPointerThatArrivesMidDrag() {
+        // Plain hover.
+        XCTAssertTrue(IslandLayout.pointerIsOver(inside: true, buttonDown: false, wasOver: false))
+        XCTAssertFalse(IslandLayout.pointerIsOver(inside: false, buttonDown: false, wasOver: true))
+        // A file dragged across the island: it stays click-through.
+        XCTAssertFalse(IslandLayout.pointerIsOver(inside: true, buttonDown: true, wasOver: false))
+        // A press that began on the island (its slider) keeps it.
+        XCTAssertTrue(IslandLayout.pointerIsOver(inside: true, buttonDown: true, wasOver: true))
+        // Leaving always lets go, button or not.
+        XCTAssertFalse(IslandLayout.pointerIsOver(inside: false, buttonDown: true, wasOver: true))
+    }
 }

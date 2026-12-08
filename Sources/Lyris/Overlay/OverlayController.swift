@@ -111,7 +111,9 @@ final class OverlayController {
         guard mouseMonitors.isEmpty else { return }
         // Events go either to another app (global monitor) or to Lyris
         // (local monitor), so together they see every pointer move.
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        // Button up is watched too: the island ignores a pointer that
+        // arrives mid-drag, and looks again once the drag ends.
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMoved() }
         }) {
@@ -155,6 +157,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     private var display: DisplayDescriptor?
     private var isApplyingLayout = false
     private var hoverTask: Task<Void, Never>?
+    /// Re-checks the pointer while the island takes clicks, in case the
+    /// move that took it away never reached Lyris.
+    private var watchTask: Task<Void, Never>?
     /// Locked desktop lyrics taking clicks for a moment because ⌥ is held
     /// over them, so the unlock button can be reached.
     private var isPeeking = false
@@ -236,6 +241,8 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     func close() {
         hoverTask?.cancel()
+        watchTask?.cancel()
+        watchTask = nil
         snapTask?.cancel()
         island.isExpanded = false
         island.isHovering = false
@@ -336,11 +343,19 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil
         )
             .insetBy(dx: -4, dy: -4)
-        let inside = area.contains(location)
+        // A file or a tab dragged past the island must not open it or land
+        // on it: the panel is much larger than the island, and a panel that
+        // takes clicks swallows the drop.
+        let inside = IslandLayout.pointerIsOver(
+            inside: area.contains(location),
+            buttonDown: NSEvent.pressedMouseButtons & 1 != 0,
+            wasOver: !panel.ignoresMouseEvents
+        )
         // Clicks pass through the transparent parts of the panel.
         if panel.ignoresMouseEvents == inside {
             panel.ignoresMouseEvents = !inside
         }
+        watchPointer(while: inside)
         guard inside != island.isHovering else { return }
         island.isHovering = inside
         hoverTask?.cancel()
@@ -356,6 +371,30 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 guard !Task.isCancelled, let self, !self.island.isHovering else { return }
                 self.island.isExpanded = false
+            }
+        }
+    }
+
+    /// While the island takes clicks its whole panel does, transparent
+    /// parts included. Pointer moves normally end that, but they do not
+    /// always arrive (another app's drag session, for one), so look again a
+    /// few times a second until the pointer has left.
+    private func watchPointer(while over: Bool) {
+        guard over else {
+            watchTask?.cancel()
+            watchTask = nil
+            return
+        }
+        guard watchTask == nil else { return }
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.style == .island else {
+                    self.watchTask = nil
+                    return
+                }
+                self.pointerMoved(to: NSEvent.mouseLocation)
             }
         }
     }
