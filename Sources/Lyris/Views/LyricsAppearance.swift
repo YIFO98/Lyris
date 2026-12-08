@@ -1,4 +1,5 @@
 import AppKit
+import LyrisKit
 import SwiftUI
 
 /// Look of the desktop lyrics.
