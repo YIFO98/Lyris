@@ -704,11 +704,12 @@ private struct DisplaySettings: View {
                 }
                 .pickerStyle(.segmented)
                 if preferences.islandBackdrop != .black {
-                    Picker(tr("刘海衔接", "Notch blending"), selection: $preferences.islandNotchMode) {
+                    Picker(tr("顶部", "Top"), selection: $preferences.islandNotchMode) {
                         ForEach(IslandNotchMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
                     }
+                    .pickerStyle(.segmented)
                 }
                 Picker(tr("展开方式", "Expand on"), selection: $preferences.islandTrigger) {
                     ForEach(IslandTrigger.allCases) { trigger in
@@ -732,8 +733,8 @@ private struct DisplaySettings: View {
                 Text(tr("灵动岛", "Island"))
             } footer: {
                 SettingsNote(
-                    tr("支持随封面渐变，并按屏幕是否有物理刘海自动衔接黑色摄像头区域。", "Follows the cover gradient and blends into the black camera area when the display has a physical notch."),
-                    details: tr("选「自动」时：有刘海的 MacBook 内建屏顶部保持纯黑，与中央硬件黑块融为一体并向下溶入封面色彩；无刘海的外接显示器则是一枚悬在屏幕上沿下方的圆角胶囊，整块铺满渐变。也可手动切换「有刘海 / 无刘海」效果。", "With Automatic: on a MacBook’s built-in display with a notch, the top stays pure black, merging with the hardware cutout and fading down into the cover colors; on an external display without a notch, the island is a rounded capsule floating just below the top edge, filled with the gradient. You can also choose the notch or no-notch look by hand.")
+                    tr("贴紧屏幕上沿，顶部纯黑，向下溶入皮肤的色彩。", "Flat against the top of the screen: black at the top, fading down into the skin’s colors."),
+                    details: tr("「黑顶渐变」在每块屏幕上都一样：有刘海的 MacBook 内建屏上与摄像头黑块融为一体；没有刘海的外接显示器上，黑顶中间显示「歌名 · 歌手」。选「整块通铺」则从上到下都是皮肤的色彩。", "Black top looks the same on every display: on a MacBook’s built-in display it merges with the camera housing; on an external display without one, the song and the artist are named in the middle of the black top. Skin all over fills the island with the skin’s colors from top to bottom.")
                 )
             }
 

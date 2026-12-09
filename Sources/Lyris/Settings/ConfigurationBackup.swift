@@ -198,7 +198,7 @@ struct ConfigurationBackup: Codable {
             if let value = IslandBackdropStyle(rawValue: section.islandBackdrop) {
                 prefs.islandBackdrop = value
             }
-            if let value = IslandNotchMode(rawValue: section.islandNotchMode) {
+            if let value = IslandNotchMode(stored: section.islandNotchMode) {
                 prefs.islandNotchMode = value
             }
             if let value = PopupStyle(rawValue: section.popupStyle) {

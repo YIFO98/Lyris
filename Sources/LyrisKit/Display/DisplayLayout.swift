@@ -237,15 +237,10 @@ public enum IslandLayout {
     public static let expandedBodyHeight: CGFloat = 168
     /// Extra height added inside the expanded island when its queue dropdown is open.
     public static let queueHeight: CGFloat = 176
-    /// On a display with no camera housing the island is a capsule that
-    /// floats this far below the top edge of the screen. Under a housing
-    /// it stays flush with the edge.
-    public static let floatingGap: CGFloat = 5
-    /// Corner radii: all four corners of a floating island, the bottom two
-    /// of one that hangs from the camera housing.
+    /// The island is flat against the top edge of the screen on every
+    /// display, with straight sides; only its bottom corners are rounded.
     public static let expandedCornerRadius: CGFloat = 28
-    public static let floatingCompactCornerRadius: CGFloat = 20
-    public static let hangingCompactCornerRadius: CGFloat = 16
+    public static let compactCornerRadius: CGFloat = 16
     /// The expanded island's shadow: blur radius and how far it drops.
     public static let shadowRadius: CGFloat = 14
     public static let shadowDrop: CGFloat = 6
@@ -310,11 +305,10 @@ public enum IslandLayout {
         )
     }
 
-    /// Whether the island floats below the top edge as a capsule. Only on
-    /// a display with no camera housing, and not when the look of a
-    /// housing (a black top that the island grows out of) is asked for.
-    public static func floats(on display: DisplayDescriptor, blendsIntoHousing: Bool) -> Bool {
-        display.notch == nil && !blendsIntoHousing
+    /// Whether the middle of the island's top row is free for the song's
+    /// name: only where no camera housing sits there.
+    public static func namesSong(on display: DisplayDescriptor) -> Bool {
+        display.notch == nil
     }
 
     /// Top edge the island hangs from.
@@ -326,8 +320,7 @@ public enum IslandLayout {
         let expanded = expandedSize(on: display, metrics: metrics, showsQueue: true)
         let compact = compactSize(on: display, metrics: metrics)
         let width = max(expanded.width, compact.width) + shadowMargin * 2
-        // Room for a floating island's gap as well: the panel is sized once.
-        let height = max(expanded.height, compact.height) + floatingGap + shadowMarginBelow
+        let height = max(expanded.height, compact.height) + shadowMarginBelow
         return CGRect(
             x: (display.frame.midX - width / 2).rounded(),
             y: (topEdge(on: display) - height).rounded(),
@@ -346,22 +339,19 @@ public enum IslandLayout {
     }
 
     /// Screen area covered by the island in the given state.
-    /// - Parameter floating: the island is a capsule below the top edge
-    ///   (see `floatingGap`) instead of hanging from it.
     public static func islandRect(
         on display: DisplayDescriptor,
         metrics: IslandMetrics,
         expanded: Bool,
         showsQueue: Bool = false,
-        lyricWidth: CGFloat? = nil,
-        floating: Bool = false
+        lyricWidth: CGFloat? = nil
     ) -> CGRect {
         let size = expanded
             ? expandedSize(on: display, metrics: metrics, showsQueue: showsQueue)
             : compactSize(on: display, metrics: metrics, lyricWidth: lyricWidth)
         return CGRect(
             x: display.frame.midX - size.width / 2,
-            y: topEdge(on: display) - size.height - (floating ? floatingGap : 0),
+            y: topEdge(on: display) - size.height,
             width: size.width,
             height: size.height
         )
