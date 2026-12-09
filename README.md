@@ -59,7 +59,7 @@
 
 1. 到 [Releases](https://github.com/YIFO98/Lyris/releases) 下载最新的 `Lyris-….zip`，双击解压，把 `Lyris.app` 拖进「应用程序」文件夹。
 2. 第一次双击时 macOS 会说无法验证开发者（测试版没有经过 Apple 公证）。先点「完成」，再打开「系统设置 › 隐私与安全性」，往下滚到「安全性」，点「仍要打开」，输入登录密码。这个按钮在你尝试打开后一小时内有效，之后就能正常双击打开。（[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)）
-3. Lyris 不在程序坞里显示，打开后到屏幕右上角菜单栏找音符图标。
+3. Lyris 不在程序坞里显示，打开后到屏幕右上角菜单栏找带符尾的 L 形图标。
 4. 在 Spotify 或「音乐」里放一首歌，macOS 会问「Lyris 想要控制 Spotify」（或「音乐」），点「好」。点错了可以到「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面对应的开关。
 5. 可选：用 API 翻译时在「设置 › 翻译」填 Key；要收藏、歌单和队列时在「设置 › 通用」登录 Spotify，那里有拿 Client ID 的三步说明。
 
