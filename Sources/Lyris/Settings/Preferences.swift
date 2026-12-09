@@ -341,6 +341,13 @@ final class Preferences {
         didSet { appLanguage.save(to: defaults) }
     }
 
+    /// When LRCLIB has nothing under a Japanese, Korean or Chinese title,
+    /// ask Apple's iTunes Search API for the song's US name and look again.
+    /// Sends the title and artist to Apple, so it can be switched off.
+    var findsLyricsByOtherName: Bool {
+        didSet { defaults.set(findsLyricsByOtherName, forKey: Keys.findsLyricsByOtherName) }
+    }
+
     /// Automatically stores new translations inside `<Artist>/` subfolders.
     var organizesArchiveByArtist: Bool {
         didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
@@ -662,6 +669,7 @@ final class Preferences {
         menuBarLyricsContent = defaults.string(forKey: Keys.menuBarLyricsContent)
             .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
+        findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
         appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
@@ -744,6 +752,7 @@ final class Preferences {
         static let menuBarLyricsWidth = "v2.menubar.lyricsWidth"
         static let menuBarLyricsContent = "v2.menubar.lyricsContent"
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
+        static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

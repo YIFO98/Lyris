@@ -1253,6 +1253,17 @@ private struct LyricsSettings: View {
             }
 
             Section {
+                Toggle(tr("LRCLIB 找不到时，换美区的歌名再找一次", "When LRCLIB has nothing, try the song’s US name"), isOn: $preferences.findsLyricsByOtherName)
+            } header: {
+                Text(tr("找歌词", "Finding lyrics"))
+            } footer: {
+                SettingsNote(
+                    tr("只对日文、韩文、中文歌名生效：向 Apple 的 iTunes 搜索接口问这首歌在美区叫什么（比如「ヴァンパイア」是 Vampire），再去 LRCLIB 找。", "Only for Japanese, Korean and Chinese titles: asks Apple’s iTunes Search API what the song is called in the US (“ヴァンパイア” is “Vampire”), then looks on LRCLIB again."),
+                    details: tr("发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一个歌手、时长相差 2 秒以内才算同一首。结果和歌词一起缓存，找不到的 3 天内不再问。关掉后不再向 Apple 发送。", "Only the title and artist go to Apple: no sign-in, no account information. It counts as the same song only with the same artist and a length within 2 seconds. The answer is cached with the lyrics, and a miss is not asked about again for 3 days. Turn this off and nothing is sent to Apple.")
+                )
+            }
+
+            Section {
                 LabeledContent(tr("缓存大小", "Cache size")) {
                     Text(cacheBytes.map(Self.byteString) ?? tr("计算中…", "Calculating…"))
                 }

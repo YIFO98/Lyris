@@ -16,7 +16,7 @@ public actor LyricsStore {
     public static let notFoundLifetime: TimeInterval = 3 * 24 * 60 * 60
     /// Bumped when provider lookup improves so stale "not found" or unsynced
     /// entries re-query automatically without clearing synced lyrics or translations.
-    public static let currentLookupRevision = 3
+    public static let currentLookupRevision = 4
 
     private let cacheDirectory: URL
     private let manualDirectory: URL

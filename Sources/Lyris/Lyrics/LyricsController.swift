@@ -84,7 +84,10 @@ final class LyricsController {
         )
         service = LyricsService(
             provider: LRCLIBProvider(userAgent: userAgent),
-            store: store
+            store: store,
+            aliases: SwitchedAliasResolver(resolver: ITunesAliasResolver(userAgent: userAgent)) {
+                await MainActor.run { preferences.findsLyricsByOtherName }
+            }
         )
     }
 
@@ -604,5 +607,21 @@ private struct MissingKeyTranslator: LyricsTranslator {
 
     func translate(_ request: TranslationRequest) async throws -> [String] {
         throw TranslationError.missingAPIKey
+    }
+}
+
+/// The other-name lookup, asked only while its setting is on.
+private struct SwitchedAliasResolver: TrackAliasResolver {
+    let resolver: TrackAliasResolver
+    let isOn: @Sendable () async -> Bool
+
+    init(resolver: TrackAliasResolver, isOn: @escaping @Sendable () async -> Bool) {
+        self.resolver = resolver
+        self.isOn = isOn
+    }
+
+    func alias(for track: Track) async throws -> TrackAlias? {
+        guard await isOn() else { return nil }
+        return try await resolver.alias(for: track)
     }
 }
