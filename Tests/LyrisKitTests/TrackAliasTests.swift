@@ -175,50 +175,53 @@ final class ITunesAliasResolverTests: XCTestCase {
 private final class FakeClock: @unchecked Sendable {
     private let lock = NSLock()
     private var _time: TimeInterval = 0
-    private var _sleeps: [TimeInterval] = []
 
     var time: TimeInterval { lock.withLock { _time } }
-    var sleeps: [TimeInterval] { lock.withLock { _sleeps } }
 
-    func sleep(_ seconds: TimeInterval) {
-        lock.withLock {
-            _sleeps.append(seconds)
-            _time += seconds
-        }
+    func advance(_ seconds: TimeInterval) {
+        lock.withLock { _time += seconds }
     }
 }
 
 final class RequestPacerTests: XCTestCase {
-    func testLetsTheFirstRequestsThroughAtOnce() async throws {
+    func testLetsTheFirstRequestsThroughAtOnce() {
         let clock = FakeClock()
-        let pacer = RequestPacer(limit: 3, window: 60, now: { clock.time }, sleep: { clock.sleep($0) })
-        for _ in 0..<3 { try await pacer.acquire() }
-        XCTAssertTrue(clock.sleeps.isEmpty)
+        let pacer = RequestPacer(limit: 3, window: 60, now: { clock.time })
+        XCTAssertEqual((0..<3).map { _ in pacer.reserve() }, [0, 0, 0])
     }
 
-    func testTheNextRequestWaitsForTheWindowToMove() async throws {
+    func testTheNextRequestWaitsForTheWindowToMove() {
         let clock = FakeClock()
-        let pacer = RequestPacer(limit: 2, window: 60, now: { clock.time }, sleep: { clock.sleep($0) })
-        try await pacer.acquire()
-        clock.sleep(10)
-        try await pacer.acquire()
-        try await pacer.acquire()
-        // 10 s were spent on purpose; the third had to wait out the rest
-        // of the first request's minute.
-        XCTAssertEqual(clock.sleeps, [10, 50])
-        XCTAssertEqual(clock.time, 60)
+        let pacer = RequestPacer(limit: 2, window: 60, now: { clock.time })
+        XCTAssertEqual(pacer.reserve(), 0)
+        clock.advance(10)
+        XCTAssertEqual(pacer.reserve(), 0)
+        // The third must wait out the rest of the first request's minute,
+        // and asking again early does not take a place.
+        XCTAssertEqual(pacer.reserve(), 50)
+        clock.advance(20)
+        XCTAssertEqual(pacer.reserve(), 30)
+        clock.advance(30)
+        XCTAssertEqual(pacer.reserve(), 0)
+        // Now the second request's minute is the one in the way.
+        XCTAssertEqual(pacer.reserve(), 10)
     }
 
-    func testACancelledWaitGivesUp() async {
+    func testAcquireReturnsAtOnceWhileThereIsRoom() async throws {
+        let pacer = RequestPacer(limit: 2, window: 60)
+        try await pacer.acquire()
+        try await pacer.acquire()
+    }
+
+    func testACancelledWaitGivesUp() async throws {
         let pacer = RequestPacer(limit: 1, window: 60)
-        try? await pacer.acquire()
+        try await pacer.acquire()
         let waiting = Task { try await pacer.acquire() }
         waiting.cancel()
-        do {
-            try await waiting.value
-            XCTFail("expected cancellation")
-        } catch {
-            XCTAssertTrue(error is CancellationError)
+        let result = await waiting.result
+        switch result {
+        case .success: XCTFail("expected cancellation")
+        case .failure(let error): XCTAssertTrue(error is CancellationError)
         }
     }
 }

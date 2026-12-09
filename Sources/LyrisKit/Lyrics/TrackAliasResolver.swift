@@ -21,7 +21,7 @@ public protocol TrackAliasResolver: Sendable {
 
 /// Spaces requests out so a public API's limit is never reached: at most
 /// `limit` in any `window` seconds; the next one waits for room.
-public actor RequestPacer {
+public final class RequestPacer: @unchecked Sendable {
     /// The iTunes Search API allows "approximately 20 calls per minute";
     /// Lyris stays well under it.
     public static let iTunes = RequestPacer(limit: 12, window: 60)
@@ -29,21 +29,31 @@ public actor RequestPacer {
     private let limit: Int
     private let window: TimeInterval
     private let now: @Sendable () -> TimeInterval
-    private let sleep: @Sendable (TimeInterval) async throws -> Void
+    private let lock = NSLock()
     private var stamps: [TimeInterval] = []
 
     public init(
         limit: Int,
         window: TimeInterval,
-        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
-            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-        }
+        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.limit = max(1, limit)
         self.window = window
         self.now = now
-        self.sleep = sleep
+    }
+
+    /// Takes a place for one request if there is room and answers 0;
+    /// otherwise answers how many seconds until there may be.
+    public func reserve() -> TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        let time = now()
+        stamps.removeAll { time - $0 >= window }
+        if stamps.count < limit {
+            stamps.append(time)
+            return 0
+        }
+        return max(0.05, window - (time - stamps[0]))
     }
 
     /// Returns when one more request may be sent. Throws if cancelled
@@ -51,13 +61,9 @@ public actor RequestPacer {
     public func acquire() async throws {
         while true {
             try Task.checkCancellation()
-            let time = now()
-            stamps.removeAll { time - $0 >= window }
-            if stamps.count < limit {
-                stamps.append(time)
-                return
-            }
-            try await sleep(max(0.05, window - (time - stamps[0])))
+            let wait = reserve()
+            if wait <= 0 { return }
+            try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         }
     }
 }
