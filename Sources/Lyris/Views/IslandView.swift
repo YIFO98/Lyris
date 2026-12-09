@@ -30,19 +30,25 @@ struct IslandView: View {
         let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics, lyricWidth: lyricWidth) } ?? .zero
         let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics, showsQueue: state.showsQueue) } ?? .zero
         let size = state.isExpanded ? expanded : compact
-        let ear: CGFloat = state.isExpanded ? 14 : 8
+        let ear: CGFloat = state.isExpanded ? IslandLayout.expandedEarRadius : IslandLayout.compactEarRadius
         let bottomRadius: CGFloat = state.isExpanded ? 28 : 16
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 islandBackdropView(ear: ear, bottomRadius: bottomRadius, size: size)
-                    .shadow(color: .black.opacity(state.isExpanded ? 0.42 : 0.18), radius: state.isExpanded ? 20 : 8, y: state.isExpanded ? 10 : 3)
+                    // The panel is sized for this shadow (IslandLayout.shadowMargin):
+                    // a larger one is cut off by the panel's edge in a straight line.
+                    .shadow(
+                        color: .black.opacity(state.isExpanded ? 0.34 : 0.18),
+                        radius: state.isExpanded ? IslandLayout.shadowRadius : 8,
+                        y: state.isExpanded ? IslandLayout.shadowDrop : 3
+                    )
                 Group {
                     if state.isExpanded {
                         expandedContent
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     } else {
-                        compactContent(metrics: metrics)
+                        compactContent(metrics: metrics, width: compact.width)
                             .transition(.opacity)
                     }
                 }
@@ -71,6 +77,9 @@ struct IslandView: View {
             let blend = usesNotchBlend
             let capEnd = max(0.16, min(0.78, notchHeight / max(size.height, 1)))
             let fadeEnd = min(0.98, capEnd + (state.isExpanded ? 0.24 : 0.30))
+            // The rim starts below the ears: drawn on them it outlines two
+            // sharp points at the top corners.
+            let earEnd = min(capEnd, ear * 1.6 / max(size.height, 1))
             ZStack {
                 Group {
                     switch style {
@@ -109,7 +118,8 @@ struct IslandView: View {
                 shape.stroke(
                     LinearGradient(
                         stops: [
-                            .init(color: blend ? .clear : .white.opacity(0.18), location: 0),
+                            .init(color: .clear, location: 0),
+                            .init(color: blend ? .clear : .white.opacity(0.18), location: earEnd),
                             .init(color: blend ? .clear : .white.opacity(0.12), location: capEnd),
                             .init(color: (model.artworkColor ?? .white).opacity(0.34), location: 1),
                         ],
@@ -125,14 +135,38 @@ struct IslandView: View {
 
     // MARK: Compact
 
-    private func compactContent(metrics: IslandMetrics) -> some View {
-        VStack(spacing: 0) {
+    /// On a display with no camera housing the middle of the top bar is
+    /// free, so the song is named there. Under a real housing nothing can
+    /// be shown, whatever look is chosen.
+    private var namesSongInTopBar: Bool {
+        display != nil && display?.notch == nil && !usesNotchBlend
+    }
+
+    private var songName: String {
+        guard let track = model.player.track else { return "" }
+        return track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
+    }
+
+    private func compactContent(metrics: IslandMetrics, width: CGFloat) -> some View {
+        // The wings shrink with a narrowed island; the cover and the bars
+        // stay inside them instead of sliding under the camera housing.
+        let wing = display.map { min(metrics.wingWidth, IslandLayout.wingWidth(on: $0, compactWidth: width)) } ?? metrics.wingWidth
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ArtworkView(artwork: model.player.artwork, size: max(16, min(24, notchHeight - 8)), cornerRadius: 5)
-                    .frame(width: metrics.wingWidth)
-                Spacer(minLength: 0)
+                    .frame(width: wing)
+                if namesSongInTopBar {
+                    Text(songName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Spacer(minLength: 0)
+                }
                 EqualizerBars(isPlaying: model.player.isPlaying, color: model.artworkColor ?? .white)
-                    .frame(width: metrics.wingWidth)
+                    .frame(width: wing)
             }
             .frame(height: notchHeight)
             CompactLyricLines(model: model, metrics: metrics, state: state)

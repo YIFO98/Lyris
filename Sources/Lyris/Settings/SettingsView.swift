@@ -722,7 +722,12 @@ private struct DisplaySettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                Toggle(tr("短句时收窄", "Narrow for short lines"), isOn: $preferences.islandFitsLyrics)
+                Picker(tr("收起时的宽度", "Width when collapsed"), selection: $preferences.islandFitsLyrics) {
+                    Text(tr("固定（封面常在）", "Fixed (cover stays)")).tag(false)
+                    Text(tr("跟着歌词变", "Follows the lyric")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .help(tr("固定：宽度不动，两侧一直是封面和音柱。跟着歌词变：短句收窄，长句加宽到接近展开宽度，再长就滚动。", "Fixed: the width never moves, with the cover and the level bars on either side. Follows the lyric: narrower for a short line, wider for a long one up to just under the expanded width, then the line scrolls."))
             } header: {
                 Text(tr("灵动岛", "Island"))
             } footer: {
