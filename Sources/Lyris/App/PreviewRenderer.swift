@@ -499,15 +499,16 @@ enum PreviewRenderer {
         model.preferences.desktopLyricsLocked = false
         model.previewUpNext = [
             UpNextItem(id: "p1", title: "Golden Hour Drive", artist: "Lyris Preview", duration: 214),
-            UpNextItem(id: "p2", title: "海边的风", artist: "示例歌手", duration: 247),
+            UpNextItem(id: "p2", title: "海边的风", artist: "示例歌手", duration: 247, isLiked: true),
             UpNextItem(id: "p3", title: "Paper Planes and Satellites", artist: "The Long Name Band", duration: 301),
             UpNextItem(id: "p4", title: "Slow Morning", artist: "Lyris Preview", duration: 188),
-            UpNextItem(id: "p5", title: "夜航", artist: "示例歌手", duration: 262),
+            UpNextItem(id: "p5", title: "夜航", artist: "示例歌手", duration: 262, isLiked: true),
             UpNextItem(id: "p6", title: "Last Train Home", artist: "Lyris Preview", duration: 233),
             UpNextItem(id: "p7", title: "Afterglow", artist: "Lyris Preview", duration: 199),
         ]
         defer {
             model.previewUpNext = nil
+            model.previewUpEarlier = []
             model.preferences.appearance = savedAppearance
             model.preferences.cardAppearance = savedCard
             model.preferences.desktopLyricsLocked = lockedBefore
@@ -555,6 +556,26 @@ enum PreviewRenderer {
                 .background(wallpaper)
             snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
+
+        // The queue with the songs from before the playing one above the
+        // next ones. On screen the list rests at the first next song and
+        // these are a scroll up away; the snapshot may show them at the top.
+        model.previewUpEarlier = [
+            UpNextItem(id: "e1", title: "First Light", artist: "Lyris Preview", duration: 205, isEarlier: true),
+            UpNextItem(id: "e2", title: "昨天的雨", artist: "示例歌手", duration: 231, isEarlier: true, isLiked: true),
+            UpNextItem(id: "e3", title: "Before the Chorus", artist: "Lyris Preview", duration: 176, isEarlier: true),
+        ]
+        do {
+            let size = CGSize(width: 332, height: 620)
+            let hover = HoverState()
+            hover.cardSize = size
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("card-queue-earlier.png"))
+        }
+        model.previewUpEarlier = []
 
         // The desktop bar under the pointer, wide and at its narrowest,
         // then with the queue open under it.

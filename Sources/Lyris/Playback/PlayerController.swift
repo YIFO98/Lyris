@@ -35,6 +35,11 @@ final class PlayerController {
     /// Apple Music: the songs after this one in the playing playlist, read
     /// when a queue list asks for them.
     private(set) var upNext: [UpNextItem] = []
+    /// Music only: the songs before the playing one in its playlist.
+    private(set) var upEarlier: [UpNextItem] = []
+    /// Music only: the playing song has no playlist to read (a song from
+    /// Apple Music's online pages, a station, autoplay).
+    private(set) var upNextUnavailable = false
 
     var isPlaying: Bool { clock.isPlaying }
 
@@ -218,14 +223,19 @@ final class PlayerController {
     func refreshUpNext() {
         guard source == .appleMusic else {
             upNext = []
+            upEarlier = []
+            upNextUnavailable = false
             return
         }
         upNextTask?.cancel()
         let bridge = self.bridge
         upNextTask = Task {
-            let output = await bridge.readUpNext(limit: 20)
+            let output = await bridge.readUpNext(limit: 20, earlier: 20)
             guard !Task.isCancelled else { return }
-            upNext = MusicUpNextOutput.parse(output)
+            let queue = MusicUpNextOutput.queue(output)
+            upNext = queue.next
+            upEarlier = queue.earlier
+            upNextUnavailable = !queue.isAvailable
         }
     }
 

@@ -138,10 +138,16 @@ public struct SpotifyPlayer: Sendable {
 
     /// Plays a specific track silently over the Web API (never bringing the
     /// Spotify desktop window to the foreground). Tries jumping within
-    /// `contextURI` first so the rest of the playlist/album continues; falls
-    /// back to playing `trackURI` directly when the track was queued from
-    /// outside that context.
-    public func playTrack(_ trackURI: String, inContext contextURI: String? = nil, accessToken: String) async throws {
+    /// `contextURI` first so the rest of the playlist/album continues. When
+    /// that is refused (Liked Songs, a song from outside the context) it
+    /// plays the track followed by `following`, the songs that were due
+    /// after it, so the queue does not end with the one song.
+    public func playTrack(
+        _ trackURI: String,
+        inContext contextURI: String? = nil,
+        following: [String] = [],
+        accessToken: String
+    ) async throws {
         if let contextURI, !contextURI.isEmpty, !contextURI.contains(":collection") {
             let payload: [String: Any] = [
                 "context_uri": contextURI,
@@ -153,9 +159,18 @@ public struct SpotifyPlayer: Sendable {
                 return
             }
         }
-        let body = try? JSONSerialization.data(withJSONObject: ["uris": [trackURI]])
+        let body = try? JSONSerialization.data(withJSONObject: ["uris": Self.playList(trackURI, following: following)])
         let response = try await client.send(Self.request("PUT", path: "me/player/play", accessToken: accessToken, body: body))
         try SpotifyLibrary.checkStatus(response)
+    }
+
+    /// The track, then what follows it: songs and episodes only, each once.
+    static func playList(_ trackURI: String, following: [String], limit: Int = 50) -> [String] {
+        var seen: Set<String> = [trackURI]
+        let rest = following.filter { uri in
+            (uri.hasPrefix("spotify:track:") || uri.hasPrefix("spotify:episode:")) && seen.insert(uri).inserted
+        }
+        return Array(([trackURI] + rest).prefix(limit))
     }
 
     /// Liked Songs as a context to play.

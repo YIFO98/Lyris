@@ -230,6 +230,29 @@ public struct SpotifyLibrary: Sendable {
         return first
     }
 
+    /// Spotify's limit for one `contains` request.
+    public static let containsLimit = 40
+
+    /// Which of `uris` are in Liked Songs. Anything that cannot be saved
+    /// (episodes, local files) is left out of the answer.
+    public func savedStates(uris: [String], accessToken: String) async throws -> [String: Bool] {
+        var seen = Set<String>()
+        let wanted = uris.filter { Self.canSave(uri: $0) && seen.insert($0).inserted }
+        var states: [String: Bool] = [:]
+        var start = 0
+        while start < wanted.count {
+            let chunk = Array(wanted[start..<min(start + Self.containsLimit, wanted.count)])
+            start += chunk.count
+            let response = try await client.send(Self.request("GET", path: "me/library/contains", uri: chunk.joined(separator: ","), accessToken: accessToken))
+            try Self.checkStatus(response)
+            guard let values = try? JSONSerialization.jsonObject(with: response.data) as? [Bool], values.count == chunk.count else {
+                throw SpotifyError.invalidResponse
+            }
+            for (uri, saved) in zip(chunk, values) { states[uri] = saved }
+        }
+        return states
+    }
+
     public func setSaved(_ saved: Bool, uri: String, accessToken: String) async throws {
         let response = try await client.send(Self.request(saved ? "PUT" : "DELETE", path: "me/library", uri: uri, accessToken: accessToken))
         try Self.checkStatus(response)
