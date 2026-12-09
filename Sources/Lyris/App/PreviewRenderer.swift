@@ -577,6 +577,21 @@ enum PreviewRenderer {
         }
         model.previewUpEarlier = []
 
+        // The sheet for searching LRCLIB by hand, with sample results.
+        let hits = [
+            LyricsSearchHit(id: 1, title: "Vampire", artist: "Lyris Preview", album: "Sample Album", duration: 285, isSynced: true, lrc: "[00:12.00]First line of the song\n[00:18.00]Second line follows"),
+            LyricsSearchHit(id: 2, title: "Vampire (Live)", artist: "Lyris Preview", album: "Live at the Hall", duration: 301, isSynced: true, lrc: "[00:20.00]First line of the song\n[00:27.00]Second line follows"),
+            LyricsSearchHit(id: 3, title: "ヴァンパイア", artist: "示例歌手", album: "", duration: 284, isSynced: false, lrc: "一行歌词\n第二行歌词"),
+            LyricsSearchHit(id: 4, title: "Vampire", artist: "Another Band", album: "Other Songs", duration: 198, isSynced: true, lrc: "[00:05.00]A different song entirely"),
+        ]
+        let searchSize = CGSize(width: 540, height: 460)
+        snapshot(
+            ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: hits)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            size: searchSize,
+            to: folder.appendingPathComponent("lyrics-manual-search.png")
+        )
+
         // The desktop bar under the pointer, wide and at its narrowest,
         // then with the queue open under it.
         var appearance = LyricsAppearance()

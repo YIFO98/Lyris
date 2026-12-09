@@ -15,9 +15,19 @@ struct ManualLyricsSearchView: View {
         case failed(String)
     }
 
-    @State private var query = ""
-    @State private var phase: Phase = .idle
+    @State private var query: String
+    @State private var phase: Phase
     @State private var searchTask: Task<Void, Never>?
+    private let isPreview: Bool
+
+    /// `previewHits` shows fixed results without asking LRCLIB, for the CI
+    /// preview images.
+    init(model: AppModel, previewQuery: String = "", previewHits: [LyricsSearchHit]? = nil) {
+        self.model = model
+        _query = State(initialValue: previewQuery)
+        _phase = State(initialValue: previewHits.map(Phase.results) ?? .idle)
+        isPreview = previewHits != nil
+    }
 
     var body: some View {
         let track = model.lyrics.track
@@ -61,7 +71,7 @@ struct ManualLyricsSearchView: View {
         .padding(18)
         .frame(width: 540, height: 460)
         .onAppear {
-            guard query.isEmpty, let track else { return }
+            guard !isPreview, query.isEmpty, let track else { return }
             query = [TextNormalizer.primaryTitle(track.title), TextNormalizer.primaryArtist(track.artist)]
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
