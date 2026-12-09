@@ -34,6 +34,11 @@ final class HoverState {
     /// The panel grew upward for the queue because it sits low on the
     /// screen; the list is then drawn above.
     var queueAbove = false
+    /// The card's panel size while one of its edges is being dragged; nil
+    /// otherwise, and the size is the saved one.
+    var cardSize: CGSize?
+    /// Where drags on the card's edges are sent.
+    @ObservationIgnored var onResize: ((CardResizeEvent) -> Void)?
 }
 
 /// Shows the chosen style on every connected display and keeps each one in
@@ -68,6 +73,7 @@ final class OverlayController {
         _ = preferences.desktopLyricsWidth
         _ = preferences.desktopLyricsLocked
         _ = preferences.desktopFitsLyrics
+        _ = preferences.cardSize
         _ = preferences.islandSize
         _ = preferences.islandBackdrop
         _ = preferences.islandNotchMode
@@ -168,6 +174,13 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     /// Height the panel has grown by for the queue list right now.
     private var appliedQueueExtra: CGFloat = 0
     private var snapTask: Task<Void, Never>?
+    /// The card's panel frame, without the queue, when a drag on one of
+    /// its edges began.
+    private var resizeStart: CGRect?
+    /// The size during that drag. Kept here as well as in `hover` (which
+    /// the view reads) so that reading it never makes the controller's
+    /// layout pass depend on the drag.
+    private var liveCardSize: CGSize?
 
     init(model: AppModel) {
         self.model = model
@@ -235,7 +248,11 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             panel.ignoresMouseEvents = locked && !isPeeking
             if locked && !isPeeking { hover.isHovering = false }
             appliedQueueExtra = queueExtra(for: newStyle)
-            panel.setFrame(expanded(frame), display: true)
+            // Not under a drag on the card's edge: the saved place is
+            // from before the drag.
+            if resizeStart == nil {
+                panel.setFrame(expanded(frame), display: true)
+            }
         case .hidden:
             close()
             return
@@ -253,12 +270,15 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         island.isHovering = false
         hover.isHovering = false
         hover.showsQueue = false
+        hover.cardSize = nil
+        liveCardSize = nil
+        resizeStart = nil
         appliedQueueExtra = 0
         panel.orderOut(nil)
     }
 
     private func size(for style: OverlayStyle) -> CGSize {
-        if style == .card { return CardLayout.size }
+        if style == .card { return liveCardSize ?? model.preferences.cardSize }
         let appearance = model.preferences.appearance
         return CGSize(width: model.preferences.desktopLyricsWidth, height: appearance.desktopHeight)
     }
@@ -276,6 +296,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
                 .environment(\.switchOverlayStyle, switcher)
                 .environment(\.overlayImmersive, immersive))
         case .card:
+            hover.onResize = { [weak self] event in self?.resizeCard(event) }
             root = AnyView(CardView(model: model, hover: hover)
                 .overlayMenu(model: model, style: .card, hide: hide, immersive: immersive, switchTo: switcher)
                 .environment(\.switchOverlayStyle, switcher)
@@ -439,7 +460,10 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     private func queueExtra(for style: OverlayStyle?) -> CGFloat {
         guard hover.showsQueue else { return 0 }
         switch style {
-        case .card: return CardLayout.queueHeight
+        case .card:
+            // A card tall enough has the queue inside it.
+            let inside = CardGeometry.showsInlineQueue(forPanel: size(for: .card), queueRequested: true)
+            return inside ? 0 : CardLayout.queueHeight
         case .desktopLyrics: return DesktopQueueLayout.height
         default: return 0
         }
@@ -476,6 +500,44 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         isApplyingLayout = true
         panel.setFrame(expanded(base), display: true)
         isApplyingLayout = false
+    }
+
+    // MARK: Card size
+
+    /// A drag on one of the card's edges. The panel follows the pointer;
+    /// the size is saved when the button is let go, together with the
+    /// place the card ended up in.
+    private func resizeCard(_ event: CardResizeEvent) {
+        guard style == .card, panel.isVisible else { return }
+        switch event {
+        case .began:
+            snapTask?.cancel()
+            resizeStart = collapsed(panel.frame)
+        case .changed(let edges, let delta):
+            guard let resizeStart else { return }
+            // Inside the same margin the layout keeps, so the saved place
+            // puts the card exactly where the drag left it.
+            let bounds = (panel.screen?.visibleFrame ?? display?.visibleFrame)?
+                .insetBy(dx: FloatingLayout.edgeMargin, dy: FloatingLayout.edgeMargin)
+            let frame = CardGeometry.resized(resizeStart, edges: edges, by: delta, in: bounds)
+            guard frame.size != liveCardSize || frame != collapsed(panel.frame) else { return }
+            liveCardSize = frame.size
+            hover.cardSize = frame.size
+            // The queue moves inside the card, or back beside it, as the
+            // height crosses the point where it fits.
+            appliedQueueExtra = queueExtra(for: .card)
+            isApplyingLayout = true
+            panel.setFrame(expanded(frame), display: true)
+            isApplyingLayout = false
+        case .ended:
+            guard resizeStart != nil else { return }
+            resizeStart = nil
+            guard let size = liveCardSize else { return }
+            rememberPlacement()
+            model.preferences.cardSize = size
+            liveCardSize = nil
+            hover.cardSize = nil
+        }
     }
 
     // MARK: NSWindowDelegate
@@ -547,6 +609,9 @@ private struct OverlayMenu: ViewModifier {
             Button(tr("在这块屏幕上沉浸全屏", "Immersive full screen on this display"), action: immersive)
             if style == .desktopLyrics {
                 Button(tr("锁定（鼠标穿透）", "Lock (click-through)")) { model.preferences.desktopLyricsLocked = true }
+            }
+            if style == .card, model.preferences.cardSize != CardGeometry.defaultPanelSize {
+                Button(tr("恢复默认大小", "Reset size")) { model.preferences.cardSize = CardGeometry.defaultPanelSize }
             }
             Button(tr("打开设置…", "Open Settings…")) { model.openSettings(for: style) }
             Divider()

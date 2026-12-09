@@ -528,6 +528,34 @@ enum PreviewRenderer {
             snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
 
+        // The card dragged to other sizes: a low strip, a narrow card
+        // under the pointer, two rows, a large cover, and the queue inside
+        // a tall card or one with the queue switched on.
+        let forms: [(String, CGSize, Bool, Bool)] = [
+            ("card-form-strip-lowest", CardGeometry.minimumPanelSize, false, false),
+            ("card-form-strip", CGSize(width: 320, height: 76), false, false),
+            ("card-form-strip-tall", CGSize(width: 340, height: 104), false, false),
+            ("card-form-narrow-hover", CGSize(width: 256, height: 136), true, false),
+            ("card-form-stacked", CGSize(width: 376, height: 196), false, false),
+            ("card-form-stacked-hover", CGSize(width: 376, height: 196), true, false),
+            ("card-form-cover", CGSize(width: 332, height: 344), false, false),
+            ("card-form-cover-hover", CGSize(width: 332, height: 344), true, false),
+            ("card-form-cover-tall-queue", CGSize(width: 332, height: 620), false, false),
+            ("card-form-cover-wide", CGSize(width: 612, height: 572), false, false),
+            ("card-form-cover-wide-queue", CGSize(width: 612, height: 572), true, true),
+        ]
+        for (name, size, hovering, showsQueue) in forms {
+            let hover = HoverState()
+            hover.isHovering = hovering
+            hover.showsQueue = showsQueue
+            hover.cardSize = size
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+
         // The desktop bar under the pointer, wide and at its narrowest,
         // then with the queue open under it.
         var appearance = LyricsAppearance()

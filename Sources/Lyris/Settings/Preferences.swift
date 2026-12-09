@@ -372,6 +372,12 @@ final class Preferences {
         didSet { save(cardAppearance, forKey: Keys.cardAppearance) }
     }
 
+    /// Size of the card's panel, as the user dragged it. The card lays
+    /// itself out for the height (`CardForm`).
+    var cardSize: CGSize {
+        didSet { defaults.set([Double(cardSize.width), Double(cardSize.height)], forKey: Keys.cardSize) }
+    }
+
     /// Show the translation line when the lyrics carry one.
     var showsTranslation: Bool {
         didSet { defaults.set(showsTranslation, forKey: Keys.showsTranslation) }
@@ -596,6 +602,11 @@ final class Preferences {
             ?? LyricsAppearance.defaultWidth
         appearance = Self.load(LyricsAppearance.self, from: defaults, key: Keys.appearance) ?? LyricsAppearance()
         cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
+        if let stored = defaults.array(forKey: Keys.cardSize) as? [Double], stored.count == 2 {
+            cardSize = CardGeometry.clampedPanelSize(CGSize(width: stored[0], height: stored[1]))
+        } else {
+            cardSize = CardGeometry.defaultPanelSize
+        }
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
         // Round 5 had only the strength; 0% meant the plain system window.
@@ -693,6 +704,7 @@ final class Preferences {
         static let desktopLyricsWidth = "v2.desktopLyrics.width"
         static let appearance = "v2.desktopLyrics.appearance"
         static let cardAppearance = "v2.card.appearance"
+        static let cardSize = "v2.card.size"
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
         static let sweepLyrics = "v2.sweepLyrics"
