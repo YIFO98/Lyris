@@ -344,3 +344,59 @@ final class LyricsServiceAliasTests: XCTestCase {
         XCTAssertEqual(total, 1)
     }
 }
+
+/// Searching LRCLIB by hand and picking an entry.
+final class ManualLyricsSearchTests: XCTestCase {
+    private let results = """
+    [
+     {"id":11,"trackName":"Vampire","artistName":"MUCC","albumName":"A","duration":285.1,"plainLyrics":"one\\ntwo","syncedLyrics":"[00:01.00]one\\n[00:05.00]two\\n[00:09.00]three"},
+     {"id":12,"trackName":"Vampire","artistName":"Someone","albumName":"B","duration":200,"plainLyrics":"la\\n\\nla la","syncedLyrics":null},
+     {"id":13,"trackName":"Vampire (Live)","artistName":"MUCC","albumName":"C","duration":284,"plainLyrics":"","syncedLyrics":"[00:02.00]live one"},
+     {"id":14,"trackName":"Silence","artistName":"MUCC","albumName":"D","duration":100,"instrumental":true,"plainLyrics":null,"syncedLyrics":null}
+    ]
+    """
+
+    func testSearchesByFreeTextAndLeavesOutEntriesWithoutLyrics() async throws {
+        let client = AliasHTTPClient { _ in json(self.results) }
+        let hits = try await LRCLIBProvider(client: client, userAgent: "LyrisTests").hits(matching: "  vampire mucc ")
+        XCTAssertEqual(client.requests.count, 1)
+        XCTAssertEqual(client.requests[0].url.path, "/api/search")
+        XCTAssertEqual(query(client.requests[0]), ["q": "vampire mucc"])
+        XCTAssertEqual(hits.map(\.id), [11, 12, 13])
+        XCTAssertEqual(hits.map(\.isSynced), [true, false, true])
+        XCTAssertTrue(hits[0].lrc.hasPrefix("[00:01.00]one"))
+        XCTAssertEqual(hits[1].lrc, "la\n\nla la")
+        XCTAssertEqual(hits[0].preview(), "one / two")
+        XCTAssertEqual(hits[1].preview(), "la / la la")
+    }
+
+    func testAnEmptySearchAsksNothing() async throws {
+        let client = AliasHTTPClient { _ in json("[]") }
+        let hits = try await LRCLIBProvider(client: client, userAgent: "LyrisTests").hits(matching: "   ")
+        XCTAssertTrue(hits.isEmpty)
+        XCTAssertTrue(client.requests.isEmpty)
+    }
+
+    func testTimedLyricsOfTheClosestLengthComeFirst() async throws {
+        let client = AliasHTTPClient { _ in json(self.results) }
+        let hits = try await LRCLIBProvider(client: client, userAgent: "LyrisTests").hits(matching: "vampire")
+        let ranked = LyricsSearchHit.ranked(hits, for: vampire)
+        XCTAssertEqual(ranked.map(\.id), [13, 11, 12])
+        XCTAssertEqual(ranked[0].durationGap(to: vampire), 0)
+        XCTAssertNil(ranked[0].durationGap(to: Track(id: "x", title: "t", artist: "a", album: "", duration: 0)))
+    }
+
+    func testAPickedEntryReadsBackAsImportedLyrics() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LyrisPickTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = AliasHTTPClient { _ in json(self.results) }
+        let hits = try await LRCLIBProvider(client: client, userAgent: "LyrisTests").hits(matching: "vampire")
+        let store = LyricsStore(rootDirectory: directory)
+        try await store.saveManualLyrics(hits[0].lrc, for: vampire.lyricsKey, title: vampire.title, artist: vampire.artist)
+        let document = await store.manualDocument(for: vampire.lyricsKey)
+        XCTAssertEqual(document?.kind, .synced)
+        XCTAssertEqual(document?.lines.map(\.text), ["one", "two", "three"])
+        XCTAssertEqual(document?.source, LyricsDocument.manualSource)
+    }
+}
