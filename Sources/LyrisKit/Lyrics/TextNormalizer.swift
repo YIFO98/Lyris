@@ -130,7 +130,44 @@ public enum TextNormalizer {
                 results.append(part)
             }
         }
+        for alias in bracketAliases(title) where !results.contains(alias) {
+            results.append(alias)
+        }
         return results.filter { !$0.isEmpty && $0 != cleaned }
+    }
+
+    /// The song's name in another script, given in brackets:
+    /// "Nirvana (ニルヴァーナ)" -> ["ニルヴァーナ"],
+    /// "告白气球 (Love Confession)" -> ["Love Confession"],
+    /// "Nirvana -Shangri-la edit- (ニルヴァーナ -Shangri-la edit-)" -> ["ニルヴァーナ"].
+    /// Version and credit notes ("(Shangri-La Edit)", "(feat. Drake)",
+    /// "(Remastered 2011)") are not names, and a bracket in the same script
+    /// as the rest of the title is left alone: it is usually a subtitle.
+    public static func bracketAliases(_ title: String) -> [String] {
+        let outsideHasCJK = removeBracketed(title).contains(where: isCJK)
+        var aliases: [String] = []
+        for content in bracketedParts(title) {
+            let name = removeFeaturing(removeVersionSuffix(content))
+                .trimmingCharacters(in: .whitespaces)
+            guard name.filter({ $0.isLetter }).count >= 2,
+                  !isVersionNote(name),
+                  name.contains(where: isCJK) != outsideHasCJK,
+                  !aliases.contains(name) else { continue }
+            aliases.append(name)
+        }
+        return aliases
+    }
+
+    private static func isVersionNote(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        if containsVersionWord(lowered) { return true }
+        return ["feat", "ft.", "with ", "prod", "from "].contains { lowered.hasPrefix($0) }
+    }
+
+    private static func containsVersionWord(_ lowered: String) -> Bool {
+        if versionKeywords.contains(where: { lowered.contains($0) }) { return true }
+        // "ver." on its own; not the "ver" in "forever" or "river".
+        return lowered.split(whereSeparator: { !$0.isLetter }).contains("ver")
     }
 
     /// Splits a bilingual CJK + Latin artist name (e.g. "TANK 吕建忠" ->
@@ -318,6 +355,36 @@ public enum TextNormalizer {
         return result.trimmingCharacters(in: .whitespaces)
     }
 
+    /// What each top-level bracket pair holds, in order.
+    private static func bracketedParts(_ text: String) -> [String] {
+        let pairs: [(Character, Character)] = [
+            ("(", ")"), ("[", "]"), ("（", "）"), ("【", "】"), ("{", "}"),
+        ]
+        var parts: [String] = []
+        var current = ""
+        var closers: [Character] = []
+        for character in text {
+            if let pair = pairs.first(where: { $0.0 == character }) {
+                if !closers.isEmpty { current.append(character) }
+                closers.append(pair.1)
+                continue
+            }
+            guard !closers.isEmpty else { continue }
+            if character == closers.last {
+                closers.removeLast()
+                if closers.isEmpty {
+                    parts.append(current)
+                    current = ""
+                } else {
+                    current.append(character)
+                }
+                continue
+            }
+            current.append(character)
+        }
+        return parts
+    }
+
     private static func removeBracketed(_ text: String) -> String {
         let pairs: [(Character, Character)] = [
             ("(", ")"), ("[", "]"), ("（", "）"), ("【", "】"), ("{", "}"),
@@ -354,9 +421,39 @@ public enum TextNormalizer {
         return text
     }
 
+    private static let wrapMarks: Set<Character> = ["-", "–", "—", "~", "〜", "～"]
+
+    /// A version note wrapped in dashes or tildes at the end, the way
+    /// Japanese releases write it: "Nirvana -Shangri-la edit-" -> "Nirvana",
+    /// "夜に駆ける ～Acoustic ver.～" -> "夜に駆ける". The opening mark has to
+    /// start a word, so the hyphen inside "Shangri-la" is not taken for it.
+    private static func removeWrappedVersionSuffix(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard let last = trimmed.last, wrapMarks.contains(last) else { return text }
+        let body = trimmed.dropLast()
+        var open: Substring.Index?
+        var index = body.endIndex
+        while index > body.startIndex {
+            index = body.index(before: index)
+            guard wrapMarks.contains(body[index]) else { continue }
+            let startsWord = index == body.startIndex
+                || body[body.index(before: index)].isWhitespace
+                || isCJK(body[body.index(before: index)])
+                || (body[index] != "-" && body[index] != "–" && body[index] != "—")
+            if startsWord {
+                open = index
+                break
+            }
+        }
+        guard let open, open > body.startIndex else { return text }
+        let inner = body[body.index(after: open)...]
+        guard containsVersionWord(inner.lowercased()) else { return text }
+        return String(body[..<open]).trimmingCharacters(in: .whitespaces)
+    }
+
     private static func removeVersionSuffix(_ text: String) -> String {
         let dashes = [" - ", " — ", " – "]
-        var current = text
+        var current = removeWrappedVersionSuffix(text)
         while true {
             var matchedRange: Range<String.Index>?
             for dash in dashes {
