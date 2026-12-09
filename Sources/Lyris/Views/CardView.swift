@@ -353,13 +353,38 @@ struct CardView: View {
     private func banner(width: CGFloat, height: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let side = max(0, min(height - 16, width - 16))
+        let artwork = model.player.artwork
+        // Close to square, the cover fills the banner, cropped a little.
+        // Wider than that it would lose too much, so the whole cover sits
+        // on a blurred copy of itself instead of between two empty bars.
+        let fills = artwork != nil && height > 0 && width / height <= 1.3
         return ZStack {
-            // A field of the cover's color, so a wide banner is not two
-            // empty bars beside a square picture.
-            shape.fill(Color.primary.opacity(0.07))
-            shape.fill((model.artworkColor ?? .gray).opacity(0.32))
-            ArtworkView(artwork: model.player.artwork, size: side, cornerRadius: min(12, side * 0.08))
-                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+            if let artwork {
+                Image(nsImage: artwork.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: width, height: height)
+                    .blur(radius: fills ? 0 : 26, opaque: true)
+                    .overlay(Color.black.opacity(fills ? 0 : 0.2))
+                    .clipped()
+                    .accessibilityHidden(true)
+            } else {
+                shape.fill(Color.primary.opacity(0.07))
+                shape.fill((model.artworkColor ?? .gray).opacity(0.32))
+            }
+            if !fills {
+                ArtworkView(artwork: artwork, size: side, cornerRadius: min(12, side * 0.08))
+                    .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+            } else if !hover.isHovering {
+                // Keeps the thin progress line readable on a bright cover.
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: min(40, height / 3))
+                }
+                .allowsHitTesting(false)
+            }
             if hover.isHovering {
                 bannerControls(width: width, height: height)
                     .transition(.opacity)
