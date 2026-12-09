@@ -704,11 +704,12 @@ private struct DisplaySettings: View {
                 }
                 .pickerStyle(.segmented)
                 if preferences.islandBackdrop != .black {
-                    Picker(tr("刘海衔接", "Notch blending"), selection: $preferences.islandNotchMode) {
+                    Picker(tr("顶部", "Top"), selection: $preferences.islandNotchMode) {
                         ForEach(IslandNotchMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
                     }
+                    .pickerStyle(.segmented)
                 }
                 Picker(tr("展开方式", "Expand on"), selection: $preferences.islandTrigger) {
                     ForEach(IslandTrigger.allCases) { trigger in
@@ -722,13 +723,18 @@ private struct DisplaySettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                Toggle(tr("短句时收窄", "Narrow for short lines"), isOn: $preferences.islandFitsLyrics)
+                Picker(tr("收起时的宽度", "Width when collapsed"), selection: $preferences.islandFitsLyrics) {
+                    Text(tr("固定（封面常在）", "Fixed (cover stays)")).tag(false)
+                    Text(tr("跟着歌词变", "Follows the lyric")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .help(tr("固定：宽度不动，两侧一直是封面和音柱。跟着歌词变：短句收窄，长句加宽到接近展开宽度，再长就滚动。", "Fixed: the width never moves, with the cover and the level bars on either side. Follows the lyric: narrower for a short line, wider for a long one up to just under the expanded width, then the line scrolls."))
             } header: {
                 Text(tr("灵动岛", "Island"))
             } footer: {
                 SettingsNote(
-                    tr("支持随封面渐变，并按屏幕是否有物理刘海自动衔接黑色摄像头区域。", "Follows the cover gradient and blends into the black camera area when the display has a physical notch."),
-                    details: tr("选「自动」时：有刘海的 MacBook 内建屏顶部保持纯黑，与中央硬件黑块融为一体并向下溶入封面色彩；无刘海的外接显示器则整块铺满渐变。也可手动切换「有刘海 / 无刘海」效果。", "With Automatic: on a MacBook’s built-in display with a notch, the top stays pure black, merging with the hardware cutout and fading down into the cover colors; on an external display without a notch, the gradient fills the whole shape. You can also choose the notch or no-notch look by hand.")
+                    tr("贴紧屏幕上沿，顶部纯黑，向下溶入皮肤的色彩。", "Flat against the top of the screen: black at the top, fading down into the skin’s colors."),
+                    details: tr("「黑顶渐变」在每块屏幕上都一样：有刘海的 MacBook 内建屏上与摄像头黑块融为一体；没有刘海的外接显示器上，黑顶中间显示「歌名 · 歌手」。选「整块通铺」则从上到下都是皮肤的色彩。", "Black top looks the same on every display: on a MacBook’s built-in display it merges with the camera housing; on an external display without one, the song and the artist are named in the middle of the black top. Skin all over fills the island with the skin’s colors from top to bottom.")
                 )
             }
 

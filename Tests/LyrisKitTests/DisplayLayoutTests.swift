@@ -171,9 +171,17 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertEqual(short.width, 185 + IslandLayout.minimumWingWidth * 2)
         // In between: exactly what the line needs, rounded up.
         XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 290.2).width, 291)
-        // A long line keeps the full width and scrolls.
-        XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 900).width, full)
+        // A longer line widens it, short of the expanded island; past that
+        // the line scrolls.
+        XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 420).width, 420)
+        let widest = IslandLayout.expandedSize(on: builtIn, metrics: metrics).width - IslandLayout.compactGapToExpanded
+        XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics, lyricWidth: 900).width, widest)
+        XCTAssertGreaterThan(widest, full)
+        // Fixed width: never moves.
         XCTAssertEqual(IslandLayout.compactSize(on: builtIn, metrics: metrics).width, full)
+        // The narrowest wing still holds the 24-point cover.
+        XCTAssertGreaterThanOrEqual(IslandLayout.wingWidth(on: builtIn, compactWidth: short.width), 24 + 8)
+        XCTAssertEqual(IslandLayout.wingWidth(on: builtIn, compactWidth: full), metrics.wingWidth)
         // Still centered under the housing, and inside the panel.
         let rect = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: false, lyricWidth: 120)
         XCTAssertEqual(rect.midX, builtIn.frame.midX)
@@ -188,6 +196,21 @@ final class DisplayLayoutTests: XCTestCase {
         let compact = IslandLayout.islandRect(on: external, metrics: .standard, expanded: false)
         XCTAssertEqual(compact.maxY, external.frame.maxY)
         XCTAssertEqual(compact.midX, external.frame.midX)
+    }
+
+    func testIslandIsFlushWithTheTopEdgeOnEveryDisplay() {
+        // No gap above it anywhere: on an external display a gap under the
+        // menu bar's top edge looked like a part that was not fitted.
+        for display in [builtIn, external] {
+            for expanded in [false, true] {
+                let rect = IslandLayout.islandRect(on: display, metrics: .standard, expanded: expanded)
+                XCTAssertEqual(rect.maxY, display.frame.maxY)
+                XCTAssertEqual(rect.midX, display.frame.midX)
+            }
+        }
+        // The song is named in the top row only where no camera sits.
+        XCTAssertTrue(IslandLayout.namesSong(on: external))
+        XCTAssertFalse(IslandLayout.namesSong(on: builtIn))
     }
 
     func testIslandOnDisplayWithoutMenuBarUsesFallbackHeight() {
@@ -268,5 +291,21 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertTrue(IslandLayout.pointerIsOver(inside: true, buttonDown: true, wasOver: true))
         // Leaving always lets go, button or not.
         XCTAssertFalse(IslandLayout.pointerIsOver(inside: false, buttonDown: true, wasOver: true))
+    }
+
+    func testIslandPanelLeavesRoomForTheWholeShadow() {
+        // A blur fades out over about three times its radius. With less
+        // room the panel edge cuts the shadow in a straight dark line.
+        let reach = IslandLayout.shadowRadius * 3
+        for metrics in [IslandMetrics.standard, .large] {
+            let panel = IslandLayout.panelFrame(on: builtIn, metrics: metrics)
+            let island = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: true, showsQueue: true)
+            XCTAssertGreaterThanOrEqual(island.minX - panel.minX, reach)
+            XCTAssertGreaterThanOrEqual(panel.maxX - island.maxX, reach)
+            XCTAssertGreaterThanOrEqual(island.minY - panel.minY, reach + IslandLayout.shadowDrop)
+            // The widest compact island fits too.
+            let wide = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: false, lyricWidth: 2000)
+            XCTAssertTrue(panel.contains(wide))
+        }
     }
 }

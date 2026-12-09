@@ -177,19 +177,37 @@ enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// The top of the island. The stored names date from when this followed
+/// the display: `automatic` is now a black top everywhere.
 enum IslandNotchMode: String, CaseIterable, Identifiable, Codable {
     case automatic
-    case notched
     case notchless
 
     var id: Self { self }
 
+    /// Reads a stored value. "notched" was a third choice, a black top
+    /// forced on a display without a camera housing; that is the default now.
+    init?(stored: String) {
+        if stored == "notched" {
+            self = .automatic
+        } else {
+            self.init(rawValue: stored)
+        }
+    }
+
     var title: String {
         switch self {
-        case .automatic: tr("自动（按屏幕刘海）", "Automatic (by the display’s notch)")
-        case .notched: tr("有刘海（黑顶溶彩）", "Notch (black top fading into color)")
-        case .notchless: tr("无刘海（整块铺满）", "No notch (filled edge to edge)")
+        case .automatic: tr("黑顶渐变", "Black top")
+        case .notchless: tr("整块通铺", "Skin all over")
         }
+    }
+}
+
+extension Preferences {
+    /// Whether the island's top is black, fading down into its skin, as
+    /// if it grew out of a camera housing. The same on every display.
+    var islandHasBlackTop: Bool {
+        islandBackdrop != .black && islandNotchMode == .automatic
     }
 }
 
@@ -626,7 +644,7 @@ final class Preferences {
         islandBackdrop = defaults.string(forKey: Keys.islandBackdrop)
             .flatMap(IslandBackdropStyle.init(rawValue:)) ?? .artwork
         islandNotchMode = defaults.string(forKey: Keys.islandNotchMode)
-            .flatMap(IslandNotchMode.init(rawValue:)) ?? .automatic
+            .flatMap(IslandNotchMode.init(stored:)) ?? .automatic
         showsMenuBarLyrics = defaults.object(forKey: Keys.showsMenuBarLyrics) as? Bool ?? false
         let storedMenuWidth = defaults.double(forKey: Keys.menuBarLyricsWidth)
         menuBarLyricsWidth = storedMenuWidth > 0 ? min(max(storedMenuWidth, 100), 340) : 190

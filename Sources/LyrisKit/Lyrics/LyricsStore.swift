@@ -188,6 +188,7 @@ public actor LyricsStore {
         fingerprint: String,
         title: String? = nil,
         artist: String? = nil,
+        source: String? = nil,
         now: Date = Date()
     ) {
         let key = Self.translationKey(lyricsKey: lyricsKey, identity: identity, targetLanguage: targetLanguage)
@@ -200,7 +201,8 @@ public actor LyricsStore {
             identity: identity,
             targetLanguage: targetLanguage,
             title: title,
-            artist: artist
+            artist: artist,
+            source: source
         )
         save(record)
     }
@@ -230,6 +232,10 @@ public actor LyricsStore {
                 archiveIndex?[loose, default: []].insert(destination.standardizedFileURL)
             }
         }
+        let text = record.parts.map { Self.lyricsTextKey(fingerprint: record.fingerprint, targetLanguage: $0.targetLanguage) }
+        if let text, archiveIndex != nil {
+            archiveIndex?[text, default: []].insert(destination.standardizedFileURL)
+        }
         if let previous, previous.standardizedFileURL != destination.standardizedFileURL {
             // On a Mac's usual disk "hello - adele" and "Hello - Adele" in the
             // same directory are one file: the write above replaced it, so it must stay.
@@ -241,6 +247,9 @@ public actor LyricsStore {
                 if let loose = Self.looseSongKey(lyricsKey: record.parts?.lyricsKey ?? "", targetLanguage: record.parts?.targetLanguage ?? "") {
                     archiveIndex?[loose]?.remove(previous.standardizedFileURL)
                 }
+            }
+            if let text {
+                archiveIndex?[text]?.remove(previous.standardizedFileURL)
             }
         }
     }
@@ -279,7 +288,10 @@ public actor LyricsStore {
 
     /// Every stored translation of these lyrics into `targetLanguage`, from
     /// any engine, newest first. Translations of other lyrics for the same
-    /// song (a different fingerprint) are left out.
+    /// song (a different fingerprint) are left out. The same lyric text
+    /// counts whatever the song is called: Spotify and Apple Music spell
+    /// titles differently ("(feat. …)" in the title or not, another
+    /// edition's name), and a second name must not mean paying twice.
     /// `title` and `artist`, when given, rename older files of this song so
     /// they show the song's real name.
     public func archivedTranslations(
@@ -295,6 +307,9 @@ public actor LyricsStore {
            let looseURLs = builtIndex[loose] {
             urls.formUnion(looseURLs)
         }
+        if let sameText = builtIndex[Self.lyricsTextKey(fingerprint: fingerprint, targetLanguage: targetLanguage)] {
+            urls.formUnion(sameText)
+        }
         let records = urls.compactMap { url -> (URL, TranslationRecord)? in
             guard let record = readTranslationRecord(at: url) else { return nil }
             return (url, record)
@@ -306,16 +321,11 @@ public actor LyricsStore {
                 save(record)
             }
         }
-        let wantedLoose = Self.looseSongKey(lyricsKey: lyricsKey, targetLanguage: targetLanguage)
         return records
             .compactMap { _, record -> ArchivedTranslation? in
                 guard record.fingerprint == fingerprint,
                       let parts = record.parts,
                       parts.targetLanguage == targetLanguage else { return nil }
-                let exactMatch = parts.lyricsKey == lyricsKey
-                let fingerprintAndTitleMatch = wantedLoose != nil
-                    && Self.looseSongKey(lyricsKey: parts.lyricsKey, targetLanguage: parts.targetLanguage) == wantedLoose
-                guard exactMatch || fingerprintAndTitleMatch else { return nil }
                 return ArchivedTranslation(identity: parts.identity, storedAt: record.storedAt, translations: record.translations)
             }
             .sorted { $0.storedAt > $1.storedAt }
@@ -480,6 +490,7 @@ public actor LyricsStore {
             if let loose = Self.looseSongKey(lyricsKey: parts.lyricsKey, targetLanguage: parts.targetLanguage) {
                 built[loose, default: []].insert(currentURL)
             }
+            built[Self.lyricsTextKey(fingerprint: record.fingerprint, targetLanguage: parts.targetLanguage), default: []].insert(currentURL)
         }
         if renamed { nameIndexes[translationDirectory] = nil }
         archiveIndex = built
@@ -531,6 +542,11 @@ public actor LyricsStore {
 
     private static func songKey(_ lyricsKey: String, _ targetLanguage: String) -> String {
         lyricsKey + "\u{1F}" + targetLanguage
+    }
+
+    /// Key for "these exact lyric lines, into this language".
+    private static func lyricsTextKey(fingerprint: String, targetLanguage: String) -> String {
+        "text:\(fingerprint)\u{1F}\(targetLanguage)"
     }
 
     /// Duration-independent song key (`comparisonTitle|comparisonArtist␟target`)
@@ -665,6 +681,10 @@ public actor LyricsStore {
         // Written since round 5, for readable file names.
         var title: String? = nil
         var artist: String? = nil
+        /// Written since round 10: the player the song was playing in when
+        /// this was translated ("spotify", "appleMusic"). A note for
+        /// people reading the archive; lookups never depend on it.
+        var source: String? = nil
 
         struct Parts: Equatable {
             var lyricsKey: String

@@ -21,6 +21,8 @@ struct MenuBarLabel: View {
 struct MenuBarView: View {
     let model: AppModel
     private static let cornerRadius: CGFloat = 22
+    /// Height the content needs right now; the window is kept at it.
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -34,6 +36,9 @@ struct MenuBarView: View {
         }
         .padding(16)
         .frame(width: 368)
+        // Its own height whatever the window offers, so the measurement
+        // below is what the content needs, not what it was given.
+        .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(.white)
         .tint(.white)
         .background {
@@ -52,7 +57,12 @@ struct MenuBarView: View {
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()
-        .background(PopoverFocusClearer(cornerRadius: Self.cornerRadius))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            contentHeight = height
+        }
+        .background(PopoverFocusClearer(cornerRadius: Self.cornerRadius, contentHeight: contentHeight))
     }
 
     private var footer: some View {
@@ -653,18 +663,46 @@ enum SystemSettings {
 /// focus away from anything the user clicked into.
 private struct PopoverFocusClearer: NSViewRepresentable {
     var cornerRadius: CGFloat = 22
+    /// Height of the content, or 0 while it is not known.
+    var contentHeight: CGFloat = 0
 
     func makeNSView(context: Context) -> NSView {
         let view = FocusClearingView()
         view.cornerRadius = cornerRadius
+        view.contentHeight = contentHeight
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? FocusClearingView)?.contentHeight = contentHeight
+    }
 
     private final class FocusClearingView: NSView {
         var cornerRadius: CGFloat = 22
+        var contentHeight: CGFloat = 0 {
+            didSet { if contentHeight != oldValue { fitWindow() } }
+        }
         private var observer: NSObjectProtocol?
+
+        /// The menu-bar window grows with its content but does not shrink
+        /// again: after playback stopped, the shorter "nothing is playing"
+        /// card floated in the middle of a window still as tall as the
+        /// player, with the empty window showing above and below it. Keep
+        /// the window at the content's height, hanging from its top edge.
+        private func fitWindow() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.contentHeight > 0,
+                      let window = self.window, let content = window.contentView else { return }
+                let chrome = window.frame.height - content.frame.height
+                let height = (self.contentHeight + max(0, chrome)).rounded(.up)
+                guard abs(window.frame.height - height) > 0.5 else { return }
+                var frame = window.frame
+                frame.origin.y = frame.maxY - height
+                frame.size.height = height
+                window.setFrame(frame, display: true)
+                window.invalidateShadow()
+            }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -673,6 +711,7 @@ private struct PopoverFocusClearer: NSViewRepresentable {
             guard let window else { return }
             stylePopoverWindow(window)
             clearFocus()
+            fitWindow()
             // The popover window can be reused, so also on every reopen.
             observer = NotificationCenter.default.addObserver(
                 forName: NSWindow.didBecomeKeyNotification,
@@ -683,6 +722,7 @@ private struct PopoverFocusClearer: NSViewRepresentable {
                     guard let self, let win = self.window else { return }
                     self.stylePopoverWindow(win)
                     self.clearFocus()
+                    self.fitWindow()
                 }
             }
         }

@@ -237,8 +237,24 @@ public enum IslandLayout {
     public static let expandedBodyHeight: CGFloat = 168
     /// Extra height added inside the expanded island when its queue dropdown is open.
     public static let queueHeight: CGFloat = 176
-    /// Transparent room around the expanded island for its shadow.
-    public static let shadowMargin: CGFloat = 28
+    /// The island is flat against the top edge of the screen on every
+    /// display, with straight sides; only its bottom corners are rounded.
+    public static let expandedCornerRadius: CGFloat = 28
+    public static let compactCornerRadius: CGFloat = 16
+    /// The expanded island's shadow: blur radius and how far it drops.
+    public static let shadowRadius: CGFloat = 14
+    public static let shadowDrop: CGFloat = 6
+    /// Transparent room the panel keeps beside the island for that shadow. A blur fades out over about three times its radius
+    /// (measured on a real panel: radius 20 reached zero 60 points out);
+    /// with less room the panel's edge cuts the shadow off in a straight,
+    /// visible line.
+    public static let shadowMargin: CGFloat = shadowRadius * 3 + 2
+    /// The same below the island, where the shadow also drops.
+    public static let shadowMarginBelow: CGFloat = shadowRadius * 3 + shadowDrop + 2
+    /// How much wider than its full size the compact island may grow for a
+    /// long line, short of the expanded width so expanding still reads as
+    /// growing.
+    public static let compactGapToExpanded: CGFloat = 40
 
     /// The camera housing, or a stand-in of menu-bar height on displays
     /// without one, so the island looks the same everywhere.
@@ -255,26 +271,44 @@ public enum IslandLayout {
     public static let minimumWingWidth: CGFloat = 36
 
     /// - Parameter lyricWidth: width the current lines need, padding
-    ///   included. The island then narrows to fit short lines, from the
-    ///   full size down to the camera housing plus two narrow wings. nil
-    ///   keeps the full size.
+    ///   included. The island then follows the lines: down to the camera
+    ///   housing plus two narrow wings for a short one, up to a little
+    ///   under the expanded width for a long one. nil keeps the full size,
+    ///   which never moves.
     public static func compactSize(on display: DisplayDescriptor, metrics: IslandMetrics, lyricWidth: CGFloat? = nil) -> CGSize {
         let notch = notchSize(on: display)
-        let full = notch.width + metrics.wingWidth * 2
+        let full = fullCompactWidth(on: display, metrics: metrics)
         var width = full
         if let lyricWidth {
             let narrowest = notch.width + min(metrics.wingWidth, minimumWingWidth) * 2
-            width = min(full, max(narrowest, lyricWidth.rounded(.up)))
+            let widest = max(full, expandedSize(on: display, metrics: metrics).width - compactGapToExpanded)
+            width = min(widest, max(narrowest, lyricWidth.rounded(.up)))
         }
         return CGSize(width: width, height: notch.height + metrics.shelfHeight)
+    }
+
+    private static func fullCompactWidth(on display: DisplayDescriptor, metrics: IslandMetrics) -> CGFloat {
+        notchSize(on: display).width + metrics.wingWidth * 2
+    }
+
+    /// Room on each side of the camera housing in a compact island of
+    /// `width`: what the cover and the level bars have to fit in.
+    public static func wingWidth(on display: DisplayDescriptor, compactWidth width: CGFloat) -> CGFloat {
+        max(0, (width - notchSize(on: display).width) / 2)
     }
 
     public static func expandedSize(on display: DisplayDescriptor, metrics: IslandMetrics, showsQueue: Bool = false) -> CGSize {
         let notch = notchSize(on: display)
         return CGSize(
-            width: max(expandedWidth, compactSize(on: display, metrics: metrics).width + 40),
+            width: max(expandedWidth, fullCompactWidth(on: display, metrics: metrics) + compactGapToExpanded),
             height: notch.height + expandedBodyHeight + (showsQueue ? queueHeight : 0)
         )
+    }
+
+    /// Whether the middle of the island's top row is free for the song's
+    /// name: only where no camera housing sits there.
+    public static func namesSong(on display: DisplayDescriptor) -> Bool {
+        display.notch == nil
     }
 
     /// Top edge the island hangs from.
@@ -286,7 +320,7 @@ public enum IslandLayout {
         let expanded = expandedSize(on: display, metrics: metrics, showsQueue: true)
         let compact = compactSize(on: display, metrics: metrics)
         let width = max(expanded.width, compact.width) + shadowMargin * 2
-        let height = max(expanded.height, compact.height) + shadowMargin
+        let height = max(expanded.height, compact.height) + shadowMarginBelow
         return CGRect(
             x: (display.frame.midX - width / 2).rounded(),
             y: (topEdge(on: display) - height).rounded(),

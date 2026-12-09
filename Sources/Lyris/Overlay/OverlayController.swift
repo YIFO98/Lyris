@@ -183,7 +183,12 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     func show(_ newStyle: OverlayStyle, on newDisplay: DisplayDescriptor, among displays: [DisplayDescriptor]) {
         let preferences = model.preferences
-        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        // Transient, not stationary: a stationary window is left alone by
+        // "Show Desktop" (the hot corner, the trackpad spread), so the card
+        // and the island stayed on a desktop the user had just cleared. A
+        // transient one steps aside with the other windows and is kept out
+        // of Mission Control's thumbnails.
+        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
         if preferences.showsOverFullScreenApps {
             behavior.insert(.fullScreenAuxiliary)
         }

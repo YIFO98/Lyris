@@ -2,9 +2,12 @@ import AppKit
 import LyrisKit
 import SwiftUI
 
-/// The island at the top of the screen. It grows out of the camera
-/// housing; on a display without one, a black bar of menu-bar height
-/// stands in for it so the island looks the same on every screen.
+/// The island at the top of the screen. On every display it is flat
+/// against the top edge with straight sides, black at the top as if it
+/// grew out of a camera housing, and rounded only at the bottom. It does
+/// not flare outward where it meets the edge (on a light or translucent
+/// menu bar the flares read as two small sharp points) and it does not
+/// float below the edge (a gap there looks like a part not fitted).
 struct IslandView: View {
     let model: AppModel
     let state: IslandState
@@ -13,16 +16,7 @@ struct IslandView: View {
     private var metrics: IslandMetrics { model.preferences.islandSize.metrics }
     private var notchHeight: CGFloat { display.map { IslandLayout.notchSize(on: $0).height } ?? 0 }
 
-    private var usesNotchBlend: Bool {
-        switch model.preferences.islandNotchMode {
-        case .automatic:
-            return display?.notch != nil
-        case .notched:
-            return true
-        case .notchless:
-            return false
-        }
-    }
+    private var usesNotchBlend: Bool { model.preferences.islandHasBlackTop }
 
     var body: some View {
         let metrics = metrics
@@ -30,26 +24,38 @@ struct IslandView: View {
         let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics, lyricWidth: lyricWidth) } ?? .zero
         let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics, showsQueue: state.showsQueue) } ?? .zero
         let size = state.isExpanded ? expanded : compact
-        let ear: CGFloat = state.isExpanded ? 14 : 8
-        let bottomRadius: CGFloat = state.isExpanded ? 28 : 16
+        let bottomRadius: CGFloat = state.isExpanded ? IslandLayout.expandedCornerRadius : IslandLayout.compactCornerRadius
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                islandBackdropView(ear: ear, bottomRadius: bottomRadius, size: size)
-                    .shadow(color: .black.opacity(state.isExpanded ? 0.42 : 0.18), radius: state.isExpanded ? 20 : 8, y: state.isExpanded ? 10 : 3)
+                islandBackdropView(shape: shape, size: size)
+                    // The panel is sized for this shadow (IslandLayout.shadowMargin):
+                    // a larger one is cut off by the panel's edge in a straight line.
+                    .shadow(
+                        color: .black.opacity(state.isExpanded ? 0.34 : 0.18),
+                        radius: state.isExpanded ? IslandLayout.shadowRadius : 8,
+                        y: state.isExpanded ? IslandLayout.shadowDrop : 3
+                    )
                 Group {
                     if state.isExpanded {
                         expandedContent
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     } else {
-                        compactContent(metrics: metrics)
+                        compactContent(metrics: metrics, width: compact.width)
                             .transition(.opacity)
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .top)
-                .clipped()
+                .clipShape(shape)
             }
-            .frame(width: size.width + ear * 2, height: size.height)
+            .frame(width: size.width, height: size.height)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -62,8 +68,7 @@ struct IslandView: View {
     }
 
     @ViewBuilder
-    private func islandBackdropView(ear: CGFloat, bottomRadius: CGFloat, size: CGSize) -> some View {
-        let shape = IslandShape(earRadius: ear, bottomRadius: bottomRadius)
+    private func islandBackdropView(shape: UnevenRoundedRectangle, size: CGSize) -> some View {
         let style = model.preferences.islandBackdrop
         if style == .black {
             shape.fill(Color.black)
@@ -105,11 +110,12 @@ struct IslandView: View {
                     .clipShape(shape)
                 }
 
-                // Subtle bottom-contour ambient rim highlight.
+                // A quiet rim. Nothing is drawn along the screen's edge;
+                // it only appears further down.
                 shape.stroke(
                     LinearGradient(
                         stops: [
-                            .init(color: blend ? .clear : .white.opacity(0.18), location: 0),
+                            .init(color: .clear, location: 0),
                             .init(color: blend ? .clear : .white.opacity(0.12), location: capEnd),
                             .init(color: (model.artworkColor ?? .white).opacity(0.34), location: 1),
                         ],
@@ -125,14 +131,35 @@ struct IslandView: View {
 
     // MARK: Compact
 
-    private func compactContent(metrics: IslandMetrics) -> some View {
-        VStack(spacing: 0) {
+    /// Where no camera housing sits in the middle of the top row, the
+    /// song is named there, whatever the top looks like.
+    private var namesSongInTopBar: Bool { display.map(IslandLayout.namesSong(on:)) ?? false }
+
+    private var songName: String {
+        guard let track = model.player.track else { return "" }
+        return track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
+    }
+
+    private func compactContent(metrics: IslandMetrics, width: CGFloat) -> some View {
+        // The wings shrink with a narrowed island; the cover and the bars
+        // stay inside them instead of sliding under the camera housing.
+        let wing = display.map { min(metrics.wingWidth, IslandLayout.wingWidth(on: $0, compactWidth: width)) } ?? metrics.wingWidth
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ArtworkView(artwork: model.player.artwork, size: max(16, min(24, notchHeight - 8)), cornerRadius: 5)
-                    .frame(width: metrics.wingWidth)
-                Spacer(minLength: 0)
+                    .frame(width: wing)
+                if namesSongInTopBar {
+                    Text(songName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Spacer(minLength: 0)
+                }
                 EqualizerBars(isPlaying: model.player.isPlaying, color: model.artworkColor ?? .white)
-                    .frame(width: metrics.wingWidth)
+                    .frame(width: wing)
             }
             .frame(height: notchHeight)
             CompactLyricLines(model: model, metrics: metrics, state: state)

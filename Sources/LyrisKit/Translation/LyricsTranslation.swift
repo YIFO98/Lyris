@@ -321,7 +321,8 @@ public struct TranslationService: Sendable {
             targetLanguage: targetLanguage,
             fingerprint: fingerprint,
             title: track.title,
-            artist: track.artist
+            artist: track.artist,
+            source: PlayerSource(trackID: track.id)?.rawValue
         )
         return TranslationOutcome(
             document: TranslationPlanner.apply(map, to: document),
