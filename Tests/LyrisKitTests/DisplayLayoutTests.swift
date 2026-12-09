@@ -255,6 +255,22 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertEqual(FloatingLayout.placement(for: .desktopLyrics, on: external, among: all, in: book), moved)
     }
 
+    func testStoringClearsDuplicateEntriesForTheDisplay() {
+        // Two entries for the same style and display were found in a real
+        // settings file; only the first used to be replaced, so the stale
+        // second one kept being read back as the saved place.
+        let all = displays
+        let first = FloatingLayout.placement(for: CGRect(x: 100, y: 100, width: 340, height: 150), style: .card, on: external)
+        let second = FloatingLayout.placement(for: CGRect(x: 900, y: 700, width: 340, height: 150), style: .card, on: external)
+        let other = FloatingLayout.placement(for: CGRect(x: -1000, y: 0, width: 340, height: 150), style: .card, on: builtIn)
+        let moved = FloatingLayout.placement(for: CGRect(x: 400, y: 300, width: 340, height: 150), style: .card, on: external)
+        let book = FloatingLayout.storing(moved, among: all, in: [first, other, second])
+        XCTAssertEqual(book.filter { $0.style == .card && $0.displayID == external.id }, [moved])
+        XCTAssertEqual(book.count, 2)
+        XCTAssertEqual(FloatingLayout.placement(for: .card, on: external, among: all, in: book), moved)
+        XCTAssertEqual(FloatingLayout.placement(for: .card, on: builtIn, among: all, in: book), other)
+    }
+
     func testFrameClampsToSmallDisplay() {
         let small = DisplayDescriptor(
             id: 5,

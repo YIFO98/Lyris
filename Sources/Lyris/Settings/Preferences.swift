@@ -348,6 +348,13 @@ final class Preferences {
         didSet { defaults.set(findsLyricsByOtherName, forKey: Keys.findsLyricsByOtherName) }
     }
 
+    /// When the Music app hands over no cover for a song (songs from its
+    /// online pages often have none), ask the iTunes Search API for it.
+    /// Sends the title and artist to Apple, so it can be switched off.
+    var findsMusicArtworkOnline: Bool {
+        didSet { defaults.set(findsMusicArtworkOnline, forKey: Keys.findsMusicArtworkOnline) }
+    }
+
     /// Automatically stores new translations inside `<Artist>/` subfolders.
     var organizesArchiveByArtist: Bool {
         didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
@@ -670,6 +677,7 @@ final class Preferences {
             .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
         findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
+        findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? true
         appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
@@ -753,6 +761,7 @@ final class Preferences {
         static let menuBarLyricsContent = "v2.menubar.lyricsContent"
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
         static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
+        static let findsMusicArtworkOnline = "v2.music.artworkLookup"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

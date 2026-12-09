@@ -353,6 +353,10 @@ private struct MenuLyricPreview: View {
                         Text(statusText)
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                        if model.lyrics.state == .notFound {
+                            ManualSearchHint(model: model, size: 12)
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
                     }
                 }
                 .id(moment.index ?? -1)
@@ -396,7 +400,7 @@ private struct MenuLyricPreview: View {
         switch model.lyrics.state {
         case .idle: return ""
         case .loading: return tr("正在找歌词…", "Looking for lyrics…")
-        case .notFound: return tr("没有找到这首歌的歌词。可以在歌词窗口里导入 LRC 文件。", "No lyrics found for this song. You can import an LRC file in the lyrics window.")
+        case .notFound: return tr("没有找到这首歌的歌词。可以手动搜索，或在歌词窗口里导入 LRC 文件。", "No lyrics found for this song. Search by hand, or import an LRC file in the lyrics window.")
         case .failed(let message): return message
         case .loaded(let document):
             switch document.kind {

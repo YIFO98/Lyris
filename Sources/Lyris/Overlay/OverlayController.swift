@@ -39,6 +39,8 @@ final class HoverState {
     var cardSize: CGSize?
     /// Where drags on the card's edges are sent.
     @ObservationIgnored var onResize: ((CardResizeEvent) -> Void)?
+    /// The edge or corner of the card under the pointer, or being dragged.
+    var resizeEdges: CardResizeEdges?
 }
 
 /// Shows the chosen style on every connected display and keeps each one in
@@ -606,6 +608,8 @@ private struct OverlayMenu: ViewModifier {
             }
             Divider()
             Button(tr("打开歌词窗口", "Open lyrics window")) { model.openLyricsWindow() }
+            Button(tr("手动搜索歌词…", "Search for Lyrics by Hand…")) { model.searchLyricsByHand() }
+                .disabled(model.player.track == nil)
             Button(tr("在这块屏幕上沉浸全屏", "Immersive full screen on this display"), action: immersive)
             if style == .desktopLyrics {
                 Button(tr("锁定（鼠标穿透）", "Lock (click-through)")) { model.preferences.desktopLyricsLocked = true }

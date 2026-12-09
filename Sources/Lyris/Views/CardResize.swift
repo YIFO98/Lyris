@@ -15,6 +15,10 @@ enum CardResizeEvent {
 /// resizes the card; everywhere else a drag still moves it.
 struct CardResizeHandles: View {
     let onEvent: (CardResizeEvent) -> Void
+    /// The band under the pointer, or nil. macOS lets only the frontmost
+    /// app change the cursor, and Lyris is rarely that, so the card shows
+    /// the edge itself instead.
+    var onHover: (CardResizeEdges?) -> Void = { _ in }
 
     /// Thickness of an edge band and side of a corner square. Half of a
     /// band lies in the panel's transparent margin.
@@ -57,7 +61,7 @@ struct CardResizeHandles: View {
     }
 
     private func grip(_ edges: CardResizeEdges) -> some View {
-        CardResizeGrip(edges: edges, onEvent: onEvent)
+        CardResizeGrip(edges: edges, onEvent: onEvent, onHover: onHover)
     }
 }
 
@@ -66,25 +70,85 @@ struct CardResizeHandles: View {
 private struct CardResizeGrip: NSViewRepresentable {
     let edges: CardResizeEdges
     let onEvent: (CardResizeEvent) -> Void
+    let onHover: (CardResizeEdges?) -> Void
 
     func makeNSView(context: Context) -> CardResizeGripView {
         let view = CardResizeGripView()
         view.edges = edges
         view.onEvent = onEvent
+        view.onHover = onHover
         return view
     }
 
     func updateNSView(_ view: CardResizeGripView, context: Context) {
         view.edges = edges
         view.onEvent = onEvent
+        view.onHover = onHover
+    }
+}
+
+/// One drag on an edge, from mouse down to mouse up. It listens for the
+/// pointer by itself and does not belong to the view the drag began in:
+/// the card's layout changes as it is resized, and a drag tied to a view
+/// that SwiftUI replaced on the way stopped halfway.
+@MainActor
+private final class CardResizeDrag {
+    static var current: CardResizeDrag?
+
+    private let edges: CardResizeEdges
+    private let start: NSPoint
+    private let onEvent: (CardResizeEvent) -> Void
+    private let onEnd: () -> Void
+    private var monitor: Any?
+
+    static func begin(edges: CardResizeEdges, onEvent: @escaping (CardResizeEvent) -> Void, onEnd: @escaping () -> Void) {
+        current?.finish()
+        current = CardResizeDrag(edges: edges, onEvent: onEvent, onEnd: onEnd)
+    }
+
+    private init(edges: CardResizeEdges, onEvent: @escaping (CardResizeEvent) -> Void, onEnd: @escaping () -> Void) {
+        self.edges = edges
+        self.onEvent = onEvent
+        self.onEnd = onEnd
+        // Screen coordinates: the panel moves under the pointer as it is
+        // resized, so positions inside the window would feed back.
+        start = NSEvent.mouseLocation
+        onEvent(.began)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            let isUp = event.type == .leftMouseUp
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                if isUp {
+                    self.finish()
+                } else {
+                    self.moved()
+                }
+                return true
+            }
+            // Handled here; the view under the pointer has nothing to add.
+            return handled ? nil : event
+        }
+    }
+
+    private func moved() {
+        let now = NSEvent.mouseLocation
+        onEvent(.changed(edges, CGSize(width: now.x - start.x, height: now.y - start.y)))
+    }
+
+    func finish() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        onEvent(.ended)
+        onEnd()
+        if CardResizeDrag.current === self { CardResizeDrag.current = nil }
     }
 }
 
 final class CardResizeGripView: NSView {
     var edges: CardResizeEdges = []
     var onEvent: ((CardResizeEvent) -> Void)?
-    /// Pointer position on the screen when the drag began.
-    private var start: NSPoint?
+    var onHover: ((CardResizeEdges?) -> Void)?
     private var trackingArea: NSTrackingArea?
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -93,7 +157,9 @@ final class CardResizeGripView: NSView {
     override func updateTrackingAreas() {
         if let trackingArea { removeTrackingArea(trackingArea) }
         // The card's panel never becomes key, so cursor rectangles do not
-        // apply; the cursor is set by hand while the pointer is here.
+        // apply; the cursor is set by hand while the pointer is here. That
+        // only takes effect while Lyris is the active app; `onHover` lets
+        // the card mark the edge the rest of the time.
         let area = NSTrackingArea(
             rect: .zero,
             options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
@@ -126,32 +192,31 @@ final class CardResizeGripView: NSView {
         return horizontal ? .resizeLeftRight : .resizeUpDown
     }
 
-    override func mouseEntered(with event: NSEvent) { cursor.set() }
-    override func mouseMoved(with event: NSEvent) { cursor.set() }
+    override func mouseEntered(with event: NSEvent) {
+        cursor.set()
+        onHover?(edges)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        cursor.set()
+        // After a drag ends here no "entered" follows.
+        if CardResizeDrag.current == nil { onHover?(edges) }
+    }
     override func cursorUpdate(with event: NSEvent) { cursor.set() }
 
     override func mouseExited(with event: NSEvent) {
-        if start == nil { NSCursor.arrow.set() }
+        guard CardResizeDrag.current == nil else { return }
+        NSCursor.arrow.set()
+        onHover?(nil)
     }
 
     override func mouseDown(with event: NSEvent) {
-        start = NSEvent.mouseLocation
-        onEvent?(.began)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        // Screen coordinates: the panel moves under the pointer as it is
-        // resized, so positions inside the window would feed back.
-        let now = NSEvent.mouseLocation
-        onEvent?(.changed(edges, CGSize(width: now.x - start.x, height: now.y - start.y)))
-        cursor.set()
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard start != nil else { return }
-        start = nil
-        onEvent?(.ended)
-        NSCursor.arrow.set()
+        guard let onEvent else { return }
+        let onHover = onHover
+        onHover?(edges)
+        CardResizeDrag.begin(edges: edges, onEvent: onEvent) {
+            NSCursor.arrow.set()
+            onHover?(nil)
+        }
     }
 }

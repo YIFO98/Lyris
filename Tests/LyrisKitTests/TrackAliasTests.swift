@@ -114,6 +114,56 @@ final class ITunesAliasResolverTests: XCTestCase {
         XCTAssertEqual(client.requests.map(\.url.path), ["/search"])
     }
 
+    // MARK: Cover
+
+    func testFindsTheCoverOfALatinTitleInTheUSStore() async throws {
+        let search = """
+        {"resultCount":2,"results":[
+         {"kind":"song","trackId":1,"trackName":"CLASSIC","artistName":"Someone Else","collectionName":"X","trackTimeMillis":203000,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/Music/other/100x100bb.jpg"},
+         {"kind":"song","trackId":2,"trackName":"CLASSIC","artistName":"MUCC","collectionName":"CLASSIC - Single","trackTimeMillis":203400,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/cover.jpg/100x100bb.jpg"}
+        ]}
+        """
+        let client = AliasHTTPClient { _ in json(search) }
+        let track = Track(id: "music:1", title: "CLASSIC", artist: "MUCC", album: "CLASSIC - Single", duration: 203)
+        let url = try await resolver(client).artworkURL(for: track)
+        XCTAssertEqual(url?.absoluteString, "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/cover.jpg/600x600bb.jpg")
+        XCTAssertEqual(client.requests.map { query($0)["country"] }, ["us"])
+        XCTAssertEqual(query(client.requests[0])["term"], "CLASSIC MUCC")
+    }
+
+    func testTheCoverIsLookedForAtHomeFirstThenInTheUS() async throws {
+        let client = AliasHTTPClient { _ in json(#"{"resultCount":0,"results":[]}"#) }
+        let url = try await resolver(client).artworkURL(for: vampire)
+        XCTAssertNil(url)
+        XCTAssertEqual(client.requests.map { query($0)["country"] }, ["jp", "us"])
+    }
+
+    func testAnotherVersionOnTheSameAlbumStillGivesTheCover() {
+        let cover = URL(string: "https://is1-ssl.mzstatic.com/image/a/100x100bb.jpg")!
+        let songs = [
+            ITunesAliasResolver.Song(id: 1, title: "Nirvana (Live)", artist: "MUCC", album: "THE END OF THE WORLD", duration: 300, artwork: cover),
+            ITunesAliasResolver.Song(id: 2, title: "Nirvana", artist: "Another Band", album: "THE END OF THE WORLD", duration: 250, artwork: URL(string: "https://example.com/100x100bb.jpg")),
+        ]
+        let track = Track(id: "music:2", title: "Nirvana", artist: "MUCC", album: "The End of the World", duration: 250)
+        XCTAssertEqual(ITunesAliasResolver.cover(for: track, among: songs), cover)
+        // Neither the same recording nor the same album: no cover.
+        var single = track
+        single.album = "Nirvana - Single"
+        XCTAssertNil(ITunesAliasResolver.cover(for: single, among: songs))
+        single.album = ""
+        XCTAssertNil(ITunesAliasResolver.cover(for: single, among: songs))
+    }
+
+    func testCoverAddressAtAnotherSize() {
+        func sized(_ text: String) -> String {
+            ITunesAliasResolver.artworkURL(URL(string: text)!, side: 600).absoluteString
+        }
+        XCTAssertEqual(sized("https://a.mzstatic.com/x/y.jpg/100x100bb.jpg"), "https://a.mzstatic.com/x/y.jpg/600x600bb.jpg")
+        XCTAssertEqual(sized("https://a.mzstatic.com/x/y.png/60x60bb.png"), "https://a.mzstatic.com/x/y.png/600x600bb.png")
+        // An address in another shape is left alone.
+        XCTAssertEqual(sized("https://a.mzstatic.com/x/cover.jpg"), "https://a.mzstatic.com/x/cover.jpg")
+    }
+
     func testTheClosestLengthWinsAmongVersions() {
         let songs = [
             ITunesAliasResolver.Song(id: 1, title: "ヴァンパイア", artist: "MUCC", album: "", duration: 285.9),

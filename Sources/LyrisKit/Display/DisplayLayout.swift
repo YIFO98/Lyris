@@ -445,9 +445,10 @@ public enum FloatingLayout {
         if let display = displays.first(where: { $0.id == placement.displayID }),
            let index = DisplayMatcher.index(for: display, among: displays, in: same, id: \.displayID, name: \.displayName) {
             same.remove(at: index)
-        } else {
-            same.removeAll { $0.displayID == placement.displayID }
         }
+        // Every entry for this display goes, not only the first: a second
+        // one left behind would be read back as the saved place.
+        same.removeAll { $0.displayID == placement.displayID }
         same.append(placement)
         others.append(contentsOf: same)
         return others

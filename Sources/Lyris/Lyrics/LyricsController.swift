@@ -152,6 +152,17 @@ final class LyricsController {
         translation = .translated(tr("预览", "Preview"))
     }
 
+    /// "没有找到歌词", for rendering previews.
+    func showPreviewNotFound(for track: Track) {
+        task?.cancel()
+        translationTask?.cancel()
+        explanation = nil
+        self.track = track
+        original = nil
+        state = .notFound
+        translation = .idle
+    }
+
     // MARK: Translation
 
     /// Translates the current lyrics again, skipping the stored result.

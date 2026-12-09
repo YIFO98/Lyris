@@ -110,6 +110,50 @@ public struct ITunesAliasResolver: TrackAliasResolver {
         return nil
     }
 
+    // MARK: Cover
+
+    /// The song's cover in Apple's catalogue, for a song the Music app
+    /// plays without handing over a cover (songs from its online pages
+    /// often come that way). The song is looked for in its home storefront
+    /// and then in the US one; nil when neither has it.
+    public func artworkURL(for track: Track, side: Int = 600) async throws -> URL? {
+        guard !track.title.isEmpty else { return nil }
+        var storefronts = Self.storefronts(for: track)
+        if !storefronts.contains("us") { storefronts.append("us") }
+        for storefront in storefronts {
+            try Task.checkCancellation()
+            let songs = try await search(track, in: storefront)
+            if let cover = Self.cover(for: track, among: songs) {
+                return Self.artworkURL(cover, side: side)
+            }
+        }
+        return nil
+    }
+
+    /// The same recording's cover; failing that the cover of the same
+    /// album by the same artist, which is the same picture.
+    static func cover(for track: Track, among songs: [Song]) -> URL? {
+        if track.duration > 0, let cover = match(track, among: songs)?.artwork { return cover }
+        let album = TextNormalizer.comparisonKey(track.album)
+        guard !album.isEmpty else { return nil }
+        let artists = keys(track.artist, variants: TextNormalizer.artistVariants)
+        return songs.first { song in
+            song.artwork != nil
+                && TextNormalizer.comparisonKey(song.album) == album
+                && !artists.isDisjoint(with: keys(song.artist, variants: TextNormalizer.artistVariants))
+        }?.artwork
+    }
+
+    /// The API's 100-point cover address at another size: the size is the
+    /// start of the file name ("100x100bb.jpg").
+    static func artworkURL(_ url: URL, side: Int) -> URL {
+        let name = url.lastPathComponent
+        let size = name.prefix { ("0"..."9").contains($0) || $0 == "x" }
+        guard size.contains("x"), size.count >= 3 else { return url }
+        return url.deletingLastPathComponent()
+            .appendingPathComponent("\(side)x\(side)" + name.dropFirst(size.count))
+    }
+
     // MARK: Storefronts
 
     enum Script: Hashable {
@@ -156,20 +200,25 @@ public struct ITunesAliasResolver: TrackAliasResolver {
         var artist: String
         var album: String
         var duration: TimeInterval?
+        /// The cover as the API hands it out, 100 points a side.
+        var artwork: URL?
     }
 
     private func trackID(of track: Track, in storefront: String) async throws -> Int? {
+        Self.match(track, among: try await search(track, in: storefront))?.id
+    }
+
+    private func search(_ track: Track, in storefront: String) async throws -> [Song] {
         let term = [TextNormalizer.primaryTitle(track.title), TextNormalizer.primaryArtist(track.artist)]
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        let songs = try await songs(path: "search", query: [
+        return try await songs(path: "search", query: [
             ("term", term),
             ("country", storefront),
             ("media", "music"),
             ("entity", "song"),
             ("limit", "25"),
         ])
-        return Self.match(track, among: songs)?.id
     }
 
     private func lookUp(_ id: Int, in storefront: String) async throws -> Song? {
@@ -208,7 +257,8 @@ public struct ITunesAliasResolver: TrackAliasResolver {
                 title: title,
                 artist: item["artistName"] as? String ?? "",
                 album: item["collectionName"] as? String ?? "",
-                duration: milliseconds.map { $0 / 1000 }
+                duration: milliseconds.map { $0 / 1000 },
+                artwork: (item["artworkUrl100"] as? String).flatMap(URL.init(string:))
             )
         }
     }

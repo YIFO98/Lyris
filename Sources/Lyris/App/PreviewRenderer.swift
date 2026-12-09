@@ -557,6 +557,45 @@ enum PreviewRenderer {
             snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
 
+        // The edge or corner under the pointer lights up: the cursor
+        // cannot change while another app is in front.
+        let marks: [(String, CGSize, CardResizeEdges)] = [
+            ("card-edge-right", CardLayout.size, [.right]),
+            ("card-edge-top", CGSize(width: 376, height: 196), [.top]),
+            ("card-edge-corner", CGSize(width: 332, height: 344), [.bottom, .right]),
+        ]
+        for (name, size, edges) in marks {
+            let hover = HoverState()
+            hover.isHovering = true
+            hover.cardSize = size
+            hover.resizeEdges = edges
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+
+        // No lyrics found: each surface offers the search by hand.
+        if let track = model.player.track, let document = model.lyrics.document {
+            model.lyrics.showPreviewNotFound(for: track)
+            for (name, size) in [("card-notfound", CardLayout.size), ("card-notfound-cover", CGSize(width: 332, height: 344))] {
+                let hover = HoverState()
+                hover.cardSize = size
+                let view = CardView(model: model, hover: hover)
+                    .environment(\.switchOverlayStyle, { _ in })
+                    .frame(width: size.width, height: size.height)
+                    .background(wallpaper)
+                snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+            }
+            snapshot(
+                MenuBarView(model: model).background(Color(white: 0.16)).frame(maxHeight: .infinity, alignment: .top),
+                size: CGSize(width: 340, height: 480),
+                to: folder.appendingPathComponent("popup-notfound.png")
+            )
+            model.lyrics.showPreview(document, for: track)
+        }
+
         // The queue with the songs from before the playing one above the
         // next ones. On screen the list rests at the first next song and
         // these are a scroll up away; the snapshot may show them at the top.

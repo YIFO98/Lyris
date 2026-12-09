@@ -67,7 +67,9 @@ struct CardView: View {
         let form = CardGeometry.form(forContent: size)
         // A low strip is rounder at its ends than the corner radius allows.
         let radius = min(CardLayout.cornerRadius, size.height * 0.36)
-        return Group {
+        // One container whatever the form: the handles on top keep their
+        // identity while a drag takes the card from one form to the next.
+        return ZStack {
             switch form {
             case .strip: strip(size)
             case .compact: compact
@@ -89,15 +91,32 @@ struct CardView: View {
         .overlay(alignment: .bottomTrailing) {
             ResizeCornerMark()
                 .foregroundStyle(appearance.textStyle(artwork: artwork))
-                .opacity(hover.isHovering ? 0.42 : 0)
+                .opacity(hover.isHovering && hover.resizeEdges == nil ? 0.42 : 0)
                 .padding(4)
                 .allowsHitTesting(false)
         }
         .overlay {
+            // The edge that a drag would move lights up: Lyris is rarely
+            // the frontmost app, and only that one may change the cursor.
+            if let edges = hover.resizeEdges {
+                CardEdgeMark(edges: edges, radius: radius)
+                    .stroke(style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(appearance.textStyle(artwork: artwork))
+                    .opacity(0.9)
+                    .shadow(color: .black.opacity(0.35), radius: 1.5)
+                    .environment(\.colorScheme, scheme)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hover.resizeEdges)
+        .overlay {
             // Real AppKit views: an image renderer cannot draw them.
             if !rendersStatically, let onResize = hover.onResize {
-                CardResizeHandles(onEvent: onResize)
-                    .padding(-CardGeometry.margin)
+                CardResizeHandles(onEvent: onResize, onHover: { [hover] edges in
+                    if hover.resizeEdges != edges { hover.resizeEdges = edges }
+                })
+                .padding(-CardGeometry.margin)
             }
         }
     }
@@ -143,32 +162,40 @@ struct CardView: View {
     /// dedicated macOS Settings gear button. A narrow card drops the ones
     /// that the right-click menu also has. The volume bar is in the row
     /// of times below.
-    private var controls: some View {
+    ///
+    /// `like` is false where the song row with its own heart stays in
+    /// view beside the controls; one heart is enough. Where the controls
+    /// take that row's place, the heart is kept at every width.
+    private func controls(like: Bool) -> some View {
         ViewThatFits(in: .horizontal) {
-            controlRow(transport: AnyView(FullTransport(model: model, size: 10.5, spacing: 7)), extras: .all)
-            controlRow(transport: AnyView(FullTransport(model: model, size: 10.5, spacing: 7)), extras: .few)
-            controlRow(transport: AnyView(TransportControls(player: model.player, size: 10.5, spacing: 9).buttonStyle(.plain).labelStyle(.iconOnly)), extras: .few)
-            controlRow(transport: AnyView(TransportControls(player: model.player, size: 10.5, spacing: 9).buttonStyle(.plain).labelStyle(.iconOnly)), extras: .none)
+            controlRow(transport: AnyView(FullTransport(model: model, size: 10.5, spacing: 7)), extras: .all, like: like)
+            controlRow(transport: AnyView(FullTransport(model: model, size: 10.5, spacing: 7)), extras: .few, like: like)
+            controlRow(transport: AnyView(TransportControls(player: model.player, size: 10.5, spacing: 9).buttonStyle(.plain).labelStyle(.iconOnly)), extras: .few, like: like)
+            controlRow(transport: AnyView(TransportControls(player: model.player, size: 10.5, spacing: 9).buttonStyle(.plain).labelStyle(.iconOnly)), extras: .none, like: like)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private enum Extras { case all, few, none }
 
-    private func controlRow(transport: AnyView, extras: Extras) -> some View {
+    private func controlRow(transport: AnyView, extras: Extras, like: Bool) -> some View {
         HStack(spacing: 6) {
             transport
             Spacer(minLength: 4)
             if extras != .none {
-                extraButtons(extras)
+                extraButtons(extras, like: like)
+            } else if like {
+                LikeButton(model: model, size: 11)
             }
         }
     }
 
-    private func extraButtons(_ extras: Extras) -> some View {
+    private func extraButtons(_ extras: Extras, like: Bool) -> some View {
         HStack(spacing: 7.5) {
-            if extras == .all {
+            if like {
                 LikeButton(model: model, size: 11)
+            }
+            if extras == .all {
                 PlaylistMenu(model: model, size: 11)
             }
             QueueButton(isOn: Binding(get: { hover.showsQueue }, set: { hover.showsQueue = $0 }), size: 11)
@@ -254,7 +281,7 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 ZStack(alignment: .leading) {
                     if hover.isHovering {
-                        controls
+                        controls(like: true)
                             .transition(Self.swap)
                     } else {
                         caption
@@ -309,7 +336,7 @@ struct CardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
             .frame(maxHeight: .infinity)
-            controls
+            controls(like: false)
                 .frame(height: 18)
             seekBar(volumeWidth: 82)
         }
@@ -406,8 +433,9 @@ struct CardView: View {
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
                     ViewThatFits(in: .horizontal) {
-                        extraButtons(.all)
-                        extraButtons(.few)
+                        // The song row under the cover keeps the heart.
+                        extraButtons(.all, like: false)
+                        extraButtons(.few, like: false)
                     }
                 }
                 .frame(height: 18)
@@ -456,6 +484,45 @@ private struct ResizeCornerMark: View {
     }
 }
 
+/// The edge or corner of the card that a drag would move, drawn just
+/// inside the card's outline.
+struct CardEdgeMark: Shape {
+    let edges: CardResizeEdges
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let rect = rect.insetBy(dx: 1.25, dy: 1.25)
+        let radius = max(0, min(radius, rect.width / 2, rect.height / 2))
+        let left = edges.contains(.left), right = edges.contains(.right)
+        let top = edges.contains(.top), bottom = edges.contains(.bottom)
+        var path = Path()
+        if (left || right) && (top || bottom) {
+            // Around the corner, with a short run along both edges.
+            let x = left ? rect.minX : rect.maxX
+            let y = top ? rect.minY : rect.maxY
+            let dx: CGFloat = left ? 1 : -1
+            let dy: CGFloat = top ? 1 : -1
+            let run = min(radius + 16, rect.width / 2, rect.height / 2)
+            path.move(to: CGPoint(x: x + dx * run, y: y))
+            path.addArc(
+                tangent1End: CGPoint(x: x, y: y),
+                tangent2End: CGPoint(x: x, y: y + dy * run),
+                radius: min(radius, run)
+            )
+            path.addLine(to: CGPoint(x: x, y: y + dy * run))
+        } else if top || bottom {
+            let y = top ? rect.minY : rect.maxY
+            path.move(to: CGPoint(x: rect.minX + radius + 4, y: y))
+            path.addLine(to: CGPoint(x: rect.maxX - radius - 4, y: y))
+        } else if left || right {
+            let x = left ? rect.minX : rect.maxX
+            path.move(to: CGPoint(x: x, y: rect.minY + radius + 4))
+            path.addLine(to: CGPoint(x: x, y: rect.maxY - radius - 4))
+        }
+        return path
+    }
+}
+
 private struct CardLyricLines: View {
     let model: AppModel
     var primarySize: CGFloat = 15
@@ -478,7 +545,10 @@ private struct CardLyricLines: View {
                         .fixedSize(horizontal: false, vertical: true)
                     let translation = moment.current == nil ? "" : model.secondLine(moment)
                     let secondary = translation.isEmpty ? (fallbackSecondLine ?? "") : translation
-                    if showsSecondLine && !secondary.isEmpty {
+                    if showsSecondLine && moment.current == nil && model.lyrics.state == .notFound {
+                        ManualSearchHint(model: model, size: translationSize)
+                            .opacity(0.78)
+                    } else if showsSecondLine && !secondary.isEmpty {
                         // Clean, light system sans-serif for the translation so a
                         // heavy/display lyric font never turns the small card cluttered.
                         Text(secondary)

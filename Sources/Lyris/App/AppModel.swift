@@ -68,13 +68,19 @@ final class AppModel {
         self.preferences = preferences
         let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
         self.usage = usage
+        let userAgent = "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)"
         lyrics = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
-            userAgent: "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)",
+            userAgent: userAgent,
             preferences: preferences,
             usage: usage
         )
         spotify = SpotifyAccount(preferences: preferences)
+        let covers = ITunesAliasResolver(userAgent: userAgent)
+        player.artworkFallback = { track in
+            guard await MainActor.run(body: { preferences.findsMusicArtworkOnline }) else { return nil }
+            return try? await covers.artworkURL(for: track)
+        }
     }
 
     func start() {
@@ -471,6 +477,14 @@ final class AppModel {
             lyricsWindow = LyricsWindowController(model: self)
         }
         lyricsWindow?.show()
+    }
+
+    /// Opens the lyrics window with "手动搜索" already up, from wherever
+    /// a surface says no lyrics were found.
+    func searchLyricsByHand() {
+        guard player.track != nil else { return }
+        openLyricsWindow()
+        lyrics.showsManualSearch = true
     }
 
     /// Full-screen lyrics on `screen`; nil picks the display under the

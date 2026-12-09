@@ -74,6 +74,30 @@ extension View {
     }
 }
 
+// MARK: Manual search
+
+/// "手动搜索…": shown wherever a surface says no lyrics were found. Opens
+/// the lyrics window with the LRCLIB search already up.
+struct ManualSearchHint: View {
+    let model: AppModel
+    var size: CGFloat = 11.5
+
+    var body: some View {
+        Button {
+            model.searchLyricsByHand()
+        } label: {
+            Label(tr("手动搜索…", "Search by hand…"), systemImage: "magnifyingglass")
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: size, weight: .medium))
+                .lineLimit(1)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .noKeyboardFocus()
+        .help(tr("在 LRCLIB 里手动搜这首歌的歌词，挑一份用", "Search LRCLIB for this song by hand and pick the lyrics to use"))
+    }
+}
+
 // MARK: Like
 
 /// The heart: Liked Songs on Spotify (after signing in), favorite in

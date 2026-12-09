@@ -115,6 +115,19 @@ struct DesktopLyricsView: View {
                     .padding(.bottom, 2)
             }
             .background { grabArea(appearance) }
+            .overlay(alignment: .bottom) {
+                // No line plays, so the room under the status is free.
+                if hover.isHovering && moment.current == nil && model.lyrics.state == .notFound
+                    && !model.preferences.desktopLyricsLocked {
+                    ManualSearchHint(model: model, size: 12)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(.regularMaterial))
+                        .environment(\.colorScheme, controlColorScheme(for: appearance))
+                        .padding(.bottom, 6)
+                        .transition(.opacity)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if hover.isHovering {
                     controls(for: appearance)
