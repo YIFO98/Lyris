@@ -2,9 +2,11 @@ import AppKit
 import LyrisKit
 import SwiftUI
 
-/// The island at the top of the screen. It grows out of the camera
-/// housing; on a display without one, a black bar of menu-bar height
-/// stands in for it so the island looks the same on every screen.
+/// The island at the top of the screen. Under a camera housing it hangs
+/// from the top edge, flat against it, and grows out of the housing's
+/// black. On a display without one it is a capsule floating just below
+/// the edge. Neither flares outward where it meets the edge: on a light
+/// or translucent menu bar those flares read as two small sharp points.
 struct IslandView: View {
     let model: AppModel
     let state: IslandState
@@ -13,16 +15,8 @@ struct IslandView: View {
     private var metrics: IslandMetrics { model.preferences.islandSize.metrics }
     private var notchHeight: CGFloat { display.map { IslandLayout.notchSize(on: $0).height } ?? 0 }
 
-    private var usesNotchBlend: Bool {
-        switch model.preferences.islandNotchMode {
-        case .automatic:
-            return display?.notch != nil
-        case .notched:
-            return true
-        case .notchless:
-            return false
-        }
-    }
+    private var usesNotchBlend: Bool { model.preferences.islandBlendsIntoHousing(on: display) }
+    private var floats: Bool { model.preferences.islandFloats(on: display) }
 
     var body: some View {
         let metrics = metrics
@@ -30,12 +24,22 @@ struct IslandView: View {
         let compact = display.map { IslandLayout.compactSize(on: $0, metrics: metrics, lyricWidth: lyricWidth) } ?? .zero
         let expanded = display.map { IslandLayout.expandedSize(on: $0, metrics: metrics, showsQueue: state.showsQueue) } ?? .zero
         let size = state.isExpanded ? expanded : compact
-        let ear: CGFloat = state.isExpanded ? IslandLayout.expandedEarRadius : IslandLayout.compactEarRadius
-        let bottomRadius: CGFloat = state.isExpanded ? 28 : 16
+        let floats = floats
+        let bottomRadius: CGFloat = state.isExpanded
+            ? IslandLayout.expandedCornerRadius
+            : (floats ? IslandLayout.floatingCompactCornerRadius : IslandLayout.hangingCompactCornerRadius)
+        let topRadius: CGFloat = floats ? bottomRadius : 0
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: topRadius,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: topRadius,
+            style: .continuous
+        )
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                islandBackdropView(ear: ear, bottomRadius: bottomRadius, size: size)
+                islandBackdropView(shape: shape, floats: floats, size: size)
                     // The panel is sized for this shadow (IslandLayout.shadowMargin):
                     // a larger one is cut off by the panel's edge in a straight line.
                     .shadow(
@@ -53,9 +57,10 @@ struct IslandView: View {
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .top)
-                .clipped()
+                .clipShape(shape)
             }
-            .frame(width: size.width + ear * 2, height: size.height)
+            .frame(width: size.width, height: size.height)
+            .padding(.top, floats ? IslandLayout.floatingGap : 0)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -68,18 +73,17 @@ struct IslandView: View {
     }
 
     @ViewBuilder
-    private func islandBackdropView(ear: CGFloat, bottomRadius: CGFloat, size: CGSize) -> some View {
-        let shape = IslandShape(earRadius: ear, bottomRadius: bottomRadius)
+    private func islandBackdropView(shape: UnevenRoundedRectangle, floats: Bool, size: CGSize) -> some View {
         let style = model.preferences.islandBackdrop
         if style == .black {
             shape.fill(Color.black)
+                // Floating, it has an edge all the way round to tell from
+                // a dark wallpaper.
+                .overlay { shape.strokeBorder(.white.opacity(floats ? 0.12 : 0), lineWidth: 0.8) }
         } else {
             let blend = usesNotchBlend
             let capEnd = max(0.16, min(0.78, notchHeight / max(size.height, 1)))
             let fadeEnd = min(0.98, capEnd + (state.isExpanded ? 0.24 : 0.30))
-            // The rim starts below the ears: drawn on them it outlines two
-            // sharp points at the top corners.
-            let earEnd = min(capEnd, ear * 1.6 / max(size.height, 1))
             ZStack {
                 Group {
                     switch style {
@@ -114,12 +118,13 @@ struct IslandView: View {
                     .clipShape(shape)
                 }
 
-                // Subtle bottom-contour ambient rim highlight.
+                // A quiet rim. Floating, it runs all the way round, faint
+                // white at the top; hanging, nothing is drawn along the
+                // screen's edge and it only appears further down.
                 shape.stroke(
                     LinearGradient(
                         stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: blend ? .clear : .white.opacity(0.18), location: earEnd),
+                            .init(color: floats ? .white.opacity(0.18) : .clear, location: 0),
                             .init(color: blend ? .clear : .white.opacity(0.12), location: capEnd),
                             .init(color: (model.artworkColor ?? .white).opacity(0.34), location: 1),
                         ],
@@ -135,12 +140,9 @@ struct IslandView: View {
 
     // MARK: Compact
 
-    /// On a display with no camera housing the middle of the top bar is
-    /// free, so the song is named there. Under a real housing nothing can
-    /// be shown, whatever look is chosen.
-    private var namesSongInTopBar: Bool {
-        display != nil && display?.notch == nil && !usesNotchBlend
-    }
+    /// A floating island has no camera housing in the middle of its top
+    /// row, so the song is named there.
+    private var namesSongInTopBar: Bool { floats }
 
     private var songName: String {
         guard let track = model.player.track else { return "" }
@@ -168,6 +170,8 @@ struct IslandView: View {
                 EqualizerBars(isPlaying: model.player.isPlaying, color: model.artworkColor ?? .white)
                     .frame(width: wing)
             }
+            // Clear of a floating island's rounded top corners.
+            .padding(.horizontal, floats ? 4 : 0)
             .frame(height: notchHeight)
             CompactLyricLines(model: model, metrics: metrics, state: state)
                 .padding(.horizontal, 16)

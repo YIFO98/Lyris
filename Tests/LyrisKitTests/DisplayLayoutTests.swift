@@ -198,6 +198,26 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertEqual(compact.midX, external.frame.midX)
     }
 
+    func testIslandFloatsBelowTheTopEdgeWithoutACameraHousing() {
+        // No housing to grow out of: a capsule with a gap above it.
+        XCTAssertTrue(IslandLayout.floats(on: external, blendsIntoHousing: false))
+        // Under a housing it always hangs from the edge; so does one asked
+        // to look as if there were a housing.
+        XCTAssertFalse(IslandLayout.floats(on: builtIn, blendsIntoHousing: true))
+        XCTAssertFalse(IslandLayout.floats(on: builtIn, blendsIntoHousing: false))
+        XCTAssertFalse(IslandLayout.floats(on: external, blendsIntoHousing: true))
+
+        for expanded in [false, true] {
+            let hanging = IslandLayout.islandRect(on: external, metrics: .standard, expanded: expanded)
+            let floating = IslandLayout.islandRect(on: external, metrics: .standard, expanded: expanded, floating: true)
+            // Same size, moved down by the gap: hover and clicks follow it.
+            XCTAssertEqual(floating.size, hanging.size)
+            XCTAssertEqual(floating.maxY, external.frame.maxY - IslandLayout.floatingGap)
+            XCTAssertEqual(floating.midX, external.frame.midX)
+            XCTAssertTrue(IslandLayout.panelFrame(on: external, metrics: .standard).contains(floating))
+        }
+    }
+
     func testIslandOnDisplayWithoutMenuBarUsesFallbackHeight() {
         var secondary = external
         secondary.visibleFrame = CGRect(x: 0, y: 70, width: 2560, height: 1370)
@@ -285,10 +305,13 @@ final class DisplayLayoutTests: XCTestCase {
         for metrics in [IslandMetrics.standard, .large] {
             let panel = IslandLayout.panelFrame(on: builtIn, metrics: metrics)
             let island = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: true, showsQueue: true)
-            let drawn = island.insetBy(dx: -IslandLayout.expandedEarRadius, dy: 0)
-            XCTAssertGreaterThanOrEqual(drawn.minX - panel.minX, reach)
-            XCTAssertGreaterThanOrEqual(panel.maxX - drawn.maxX, reach)
+            XCTAssertGreaterThanOrEqual(island.minX - panel.minX, reach)
+            XCTAssertGreaterThanOrEqual(panel.maxX - island.maxX, reach)
             XCTAssertGreaterThanOrEqual(island.minY - panel.minY, reach + IslandLayout.shadowDrop)
+            // A floating island sits lower and still has all of its shadow.
+            let floating = IslandLayout.islandRect(on: external, metrics: metrics, expanded: true, showsQueue: true, floating: true)
+            let externalPanel = IslandLayout.panelFrame(on: external, metrics: metrics)
+            XCTAssertGreaterThanOrEqual(floating.minY - externalPanel.minY, reach + IslandLayout.shadowDrop)
             // The widest compact island fits too.
             let wide = IslandLayout.islandRect(on: builtIn, metrics: metrics, expanded: false, lyricWidth: 2000)
             XCTAssertTrue(panel.contains(wide))

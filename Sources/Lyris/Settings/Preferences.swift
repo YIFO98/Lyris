@@ -188,8 +188,28 @@ enum IslandNotchMode: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .automatic: tr("自动（按屏幕刘海）", "Automatic (by the display’s notch)")
         case .notched: tr("有刘海（黑顶溶彩）", "Notch (black top fading into color)")
-        case .notchless: tr("无刘海（整块铺满）", "No notch (filled edge to edge)")
+        case .notchless: tr("无刘海（悬浮胶囊）", "No notch (floating capsule)")
         }
+    }
+}
+
+extension Preferences {
+    /// Whether the island's top is the black of a camera housing that it
+    /// grows out of. The pure black skin has no such choice: it follows
+    /// the display.
+    func islandBlendsIntoHousing(on display: DisplayDescriptor?) -> Bool {
+        if islandBackdrop == .black { return display?.notch != nil }
+        switch islandNotchMode {
+        case .automatic: return display?.notch != nil
+        case .notched: return true
+        case .notchless: return false
+        }
+    }
+
+    /// Whether the island is a capsule floating below the top edge.
+    func islandFloats(on display: DisplayDescriptor?) -> Bool {
+        guard let display else { return false }
+        return IslandLayout.floats(on: display, blendsIntoHousing: islandBlendsIntoHousing(on: display))
     }
 }
 

@@ -345,7 +345,8 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             metrics: metrics,
             expanded: island.isExpanded,
             showsQueue: island.showsQueue,
-            lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil
+            lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil,
+            floating: model.preferences.islandFloats(on: display)
         )
             .insetBy(dx: -4, dy: -4)
         // A file or a tab dragged past the island must not open it or land

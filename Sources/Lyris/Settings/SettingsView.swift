@@ -733,7 +733,7 @@ private struct DisplaySettings: View {
             } footer: {
                 SettingsNote(
                     tr("支持随封面渐变，并按屏幕是否有物理刘海自动衔接黑色摄像头区域。", "Follows the cover gradient and blends into the black camera area when the display has a physical notch."),
-                    details: tr("选「自动」时：有刘海的 MacBook 内建屏顶部保持纯黑，与中央硬件黑块融为一体并向下溶入封面色彩；无刘海的外接显示器则整块铺满渐变。也可手动切换「有刘海 / 无刘海」效果。", "With Automatic: on a MacBook’s built-in display with a notch, the top stays pure black, merging with the hardware cutout and fading down into the cover colors; on an external display without a notch, the gradient fills the whole shape. You can also choose the notch or no-notch look by hand.")
+                    details: tr("选「自动」时：有刘海的 MacBook 内建屏顶部保持纯黑，与中央硬件黑块融为一体并向下溶入封面色彩；无刘海的外接显示器则是一枚悬在屏幕上沿下方的圆角胶囊，整块铺满渐变。也可手动切换「有刘海 / 无刘海」效果。", "With Automatic: on a MacBook’s built-in display with a notch, the top stays pure black, merging with the hardware cutout and fading down into the cover colors; on an external display without a notch, the island is a rounded capsule floating just below the top edge, filled with the gradient. You can also choose the notch or no-notch look by hand.")
                 )
             }
 
