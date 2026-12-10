@@ -95,5 +95,5 @@ jobs:
       - name: Accessibility walk
         timeout-minutes: 15
         env:
-          AX_SCENARIOS: sheet sheet+late probe+plain probe+field probe+progress probe+unavailable probe+lazy probe+results probe+empty flat+field flat+unavailable flat+lazy flat+results flat+empty
+          AX_SCENARIOS: sheet probe+real sheet+plainsheet sheet+noleft sheet+noright sheet+noleft+noright sheet+nofocus sheet+nodark sheet+nobackdrop sheet+constant sheet+inner sheet+nosizing sheet+nofullsize sheet+noleft+noright+nofocus+nodark+nobackdrop+nosizing+nofullsize+plainsheet
         run: scripts/ax-check.sh

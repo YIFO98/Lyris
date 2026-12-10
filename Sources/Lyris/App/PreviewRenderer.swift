@@ -880,7 +880,8 @@ enum PreviewRenderer {
         }
         // Probes for the search sheet: one piece of it at a time, in a
         // sheet ("probe") or straight in a window ("flat").
-        let probeNames = ["plain", "field", "progress", "unavailable", "lazy", "results", "empty"]
+        LyricsWindowProbe.parts = parts
+        let probeNames = ["plain", "field", "progress", "unavailable", "lazy", "results", "empty", "real"]
         if let name = probeNames.first(where: parts.contains), parts.contains("probe") || parts.contains("flat") {
             let content = AccessibilityProbe(name: name, model: model)
             let size = CGSize(width: 600, height: 520)
@@ -970,6 +971,8 @@ enum PreviewRenderer {
                 ])
             case "empty":
                 ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: [])
+            case "real":
+                ManualLyricsSearchView(model: model)
             default:
                 Text("plain").frame(width: 540, height: 460)
             }
