@@ -254,7 +254,7 @@ extension OverlayStyle: Identifiable {
 
     var detail: String {
         switch self {
-        case .island: tr("挂在屏幕顶部正中，悬停或点击展开；有刘海自动黑顶溶彩，无刘海整块渐变", "Sits at the top center of the screen and expands on hover or click; black top with a notch, full gradient without one")
+        case .island: tr("挂在屏幕顶部正中，悬停或点击展开；顶部纯黑，往下溶进皮肤的色彩", "Sits at the top center of the screen and expands on hover or click; black at the top, melting into the skin’s colors below")
         case .card: tr("角落里的小卡片，封面、歌词和翻译都在，可以拖动", "A small card in a corner with the cover, lyrics and translation; drag it anywhere")
         case .desktopLyrics: tr("大号歌词条，玻璃、透明度、字号都能调", "A large lyrics bar; glass, opacity and font size are all adjustable")
         case .hidden: tr("这块屏幕不显示", "Nothing on this display")
