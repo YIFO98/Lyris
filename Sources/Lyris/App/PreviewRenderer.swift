@@ -880,14 +880,16 @@ enum PreviewRenderer {
         }
         // Probes for the search sheet: one piece of it at a time, in a
         // sheet ("probe") or straight in a window ("flat").
-        LyricsWindowProbe.parts = parts
-        let probeNames = ["plain", "field", "progress", "unavailable", "lazy", "results", "empty", "real"]
-        if let name = probeNames.first(where: parts.contains), parts.contains("probe") || parts.contains("flat") {
+        let probeNames = ["plain", "field", "progress", "unavailable", "lazy", "results", "empty", "real", "flip"]
+        let probeHosts = ["probe", "wsheet", "flat"]
+        if let name = probeNames.first(where: parts.contains), let probeHost = probeHosts.first(where: parts.contains) {
             let content = AccessibilityProbe(name: name, model: model)
             let size = CGSize(width: 600, height: 520)
-            let root = parts.contains("probe")
-                ? AnyView(Color.gray.sheet(isPresented: .constant(true)) { content })
-                : AnyView(content)
+            let root: AnyView = switch probeHost {
+            case "probe": AnyView(Color.gray.sheet(isPresented: .constant(true)) { content })
+            case "wsheet": AnyView(Color.gray.background { WindowSheet(isPresented: true, onDismiss: {}) { content } })
+            default: AnyView(content)
+            }
             let hosting = NSHostingView(rootView: root)
             hosting.frame = CGRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -915,6 +917,23 @@ enum PreviewRenderer {
             model.openSettings()
         }
         say("AX-HOLD ready scenario=\(scenario) windows=\(NSApp.windows.filter(\.isVisible).count)")
+        if wants("sheet"), let folder = environment["LYRIS_RENDER_PREVIEWS"],
+           let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "lyris.lyrics" }),
+           let screen = NSScreen.screens.first {
+            // What the sheet looks like over the lyrics window.
+            RunLoop.current.run(until: Date().addingTimeInterval(3))
+            let frame = window.frame
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = [
+                "-x", "-R",
+                "\(Int(frame.minX - screen.frame.minX)),\(Int(screen.frame.maxY - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))",
+                URL(fileURLWithPath: folder).appendingPathComponent("ax-search-sheet.png").path,
+            ]
+            try? process.run()
+            process.waitUntilExit()
+            say("AX-HOLD captured status=\(process.terminationStatus) sheets=\(window.sheets.count)")
+        }
 
         let started = Date()
         let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
@@ -973,8 +992,31 @@ enum PreviewRenderer {
                 ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: [])
             case "real":
                 ManualLyricsSearchView(model: model)
+            case "flip":
+                AccessibilityFlipProbe()
             default:
                 Text("plain").frame(width: 540, height: 460)
+            }
+        }
+    }
+
+    /// A branch that swaps two seconds after it shows, like a search that
+    /// comes back.
+    private struct AccessibilityFlipProbe: View {
+        @State private var isDone = false
+
+        var body: some View {
+            VStack {
+                if isDone {
+                    Text("Done")
+                } else {
+                    Text("Working")
+                }
+            }
+            .frame(width: 540, height: 460)
+            .task {
+                try? await Task.sleep(for: .seconds(2))
+                isDone = true
             }
         }
     }

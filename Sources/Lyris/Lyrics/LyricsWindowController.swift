@@ -25,14 +25,7 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
         window.collectionBehavior = [.fullScreenPrimary]
 
         let hostingView = NSHostingView(rootView: LyricsWindowView(model: model))
-        if !LyricsWindowProbe.has("nosizing") {
-            hostingView.sizingOptions = [.minSize]
-        }
-        if LyricsWindowProbe.has("nofullsize") {
-            window.styleMask.remove(.fullSizeContentView)
-            window.titlebarAppearsTransparent = false
-            window.isMovableByWindowBackground = false
-        }
+        hostingView.sizingOptions = [.minSize]
         window.contentView = hostingView
 
         super.init(window: window)
@@ -97,76 +90,37 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
 
 // MARK: - Window content
 
-/// TEMPORARY: switches for finding which part of the window makes the
-/// accessibility tree cycle on macOS 27 when the search sheet is up.
-@MainActor
-enum LyricsWindowProbe {
-    static var parts: Set<String> = []
-    static func has(_ name: String) -> Bool { parts.contains(name) }
-}
-
-private extension View {
-    @MainActor @ViewBuilder
-    func unlessProbe<V: View>(_ name: String, @ViewBuilder _ transform: (Self) -> V) -> some View {
-        if LyricsWindowProbe.has(name) { self } else { transform(self) }
-    }
-}
-
 struct LyricsWindowView: View {
     let model: AppModel
 
     var body: some View {
         HStack(spacing: 0) {
-            if LyricsWindowProbe.has("noleft") {
-                Color.clear.frame(width: 340)
-            } else {
-                NowPlayingColumn(model: model)
-                    .frame(width: 300)
-                    .padding(.leading, 28)
-                    .padding(.trailing, 12)
-            }
-            if LyricsWindowProbe.has("noright") {
-                Color.clear
-            } else {
-                LyricsColumn(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            NowPlayingColumn(model: model)
+                .frame(width: 300)
+                .padding(.leading, 28)
+                .padding(.trailing, 12)
+            LyricsColumn(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.top, 8)
         .padding(.bottom, 24)
         .frame(minWidth: 680, minHeight: 460)
         .background {
-            if LyricsWindowProbe.has("inner") {
-                Color.clear.sheet(isPresented: searchBinding) { sheetContent }
-            }
+            ArtworkBackdrop(artwork: model.player.artwork)
+                .ignoresSafeArea()
         }
-        .unlessProbe("nobackdrop") { view in
-            view.background {
-                ArtworkBackdrop(artwork: model.player.artwork)
-                    .ignoresSafeArea()
-            }
-        }
-        .unlessProbe("nodark") { $0.environment(\.colorScheme, .dark) }
+        .environment(\.colorScheme, .dark)
         // The window is driven by the mouse; a focus ring on the first
         // button only looked like a stuck selection.
-        .unlessProbe("nofocus") { $0.focusEffectDisabled() }
-        .unlessProbe("inner") { $0.sheet(isPresented: searchBinding) { sheetContent } }
-    }
-
-    private var searchBinding: Binding<Bool> {
-        if LyricsWindowProbe.has("constant") { return .constant(true) }
-        return Binding(
-            get: { model.lyrics.showsManualSearch },
-            set: { model.lyrics.showsManualSearch = $0 }
-        )
-    }
-
-    @ViewBuilder
-    private var sheetContent: some View {
-        if LyricsWindowProbe.has("plainsheet") {
-            Text("plain").frame(width: 540, height: 460)
-        } else {
-            ManualLyricsSearchView(model: model)
+        .focusEffectDisabled()
+        // Not SwiftUI's `.sheet`: see `WindowSheet`.
+        .background {
+            WindowSheet(
+                isPresented: model.lyrics.showsManualSearch,
+                onDismiss: { model.lyrics.showsManualSearch = false }
+            ) {
+                ManualLyricsSearchView(model: model)
+            }
         }
     }
 }

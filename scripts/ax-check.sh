@@ -47,6 +47,15 @@ for scenario in ${AX_SCENARIOS:-all}; do
   wait "$app" 2>/dev/null || true
 done
 
+for file in "$OUT"/previews/ax-*.png; do
+  [ -f "$file" ] || continue
+  name="$(basename "$file" .png)"
+  sips -s format jpeg -s formatOptions 75 "$file" --out "$OUT/$name.jpg" >/dev/null 2>&1 || continue
+  echo "PREVIEW-BEGIN $name"
+  base64 -i "$OUT/$name.jpg"
+  echo "PREVIEW-END $name"
+done
+
 if [ -n "$failed" ]; then
   echo "AX-CHECK FAILED:$failed"
   exit 1
