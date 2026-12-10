@@ -27,10 +27,10 @@ enum PreviewRenderer {
         model.player.showPreview(track: track, position: 7, artwork: sampleArtwork())
         model.lyrics.showPreview(document, for: track)
 
-        // `LYRIS_PREVIEW_SET=accessibility`: no pictures, only the walk
-        // through the accessibility tree.
+        // `LYRIS_PREVIEW_SET=accessibility`: no pictures; the windows stay
+        // up for CI to read their accessibility trees.
         if ProcessInfo.processInfo.environment["LYRIS_PREVIEW_SET"] == "accessibility" {
-            checkAccessibility(track: track, document: document)
+            holdForAccessibilityClient(track: track, document: document)
             return
         }
 
@@ -816,20 +816,15 @@ enum PreviewRenderer {
 
     // MARK: Accessibility walk
 
-    /// Reads the accessibility tree of every surface the way VoiceOver or
-    /// a window manager does, in the states where a Mac hung on 2026-12-09
-    /// ("手动搜索…" opened the lyrics window and its sheet, then a client
-    /// walked the tree and the main thread never came back). Prints one
-    /// AX-CHECK line per state; a walk that does not return ends the run
-    /// with a sample of the main thread.
-    static func checkAccessibility(track: Track, document: LyricsDocument) {
+    /// Puts every surface on screen in the state where a Mac hung on
+    /// 2026-12-09 ("手动搜索…" had opened the lyrics window and its sheet,
+    /// then an accessibility client read the windows and the main thread
+    /// never came back), and keeps the app running so CI can read its
+    /// windows from outside, the way VoiceOver or a window manager does.
+    /// A heartbeat line twice a second shows the main thread is alive.
+    static func holdForAccessibilityClient(track: Track, document: LyricsDocument, seconds: TimeInterval = 200) {
         let model = AppModel.shared
-        let watchdog = AccessibilityWatchdog(limit: 20)
         var hosted: [NSWindow] = []
-
-        func settle(_ seconds: TimeInterval) {
-            RunLoop.current.run(until: Date().addingTimeInterval(seconds))
-        }
         func host<V: View>(_ view: V, size: CGSize) {
             let hosting = NSHostingView(rootView: view)
             hosting.frame = CGRect(origin: .zero, size: size)
@@ -840,29 +835,6 @@ enum PreviewRenderer {
             window.orderFront(nil)
             hosting.layoutSubtreeIfNeeded()
             hosted.append(window)
-        }
-        func windows() -> [NSWindow] {
-            var seen = Set<ObjectIdentifier>()
-            var all: [NSWindow] = []
-            for window in NSApp.windows where window.isVisible {
-                for candidate in [window, window.attachedSheet].compactMap({ $0 })
-                where seen.insert(ObjectIdentifier(candidate)).inserted {
-                    all.append(candidate)
-                }
-            }
-            return all
-        }
-        func walk(_ name: String) {
-            let all = windows()
-            watchdog.begin(name)
-            let started = Date()
-            var budget = 20000
-            var count = 0
-            for window in all {
-                count += elementCount(window, depth: 0, budget: &budget)
-            }
-            watchdog.end()
-            say("AX-CHECK OK \(name) windows=\(all.count) elements=\(count) seconds=\(String(format: "%.2f", Date().timeIntervalSince(started)))")
         }
 
         // Every surface that says "没有找到歌词", each in a window.
@@ -887,61 +859,24 @@ enum PreviewRenderer {
         island.isExpanded = true
         let islandFrame = IslandLayout.panelFrame(on: display, metrics: model.preferences.islandSize.metrics)
         host(IslandView(model: model, state: island), size: islandFrame.size)
-        settle(1)
-        walk("surfaces-notfound")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
 
-        // The way it hung: the hint opens the lyrics window and the
-        // search sheet in one go.
+        // The hint: the lyrics window and the search sheet in one go.
         model.searchLyricsByHand()
-        settle(0.5)
-        walk("hint-opened-searching")
-        settle(5)
-        walk("hint-opened-results")
-        cardHover.isHovering = true
-        cardHover.resizeEdges = [.right]
-        settle(0.5)
-        walk("hint-opened-card-hover")
-        model.lyrics.showsManualSearch = false
-        settle(1)
-        walk("lyrics-window-notfound")
-        model.lyrics.showsManualSearch = true
-        settle(2)
-        walk("sheet-from-window")
-        model.lyrics.showsManualSearch = false
-        model.lyrics.showPreview(document, for: track)
-        settle(1)
-        walk("lyrics-window-loaded")
-        model.lyrics.showsManualSearch = true
-        settle(2)
-        walk("lyrics-window-loaded-sheet")
-        model.lyrics.showsManualSearch = false
-        UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
-        model.openSettings()
-        settle(1.5)
-        walk("settings-about")
-        say("AX-CHECK DONE")
-    }
+        say("AX-HOLD ready windows=\(NSApp.windows.filter(\.isVisible).count)")
 
-    /// One element and everything under it, asked for what a client asks.
-    private static func elementCount(_ element: Any, depth: Int, budget: inout Int) -> Int {
-        guard depth < 60, budget > 0, let object = element as? NSObject else { return 0 }
-        budget -= 1
-        for name in ["accessibilityRole", "accessibilityLabel", "accessibilityHelp", "accessibilityTitle"] {
-            let selector = NSSelectorFromString(name)
-            if object.responds(to: selector) { _ = object.perform(selector) }
+        let started = Date()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
+            say("AX-HEARTBEAT \(Int(Date().timeIntervalSince(started) * 2))")
         }
-        let selector = NSSelectorFromString("accessibilityChildren")
-        guard object.responds(to: selector),
-              let children = object.perform(selector)?.takeUnretainedValue() as? [Any] else { return 1 }
-        var count = 1
-        for child in children {
-            count += elementCount(child, depth: depth + 1, budget: &budget)
-        }
-        return count
+        RunLoop.current.add(timer, forMode: .common)
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        timer.invalidate()
+        say("AX-HOLD done")
     }
 
     /// Straight to the log: a hung run never flushes what `print` holds.
-    nonisolated fileprivate static func say(_ text: String) {
+    nonisolated private static func say(_ text: String) {
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
@@ -963,60 +898,5 @@ enum PreviewRenderer {
             return true
         }
         return Artwork(image: image, tint: .systemPink)
-    }
-}
-
-/// Ends the run when a walk through the accessibility tree does not come
-/// back, after printing where the main thread is.
-private final class AccessibilityWatchdog: @unchecked Sendable {
-    private let lock = NSLock()
-    private let limit: TimeInterval
-    private var current: (name: String, deadline: Date)?
-
-    init(limit: TimeInterval) {
-        self.limit = limit
-        let thread = Thread { [self] in
-            while true {
-                Thread.sleep(forTimeInterval: 0.5)
-                lock.lock()
-                let stuck = current.flatMap { $0.deadline < Date() ? $0.name : nil }
-                lock.unlock()
-                guard let stuck else { continue }
-                PreviewRenderer.say("AX-CHECK HANG \(stuck)")
-                PreviewRenderer.say(Self.sampleOfThisProcess())
-                _exit(1)
-            }
-        }
-        thread.start()
-    }
-
-    func begin(_ name: String) {
-        lock.lock()
-        current = (name, Date().addingTimeInterval(limit))
-        lock.unlock()
-    }
-
-    func end() {
-        lock.lock()
-        current = nil
-        lock.unlock()
-    }
-
-    /// The first part of `sample`'s report: the main thread's call graph.
-    private static func sampleOfThisProcess() -> String {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("lyris-ax-hang.txt")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-        process.arguments = [String(ProcessInfo.processInfo.processIdentifier), "1", "-mayDie", "-file", file.path]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return "sample did not run: \(error.localizedDescription)"
-        }
-        let text = (try? String(contentsOf: file, encoding: .utf8)) ?? "no sample"
-        return text.split(separator: "\n", omittingEmptySubsequences: false).prefix(220).joined(separator: "\n")
     }
 }

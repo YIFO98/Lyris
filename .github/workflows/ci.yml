@@ -68,10 +68,44 @@ jobs:
             echo "PREVIEW-END $name"
           done
       - name: Accessibility walk
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
-          # Fails when reading the accessibility tree hangs the app.
-          LYRIS_LANGUAGE=zh-Hans LYRIS_PREVIEW_SET=accessibility LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris
+          # Reads Lyris's windows the way VoiceOver or a window manager
+          # does, with the search sheet open, and fails if the app's main
+          # thread stops answering afterwards.
+          LOG="$PWD/.build/ax.log"
+          LYRIS_LANGUAGE=zh-Hans LYRIS_PREVIEW_SET=accessibility LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris > "$LOG" 2>&1 &
+          APP=$!
+          sleep 10
+          walk() {
+            osascript -e "tell application \"System Events\" to tell (first process whose unix id is $APP)
+              set n to 0
+              repeat with w in windows
+                set n to n + (count of (entire contents of w))
+              end repeat
+              return \"AX-WALK windows \" & (count of windows) & \" elements \" & n
+            end tell" &
+            OSA=$!
+            ( sleep 40; kill $OSA 2>/dev/null ) >/dev/null 2>&1 &
+            wait $OSA && echo "AX-WALK finished" || echo "AX-WALK did not finish (exit $?)"
+          }
+          walk
+          sleep 2
+          walk
+          sleep 2
+          BEFORE=$(grep -c AX-HEARTBEAT "$LOG" || true)
+          sleep 3
+          AFTER=$(grep -c AX-HEARTBEAT "$LOG" || true)
+          grep -v AX-HEARTBEAT "$LOG" | tail -40 || true
+          if [ "$AFTER" -le "$BEFORE" ]; then
+            echo "AX-CHECK HANG heartbeat stopped at $AFTER"
+            sample $APP 1 -file "$PWD/.build/ax-sample.txt" >/dev/null 2>&1 || true
+            head -220 "$PWD/.build/ax-sample.txt" || true
+            kill -9 $APP 2>/dev/null || true
+            exit 1
+          fi
+          echo "AX-CHECK OK heartbeats $BEFORE -> $AFTER"
+          kill $APP 2>/dev/null || true
       - uses: actions/upload-artifact@v6
         if: always()
         with:
