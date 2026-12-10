@@ -354,7 +354,7 @@ private struct MenuLyricPreview: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         if model.lyrics.state == .notFound {
-                            ManualSearchHint(model: model, size: 12)
+                            ManualSearchHint(model: model, size: 12, closesItsWindow: true)
                                 .foregroundStyle(.white.opacity(0.9))
                         }
                     }

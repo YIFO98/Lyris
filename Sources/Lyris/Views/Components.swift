@@ -81,10 +81,15 @@ extension View {
 struct ManualSearchHint: View {
     let model: AppModel
     var size: CGFloat = 11.5
+    /// In the menu-bar window: the window closes as the search opens.
+    var closesItsWindow = false
 
     var body: some View {
         Button {
+            // The menu-bar window is the key one while it is clicked in.
+            let popup = closesItsWindow ? NSApp.keyWindow : nil
             model.searchLyricsByHand()
+            if let popup, !popup.styleMask.contains(.titled) { popup.close() }
         } label: {
             Label(tr("手动搜索…", "Search by hand…"), systemImage: "magnifyingglass")
                 .labelStyle(.titleAndIcon)

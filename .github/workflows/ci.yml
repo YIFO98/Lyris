@@ -67,6 +67,11 @@ jobs:
             base64 -i ".build/preview-jpeg/$name.jpg"
             echo "PREVIEW-END $name"
           done
+      - name: Accessibility walk
+        timeout-minutes: 2
+        run: |
+          # Fails when reading the accessibility tree hangs the app.
+          LYRIS_LANGUAGE=zh-Hans LYRIS_PREVIEW_SET=accessibility LYRIS_RENDER_PREVIEWS="$PWD/.build/previews" .build/Lyris.app/Contents/MacOS/Lyris
       - uses: actions/upload-artifact@v6
         if: always()
         with:

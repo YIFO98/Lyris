@@ -2114,8 +2114,19 @@ private struct TranslationDownloadButton: View {
 
 private struct AboutSettings: View {
     var body: some View {
+        // Centered while there is room; in a window dragged lower than
+        // the page it scrolls instead of pushing into the title bar.
+        GeometryReader { proxy in
+            ScrollView(.vertical) {
+                page
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var page: some View {
         VStack(spacing: 14) {
-            Spacer()
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 96, height: 96)
@@ -2133,9 +2144,7 @@ private struct AboutSettings: View {
                 Link(tr("歌词来自 LRCLIB", "Lyrics from LRCLIB"), destination: URL(string: "https://lrclib.net")!).settingsLink()
             }
             .font(.callout)
-            Spacer()
         }
-        .frame(maxWidth: .infinity)
         .padding()
     }
 }
