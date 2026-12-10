@@ -93,5 +93,7 @@ jobs:
       - name: Build Lyris.app
         run: scripts/build-app.sh
       - name: Accessibility walk
-        timeout-minutes: 4
+        timeout-minutes: 15
+        env:
+          AX_SCENARIOS: card card+loaded popup popup+loaded desktop island window window+loaded sheet sheet+loaded about all
         run: scripts/ax-check.sh

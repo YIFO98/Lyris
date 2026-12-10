@@ -822,8 +822,18 @@ enum PreviewRenderer {
     /// never came back), and keeps the app running so CI can read its
     /// windows from outside, the way VoiceOver or a window manager does.
     /// A heartbeat line twice a second shows the main thread is alive.
-    static func holdForAccessibilityClient(track: Track, document: LyricsDocument, seconds: TimeInterval = 200) {
+    static func holdForAccessibilityClient(track: Track, document: LyricsDocument) {
         let model = AppModel.shared
+        let environment = ProcessInfo.processInfo.environment
+        let seconds = environment["LYRIS_AX_HOLD"].flatMap(TimeInterval.init) ?? 200
+        // `LYRIS_AX_SCENARIO` narrows it down to some surfaces, joined by
+        // "+": card, popup, desktop, island, window (the lyrics window),
+        // sheet (the window with the search sheet), about; and "loaded"
+        // for a song that has lyrics. Unset, everything shows at once.
+        let scenario = environment["LYRIS_AX_SCENARIO"] ?? "all"
+        let parts = Set(scenario.split(separator: "+").map(String.init))
+        func wants(_ name: String) -> Bool { parts.contains("all") || parts.contains(name) }
+
         var hosted: [NSWindow] = []
         func host<V: View>(_ view: V, size: CGSize) {
             let hosting = NSHostingView(rootView: view)
@@ -837,33 +847,49 @@ enum PreviewRenderer {
             hosted.append(window)
         }
 
-        // Every surface that says "没有找到歌词", each in a window.
-        model.lyrics.showPreviewNotFound(for: track)
-        let cardHover = HoverState()
-        cardHover.onResize = { _ in }
-        host(CardView(model: model, hover: cardHover).environment(\.switchOverlayStyle, { _ in }), size: CardLayout.size)
-        host(MenuBarView(model: model), size: CGSize(width: 340, height: 480))
-        let desktopHover = HoverState()
-        desktopHover.isHovering = true
-        host(
-            DesktopLyricsView(model: model, hover: desktopHover).environment(\.switchOverlayStyle, { _ in }),
-            size: CGSize(width: LyricsAppearance.defaultWidth, height: LyricsAppearance().desktopHeight)
-        )
-        let display = DisplayDescriptor(
-            id: 1, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
-            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950), notch: CGSize(width: 185, height: 32),
-            isBuiltIn: true, hasMenuBar: true
-        )
-        let island = IslandState()
-        island.display = display
-        island.isExpanded = true
-        let islandFrame = IslandLayout.panelFrame(on: display, metrics: model.preferences.islandSize.metrics)
-        host(IslandView(model: model, state: island), size: islandFrame.size)
+        if !parts.contains("loaded") {
+            model.lyrics.showPreviewNotFound(for: track)
+        }
+        if wants("card") {
+            let hover = HoverState()
+            hover.onResize = { _ in }
+            host(CardView(model: model, hover: hover).environment(\.switchOverlayStyle, { _ in }), size: CardLayout.size)
+        }
+        if wants("popup") {
+            host(MenuBarView(model: model), size: CGSize(width: 340, height: 480))
+        }
+        if wants("desktop") {
+            let hover = HoverState()
+            hover.isHovering = true
+            host(
+                DesktopLyricsView(model: model, hover: hover).environment(\.switchOverlayStyle, { _ in }),
+                size: CGSize(width: LyricsAppearance.defaultWidth, height: LyricsAppearance().desktopHeight)
+            )
+        }
+        if wants("island") {
+            let display = DisplayDescriptor(
+                id: 1, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950), notch: CGSize(width: 185, height: 32),
+                isBuiltIn: true, hasMenuBar: true
+            )
+            let island = IslandState()
+            island.display = display
+            island.isExpanded = true
+            let frame = IslandLayout.panelFrame(on: display, metrics: model.preferences.islandSize.metrics)
+            host(IslandView(model: model, state: island), size: frame.size)
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-
-        // The hint: the lyrics window and the search sheet in one go.
-        model.searchLyricsByHand()
-        say("AX-HOLD ready windows=\(NSApp.windows.filter(\.isVisible).count)")
+        if wants("sheet") {
+            // The hint: the lyrics window and the search sheet in one go.
+            model.searchLyricsByHand()
+        } else if wants("window") {
+            model.openLyricsWindow()
+        }
+        if parts.contains("about") {
+            UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
+            model.openSettings()
+        }
+        say("AX-HOLD ready scenario=\(scenario) windows=\(NSApp.windows.filter(\.isVisible).count)")
 
         let started = Date()
         let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
