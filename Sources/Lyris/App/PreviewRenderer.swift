@@ -843,7 +843,7 @@ enum PreviewRenderer {
         let scenario = environment["LYRIS_AX_SCENARIO"] ?? "all"
         let parts = Set(scenario.split(separator: "+").map(String.init))
         func wants(_ name: String) -> Bool { parts.contains("all") || parts.contains(name) }
-        let popupWatch = parts.contains("menubar") ? MenuBarPopupWatch(model: model, closesDirectly: parts.contains("oldclose")) : nil
+        let popupWatch = parts.contains("menubar") ? MenuBarPopupWatch(model: model, closesDirectly: parts.contains("oldclose"), clicksItself: parts.contains("selfclick")) : nil
 
         var hosted: [NSWindow] = []
         func host<V: View>(_ view: V, size: CGSize) {
@@ -959,13 +959,19 @@ enum PreviewRenderer {
         /// The earlier way, `NSWindow.close()`, kept to show the check
         /// tells the two apart.
         private let closesDirectly: Bool
+        /// Presses the status item's button from inside, at 3 and 10
+        /// seconds, instead of waiting for clicks from outside.
+        private let clicksItself: Bool
         private var wasOpen = false
         private var openTicks = 0
+        private var ticks = 0
         private var hasActed = false
+        private var lastWindows = ""
 
-        init(model: AppModel, closesDirectly: Bool) {
+        init(model: AppModel, closesDirectly: Bool, clicksItself: Bool) {
             self.model = model
             self.closesDirectly = closesDirectly
+            self.clicksItself = clicksItself
         }
 
         private var popup: NSWindow? {
@@ -977,6 +983,19 @@ enum PreviewRenderer {
         }
 
         func tick() {
+            ticks += 1
+            let windows = NSApp.windows.map { window in
+                "\(window.className)\(window.isVisible ? "+" : "-")\(window.styleMask.contains(.titled) ? "T" : "")\(Int(window.frame.width))x\(Int(window.frame.height))"
+            }.joined(separator: " ")
+            if windows != lastWindows {
+                lastWindows = windows
+                PreviewRenderer.say("AX-WINDOWS \(windows)")
+            }
+            if clicksItself, ticks == 6 || ticks == 20 {
+                let button = MenuBarPopup.statusButton
+                PreviewRenderer.say("AX-POPUP pressing button=\(button != nil)")
+                button?.performClick(nil)
+            }
             let popup = popup
             if (popup != nil) != wasOpen {
                 wasOpen = popup != nil

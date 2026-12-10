@@ -104,5 +104,5 @@ jobs:
       - name: Menu-bar window opens with one click
         timeout-minutes: 4
         env:
-          MENUBAR_SCENARIOS: menubar+oldclose menubar
+          MENUBAR_SCENARIOS: menubar+oldclose menubar menubar+selfclick+oldclose menubar+selfclick
         run: scripts/menubar-check.sh

@@ -20,12 +20,19 @@ for scenario in ${MENUBAR_SCENARIOS:-menubar}; do
   LYRIS_LANGUAGE=zh-Hans LYRIS_PREVIEW_SET=accessibility LYRIS_AX_SCENARIO="$scenario" LYRIS_AX_HOLD=40 \
     LYRIS_RENDER_PREVIEWS="$OUT/previews" "$APP_BUNDLE/Contents/MacOS/Lyris" > "$log" 2>&1 &
   app=$!
-  sleep 7
-  osascript "$HERE/menubar-click.applescript" "$app" 2>&1 | sed "s/^/[$scenario] first /"
-  sleep 6
-  osascript "$HERE/menubar-click.applescript" "$app" 2>&1 | sed "s/^/[$scenario] second /"
-  sleep 3
-  grep -v AX-HEARTBEAT "$log" | tail -12 | sed "s/^/[$scenario] /" || true
+  case "$scenario" in
+    *selfclick*)
+      sleep 16
+      ;;
+    *)
+      sleep 7
+      osascript "$HERE/menubar-click.applescript" "$app" 2>&1 | sed "s/^/[$scenario] first /"
+      sleep 6
+      osascript "$HERE/menubar-click.applescript" "$app" 2>&1 | sed "s/^/[$scenario] second /"
+      sleep 3
+      ;;
+  esac
+  grep -v AX-HEARTBEAT "$log" | tail -20 | sed "s/^/[$scenario] /" || true
   opens=$(grep -c "AX-POPUP open" "$log" || true)
   acted=$(grep -c "AX-POPUP acted" "$log" || true)
   if [ "$acted" -ge 1 ] && [ "$opens" -ge 2 ]; then

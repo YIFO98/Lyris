@@ -121,7 +121,7 @@ enum MenuBarPopup {
 
     /// Lyris has one menu-bar item; its button sits in a status-bar
     /// window of this app.
-    private static var statusButton: NSStatusBarButton? {
+    static var statusButton: NSStatusBarButton? {
         for window in NSApp.windows {
             if let view = window.contentView, let button = statusButton(in: view) { return button }
         }
