@@ -68,13 +68,19 @@ final class AppModel {
         self.preferences = preferences
         let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
         self.usage = usage
+        let userAgent = "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)"
         lyrics = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
-            userAgent: "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)",
+            userAgent: userAgent,
             preferences: preferences,
             usage: usage
         )
         spotify = SpotifyAccount(preferences: preferences)
+        let covers = ITunesAliasResolver(userAgent: userAgent)
+        player.artworkFallback = { track in
+            guard await MainActor.run(body: { preferences.findsMusicArtworkOnline }) else { return nil }
+            return try? await covers.artworkURL(for: track)
+        }
     }
 
     func start() {
@@ -93,6 +99,10 @@ final class AppModel {
         trackChanges { [weak self] in
             guard let self else { return }
             self.spotify.trackDidChange(self.player.track)
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            self.notePlaying(self.player.track, from: self.player.source)
         }
         autoHide.onQuit = { [weak self] bundleID in
             self?.snoozedApps.remove(bundleID)
@@ -343,16 +353,67 @@ final class AppModel {
     /// Music app's playlist.
     var upNext: [UpNextItem] {
         if let previewUpNext { return previewUpNext }
-        return player.source == .appleMusic ? player.upNext : spotify.queue.map(\.upNext)
+        if player.source == .appleMusic { return player.upNext }
+        let liked = spotify.likedByURI
+        return spotify.queue.map { queued in
+            var item = queued.upNext
+            item.isLiked = liked[queued.uri]
+            return item
+        }
+    }
+
+    /// The songs before the playing one, listed above the queue so it can
+    /// be scrolled back: what played in this sitting (Spotify, which only
+    /// tells what comes next) or the playlist's earlier songs (Music).
+    var upEarlier: [UpNextItem] {
+        if previewUpNext != nil { return previewUpEarlier }
+        if player.source == .appleMusic { return player.upEarlier }
+        let liked = spotify.likedByURI
+        return playedEarlier.map { played in
+            var item = played
+            item.isLiked = played.uri.flatMap { liked[$0] }
+            return item
+        }
     }
 
     /// Sample songs for the CI previews, which have no player to ask.
     var previewUpNext: [UpNextItem]?
+    var previewUpEarlier: [UpNextItem] = []
+
+    /// Spotify: what Lyris saw play before the current song, oldest first.
+    private(set) var playedEarlier: [UpNextItem] = []
+    @ObservationIgnored private var playHistory = PlayHistory()
+    @ObservationIgnored private var lastPlayed: (track: Track?, source: PlayerSource)?
+
+    /// Keeps the list of earlier songs: the song that was playing joins it,
+    /// the one playing now leaves it. Starts over with another player.
+    private func notePlaying(_ track: Track?, from source: PlayerSource) {
+        if let lastPlayed, lastPlayed.source == source, lastPlayed.track?.id == track?.id { return }
+        if let lastPlayed, lastPlayed.source != source {
+            playHistory.removeAll()
+        } else if source == .spotify, let previous = lastPlayed?.track, track != nil {
+            // Nothing playing (Spotify closed, stopped) is not a song change.
+            playHistory.record(previous)
+        }
+        if let track { playHistory.forget(trackID: track.id) }
+        if track != nil || lastPlayed?.source != source {
+            lastPlayed = (track, source)
+        }
+        let earlier = source == .spotify ? playHistory.items : []
+        playedEarlier = earlier
+        spotify.earlierURIs = earlier.compactMap(\.uri)
+    }
 
     /// Why the list is empty, or a caveat about its order.
     var upNextNote: String? {
         if previewUpNext != nil { return nil }
         if player.source == .appleMusic {
+            if player.upNextUnavailable {
+                return tr(
+                    "Apple Music 在线页面不开放待播队列，播放资料库里的歌单时才会显示",
+                    "Apple Music shares no queue for songs from its online pages. Play a playlist from your library to see one"
+                )
+            }
             if player.isShuffling == true { return tr("随机播放中，实际顺序以「音乐」为准", "Shuffle is on; Music decides the real order") }
             return player.upNext.isEmpty ? tr("当前歌单后面没有歌了", "Nothing left in this playlist") : nil
         }
@@ -379,11 +440,23 @@ final class AppModel {
         if player.source == .spotify, let uri = item.uri {
             let context = spotify.playback?.contextURI
             let useWebAPI = spotify.isSignedIn && spotify.playbackAccess != .needsSignIn
+            // What should come after it if Spotify cannot jump inside the
+            // playlist: the rest of the queue, and for an earlier song the
+            // one playing now first.
+            let queued = spotify.queue.map(\.uri)
+            let following: [String]
+            if item.isEarlier {
+                following = [player.track?.id].compactMap { $0 } + queued
+            } else if let index = queued.firstIndex(of: uri) {
+                following = Array(queued[(index + 1)...])
+            } else {
+                following = []
+            }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if useWebAPI {
                     // Web API switches tracks silently in the background without popping up Spotify's desktop window.
-                    let ok = await self.spotify.playTrack(uri)
+                    let ok = await self.spotify.playTrack(uri, following: following)
                     if !ok {
                         self.player.playTrack(uri, inContext: context)
                     }
@@ -404,6 +477,14 @@ final class AppModel {
             lyricsWindow = LyricsWindowController(model: self)
         }
         lyricsWindow?.show()
+    }
+
+    /// Opens the lyrics window with "手动搜索" already up, from wherever
+    /// a surface says no lyrics were found.
+    func searchLyricsByHand() {
+        guard player.track != nil else { return }
+        openLyricsWindow()
+        lyrics.showsManualSearch = true
     }
 
     /// Full-screen lyrics on `screen`; nil picks the display under the

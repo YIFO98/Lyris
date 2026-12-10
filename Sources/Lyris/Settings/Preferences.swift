@@ -341,6 +341,20 @@ final class Preferences {
         didSet { appLanguage.save(to: defaults) }
     }
 
+    /// When LRCLIB has nothing under a Japanese, Korean or Chinese title,
+    /// ask Apple's iTunes Search API for the song's US name and look again.
+    /// Sends the title and artist to Apple, so it can be switched off.
+    var findsLyricsByOtherName: Bool {
+        didSet { defaults.set(findsLyricsByOtherName, forKey: Keys.findsLyricsByOtherName) }
+    }
+
+    /// When the Music app hands over no cover for a song (songs from its
+    /// online pages often have none), ask the iTunes Search API for it.
+    /// Sends the title and artist to Apple, so it can be switched off.
+    var findsMusicArtworkOnline: Bool {
+        didSet { defaults.set(findsMusicArtworkOnline, forKey: Keys.findsMusicArtworkOnline) }
+    }
+
     /// Automatically stores new translations inside `<Artist>/` subfolders.
     var organizesArchiveByArtist: Bool {
         didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
@@ -370,6 +384,12 @@ final class Preferences {
     /// transparent desktop look never leaves the card unreadable.
     var cardAppearance: CardAppearance {
         didSet { save(cardAppearance, forKey: Keys.cardAppearance) }
+    }
+
+    /// Size of the card's panel, as the user dragged it. The card lays
+    /// itself out for the height (`CardForm`).
+    var cardSize: CGSize {
+        didSet { defaults.set([Double(cardSize.width), Double(cardSize.height)], forKey: Keys.cardSize) }
     }
 
     /// Show the translation line when the lyrics carry one.
@@ -596,6 +616,11 @@ final class Preferences {
             ?? LyricsAppearance.defaultWidth
         appearance = Self.load(LyricsAppearance.self, from: defaults, key: Keys.appearance) ?? LyricsAppearance()
         cardAppearance = Self.load(CardAppearance.self, from: defaults, key: Keys.cardAppearance) ?? CardAppearance()
+        if let stored = defaults.array(forKey: Keys.cardSize) as? [Double], stored.count == 2 {
+            cardSize = CardGeometry.clampedPanelSize(CGSize(width: stored[0], height: stored[1]))
+        } else {
+            cardSize = CardGeometry.defaultPanelSize
+        }
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
         // Round 5 had only the strength; 0% meant the plain system window.
@@ -651,6 +676,8 @@ final class Preferences {
         menuBarLyricsContent = defaults.string(forKey: Keys.menuBarLyricsContent)
             .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
+        findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
+        findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? true
         appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
@@ -693,6 +720,7 @@ final class Preferences {
         static let desktopLyricsWidth = "v2.desktopLyrics.width"
         static let appearance = "v2.desktopLyrics.appearance"
         static let cardAppearance = "v2.card.appearance"
+        static let cardSize = "v2.card.size"
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
         static let sweepLyrics = "v2.sweepLyrics"
@@ -732,6 +760,8 @@ final class Preferences {
         static let menuBarLyricsWidth = "v2.menubar.lyricsWidth"
         static let menuBarLyricsContent = "v2.menubar.lyricsContent"
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
+        static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
+        static let findsMusicArtworkOnline = "v2.music.artworkLookup"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

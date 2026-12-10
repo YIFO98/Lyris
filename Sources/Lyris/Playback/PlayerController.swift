@@ -35,6 +35,11 @@ final class PlayerController {
     /// Apple Music: the songs after this one in the playing playlist, read
     /// when a queue list asks for them.
     private(set) var upNext: [UpNextItem] = []
+    /// Music only: the songs before the playing one in its playlist.
+    private(set) var upEarlier: [UpNextItem] = []
+    /// Music only: the playing song has no playlist to read (a song from
+    /// Apple Music's online pages, a station, autoplay).
+    private(set) var upNextUnavailable = false
 
     var isPlaying: Bool { clock.isPlaying }
 
@@ -65,6 +70,11 @@ final class PlayerController {
     @ObservationIgnored private var pendingVolume: Int?
     @ObservationIgnored private var volumeBeforeMute: Int?
     @ObservationIgnored private var exportedArtworkPath: String?
+    /// Asked for a cover when Music hands none over; set by the app model.
+    @ObservationIgnored var artworkFallback: (@Sendable (Track) async -> URL?)?
+    /// What the fallback answered for each song this session, so playing
+    /// a song again does not ask again.
+    @ObservationIgnored private var fallbackCovers: [String: URL?] = [:]
     @ObservationIgnored private var upNextTask: Task<Void, Never>?
 
     private var bridge: PlayerBridge { PlayerBridge(source: source) }
@@ -218,14 +228,19 @@ final class PlayerController {
     func refreshUpNext() {
         guard source == .appleMusic else {
             upNext = []
+            upEarlier = []
+            upNextUnavailable = false
             return
         }
         upNextTask?.cancel()
         let bridge = self.bridge
         upNextTask = Task {
-            let output = await bridge.readUpNext(limit: 20)
+            let output = await bridge.readUpNext(limit: 20, earlier: 20)
             guard !Task.isCancelled else { return }
-            upNext = MusicUpNextOutput.parse(output)
+            let queue = MusicUpNextOutput.queue(output)
+            upNext = queue.next
+            upEarlier = queue.earlier
+            upNextUnavailable = !queue.isAvailable
         }
     }
 
@@ -426,14 +441,38 @@ final class PlayerController {
         let previous = exportedArtworkPath
         let bridge = PlayerBridge(source: .appleMusic)
         artworkTask = Task {
-            let written = await bridge.exportArtwork(to: file.path)
-            guard !Task.isCancelled, track?.id == trackID else { return }
+            // A song from Music's online pages often has no cover yet when
+            // it starts: asked again one and three seconds in.
+            var written = false
+            for wait in [0, 1, 2] {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled, track?.id == trackID else { return }
+                written = await bridge.exportArtwork(to: file.path)
+                guard !Task.isCancelled, track?.id == trackID else { return }
+                if written { break }
+            }
             if let previous, previous != file.path {
                 try? FileManager.default.removeItem(atPath: previous)
             }
             exportedArtworkPath = written ? file.path : nil
-            guard written else { return }
-            let loaded = await artworkLoader.artwork(for: file)
+            if written, let loaded = await artworkLoader.artwork(for: file) {
+                guard !Task.isCancelled, track?.id == trackID else { return }
+                artwork = loaded
+                return
+            }
+            // Still nothing: the cover from Apple's catalogue, if allowed.
+            guard !Task.isCancelled, let current = track, current.id == trackID else { return }
+            let cover: URL?
+            if let known = fallbackCovers[trackID] {
+                cover = known
+            } else {
+                guard let artworkFallback else { return }
+                cover = await artworkFallback(current)
+                guard !Task.isCancelled, track?.id == trackID else { return }
+                if fallbackCovers.count > 200 { fallbackCovers.removeAll() }
+                fallbackCovers[trackID] = .some(cover)
+            }
+            guard let cover, let loaded = await artworkLoader.artwork(for: cover) else { return }
             guard !Task.isCancelled, track?.id == trackID else { return }
             artwork = loaded
         }

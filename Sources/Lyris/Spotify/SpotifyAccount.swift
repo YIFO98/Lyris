@@ -74,6 +74,12 @@ final class SpotifyAccount {
     private(set) var playback: SpotifyPlaybackState?
     private(set) var devices: [SpotifyDevice] = []
     private(set) var queue: [SpotifyQueueItem] = []
+    /// Which songs in the queue list are in Liked Songs, by URI. A song is
+    /// missing until Spotify has answered for it.
+    private(set) var likedByURI: [String: Bool] = [:]
+    /// The earlier songs the list also shows, so their hearts are read
+    /// with the queue's.
+    @ObservationIgnored var earlierURIs: [String] = []
     /// Why the last playback command failed, or what it did.
     private(set) var playerMessage: String?
 
@@ -86,6 +92,8 @@ final class SpotifyAccount {
     @ObservationIgnored private let playerAPI = SpotifyPlayer()
     @ObservationIgnored private var extrasLoadedAt: Date?
     @ObservationIgnored private var extrasTask: Task<Void, Never>?
+    @ObservationIgnored private var likedCheckedAt: Date?
+    @ObservationIgnored private var likedTask: Task<Void, Never>?
     @ObservationIgnored private var playlistsLoadedAt: Date?
     @ObservationIgnored private var playlistTask: Task<Void, Never>?
     @ObservationIgnored private var tokens: SpotifyTokens? {
@@ -232,6 +240,9 @@ final class SpotifyAccount {
         playback = nil
         devices = []
         queue = []
+        likedTask?.cancel()
+        likedCheckedAt = nil
+        likedByURI = [:]
         playerMessage = nil
         state = .signedOut
     }
@@ -258,6 +269,7 @@ final class SpotifyAccount {
                 }
                 guard !Task.isCancelled, currentURI == uri else { return }
                 isCurrentTrackSaved = saved
+                likedByURI[uri] = saved
             } catch {
                 guard !Task.isCancelled, currentURI == uri else { return }
                 libraryMessage = Self.message(for: error)
@@ -276,6 +288,7 @@ final class SpotifyAccount {
                 try await withAccessToken { token in
                     try await self.library.setSaved(target, uri: uri, accessToken: token)
                 }
+                likedByURI[uri] = target
                 libraryMessage = nil
             } catch {
                 if currentURI == uri { isCurrentTrackSaved = saved }
@@ -386,6 +399,7 @@ final class SpotifyAccount {
                 devices = list
                 queue = upNext
                 extrasLoadedAt = Date()
+                refreshLikedMarks(for: upNext.map(\.uri) + earlierURIs)
                 if allPlaylists.isEmpty { loadPlaylistsIfStale() }
             } catch is CancellationError {
             } catch SpotifyError.forbidden(let reason) where reason.localizedCaseInsensitiveContains("scope") {
@@ -393,6 +407,34 @@ final class SpotifyAccount {
             } catch {
                 guard !Task.isCancelled else { return }
                 playerMessage = Self.playerMessage(for: error)
+            }
+        }
+    }
+
+    /// Asks which of the listed songs are in Liked Songs: the ones not
+    /// asked about yet, and all of them again every two minutes in case
+    /// they were liked somewhere else. A failure only leaves hearts out.
+    private func refreshLikedMarks(for uris: [String]) {
+        let wanted = uris.filter(SpotifyLibrary.canSave(uri:))
+        let isStale = likedCheckedAt.map { Date().timeIntervalSince($0) > 120 } ?? true
+        let asking = isStale ? wanted : wanted.filter { likedByURI[$0] == nil }
+        guard !asking.isEmpty else { return }
+        likedTask?.cancel()
+        likedTask = Task {
+            do {
+                let states = try await withAccessToken { token in
+                    try await self.library.savedStates(uris: asking, accessToken: token)
+                }
+                guard !Task.isCancelled else { return }
+                if isStale {
+                    likedByURI = states
+                    likedCheckedAt = Date()
+                    if let uri = currentURI, let saved = isCurrentTrackSaved { likedByURI[uri] = saved }
+                } else {
+                    likedByURI.merge(states) { _, new in new }
+                }
+            } catch {
+                // The list still works without hearts.
             }
         }
     }
@@ -434,10 +476,12 @@ final class SpotifyAccount {
 
     /// Plays a queued track over the Web API so Spotify switches silently in
     /// the background without popping its desktop window to the front.
-    func playTrack(_ trackURI: String) async -> Bool {
+    /// `following` is what should play after it if Spotify cannot jump
+    /// inside the playlist.
+    func playTrack(_ trackURI: String, following: [String] = []) async -> Bool {
         let contextURI = playback?.contextURI
         return await runPlayerCommand { token in
-            try await self.playerAPI.playTrack(trackURI, inContext: contextURI, accessToken: token)
+            try await self.playerAPI.playTrack(trackURI, inContext: contextURI, following: following, accessToken: token)
         }
     }
 

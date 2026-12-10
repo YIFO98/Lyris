@@ -27,6 +27,13 @@ enum PreviewRenderer {
         model.player.showPreview(track: track, position: 7, artwork: sampleArtwork())
         model.lyrics.showPreview(document, for: track)
 
+        // `LYRIS_PREVIEW_SET=accessibility`: no pictures; the windows stay
+        // up for CI to read their accessibility trees.
+        if ProcessInfo.processInfo.environment["LYRIS_PREVIEW_SET"] == "accessibility" {
+            holdForAccessibilityClient(track: track, document: document)
+            return
+        }
+
         // `LYRIS_PREVIEW_SET=english` (with `LYRIS_LANGUAGE=en`): only the
         // pages that are mostly text, saved with an "en-" prefix.
         if ProcessInfo.processInfo.environment["LYRIS_PREVIEW_SET"] == "english" {
@@ -499,15 +506,16 @@ enum PreviewRenderer {
         model.preferences.desktopLyricsLocked = false
         model.previewUpNext = [
             UpNextItem(id: "p1", title: "Golden Hour Drive", artist: "Lyris Preview", duration: 214),
-            UpNextItem(id: "p2", title: "海边的风", artist: "示例歌手", duration: 247),
+            UpNextItem(id: "p2", title: "海边的风", artist: "示例歌手", duration: 247, isLiked: true),
             UpNextItem(id: "p3", title: "Paper Planes and Satellites", artist: "The Long Name Band", duration: 301),
             UpNextItem(id: "p4", title: "Slow Morning", artist: "Lyris Preview", duration: 188),
-            UpNextItem(id: "p5", title: "夜航", artist: "示例歌手", duration: 262),
+            UpNextItem(id: "p5", title: "夜航", artist: "示例歌手", duration: 262, isLiked: true),
             UpNextItem(id: "p6", title: "Last Train Home", artist: "Lyris Preview", duration: 233),
             UpNextItem(id: "p7", title: "Afterglow", artist: "Lyris Preview", duration: 199),
         ]
         defer {
             model.previewUpNext = nil
+            model.previewUpEarlier = []
             model.preferences.appearance = savedAppearance
             model.preferences.cardAppearance = savedCard
             model.preferences.desktopLyricsLocked = lockedBefore
@@ -527,6 +535,108 @@ enum PreviewRenderer {
                 .background(wallpaper)
             snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
         }
+
+        // The card dragged to other sizes: a low strip, a narrow card
+        // under the pointer, two rows, a large cover, and the queue inside
+        // a tall card or one with the queue switched on.
+        let forms: [(String, CGSize, Bool, Bool)] = [
+            ("card-form-strip-lowest", CardGeometry.minimumPanelSize, false, false),
+            ("card-form-strip", CGSize(width: 320, height: 76), false, false),
+            ("card-form-strip-tall", CGSize(width: 340, height: 104), false, false),
+            ("card-form-narrow-hover", CGSize(width: 256, height: 136), true, false),
+            ("card-form-stacked", CGSize(width: 376, height: 196), false, false),
+            ("card-form-stacked-hover", CGSize(width: 376, height: 196), true, false),
+            ("card-form-cover", CGSize(width: 332, height: 344), false, false),
+            ("card-form-cover-hover", CGSize(width: 332, height: 344), true, false),
+            ("card-form-cover-tall-queue", CGSize(width: 332, height: 620), false, false),
+            ("card-form-cover-wide", CGSize(width: 612, height: 572), false, false),
+            ("card-form-cover-wide-queue", CGSize(width: 612, height: 572), true, true),
+        ]
+        for (name, size, hovering, showsQueue) in forms {
+            let hover = HoverState()
+            hover.isHovering = hovering
+            hover.showsQueue = showsQueue
+            hover.cardSize = size
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+
+        // The edge or corner under the pointer lights up: the cursor
+        // cannot change while another app is in front.
+        let marks: [(String, CGSize, CardResizeEdges)] = [
+            ("card-edge-right", CardLayout.size, [.right]),
+            ("card-edge-top", CGSize(width: 376, height: 196), [.top]),
+            ("card-edge-corner", CGSize(width: 332, height: 344), [.bottom, .right]),
+        ]
+        for (name, size, edges) in marks {
+            let hover = HoverState()
+            hover.isHovering = true
+            hover.cardSize = size
+            hover.resizeEdges = edges
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+        }
+
+        // No lyrics found: each surface offers the search by hand.
+        if let track = model.player.track, let document = model.lyrics.document {
+            model.lyrics.showPreviewNotFound(for: track)
+            for (name, size) in [("card-notfound", CardLayout.size), ("card-notfound-cover", CGSize(width: 332, height: 344))] {
+                let hover = HoverState()
+                hover.cardSize = size
+                let view = CardView(model: model, hover: hover)
+                    .environment(\.switchOverlayStyle, { _ in })
+                    .frame(width: size.width, height: size.height)
+                    .background(wallpaper)
+                snapshot(view, size: size, to: folder.appendingPathComponent("\(name).png"))
+            }
+            snapshot(
+                MenuBarView(model: model).background(Color(white: 0.16)).frame(maxHeight: .infinity, alignment: .top),
+                size: CGSize(width: 340, height: 480),
+                to: folder.appendingPathComponent("popup-notfound.png")
+            )
+            model.lyrics.showPreview(document, for: track)
+        }
+
+        // The queue with the songs from before the playing one above the
+        // next ones. On screen the list rests at the first next song and
+        // these are a scroll up away; the snapshot may show them at the top.
+        model.previewUpEarlier = [
+            UpNextItem(id: "e1", title: "First Light", artist: "Lyris Preview", duration: 205, isEarlier: true),
+            UpNextItem(id: "e2", title: "昨天的雨", artist: "示例歌手", duration: 231, isEarlier: true, isLiked: true),
+            UpNextItem(id: "e3", title: "Before the Chorus", artist: "Lyris Preview", duration: 176, isEarlier: true),
+        ]
+        do {
+            let size = CGSize(width: 332, height: 620)
+            let hover = HoverState()
+            hover.cardSize = size
+            let view = CardView(model: model, hover: hover)
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(wallpaper)
+            snapshot(view, size: size, to: folder.appendingPathComponent("card-queue-earlier.png"))
+        }
+        model.previewUpEarlier = []
+
+        // The sheet for searching LRCLIB by hand, with sample results.
+        let hits = [
+            LyricsSearchHit(id: 1, title: "Vampire", artist: "Lyris Preview", album: "Sample Album", duration: 285, isSynced: true, lrc: "[00:12.00]First line of the song\n[00:18.00]Second line follows"),
+            LyricsSearchHit(id: 2, title: "Vampire (Live)", artist: "Lyris Preview", album: "Live at the Hall", duration: 301, isSynced: true, lrc: "[00:20.00]First line of the song\n[00:27.00]Second line follows"),
+            LyricsSearchHit(id: 3, title: "ヴァンパイア", artist: "示例歌手", album: "", duration: 284, isSynced: false, lrc: "一行歌词\n第二行歌词"),
+            LyricsSearchHit(id: 4, title: "Vampire", artist: "Another Band", album: "Other Songs", duration: 198, isSynced: true, lrc: "[00:05.00]A different song entirely"),
+        ]
+        let searchSize = CGSize(width: 540, height: 460)
+        snapshot(
+            ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: hits)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            size: searchSize,
+            to: folder.appendingPathComponent("lyrics-manual-search.png")
+        )
 
         // The desktop bar under the pointer, wide and at its narrowest,
         // then with the queue open under it.
@@ -702,6 +812,137 @@ enum PreviewRenderer {
             }
             .padding(18)
         }
+    }
+
+    // MARK: Accessibility walk
+
+    /// Puts every surface on screen in the state where a Mac hung on
+    /// 2026-12-09 ("手动搜索…" had opened the lyrics window and its sheet,
+    /// then an accessibility client read the windows and the main thread
+    /// never came back), and keeps the app running so CI can read its
+    /// windows from outside, the way VoiceOver or a window manager does.
+    /// A heartbeat line twice a second shows the main thread is alive.
+    static func holdForAccessibilityClient(track: Track, document: LyricsDocument) {
+        let model = AppModel.shared
+        let environment = ProcessInfo.processInfo.environment
+        let seconds = environment["LYRIS_AX_HOLD"].flatMap(TimeInterval.init) ?? 200
+        // `LYRIS_AX_SCENARIO` narrows it down to some surfaces, joined by
+        // "+": card, popup, desktop, island, window (the lyrics window),
+        // sheet (the window with the search sheet; "late" puts the sheet
+        // up two seconds after the window), about; "loaded" for a song
+        // that has lyrics; "probe" for the known system hang. Unset,
+        // everything but the probe shows at once.
+        let scenario = environment["LYRIS_AX_SCENARIO"] ?? "all"
+        let parts = Set(scenario.split(separator: "+").map(String.init))
+        func wants(_ name: String) -> Bool { parts.contains("all") || parts.contains(name) }
+
+        var hosted: [NSWindow] = []
+        func host<V: View>(_ view: V, size: CGSize) {
+            let hosting = NSHostingView(rootView: view)
+            hosting.frame = CGRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            window.setFrameOrigin(NSPoint(x: 40 + hosted.count * 30, y: 40 + hosted.count * 30))
+            window.orderFront(nil)
+            hosting.layoutSubtreeIfNeeded()
+            hosted.append(window)
+        }
+
+        if !parts.contains("loaded") {
+            model.lyrics.showPreviewNotFound(for: track)
+        }
+        if wants("card") {
+            let hover = HoverState()
+            hover.onResize = { _ in }
+            host(CardView(model: model, hover: hover).environment(\.switchOverlayStyle, { _ in }), size: CardLayout.size)
+        }
+        if wants("popup") {
+            host(MenuBarView(model: model), size: CGSize(width: 340, height: 480))
+        }
+        if wants("desktop") {
+            let hover = HoverState()
+            hover.isHovering = true
+            host(
+                DesktopLyricsView(model: model, hover: hover).environment(\.switchOverlayStyle, { _ in }),
+                size: CGSize(width: LyricsAppearance.defaultWidth, height: LyricsAppearance().desktopHeight)
+            )
+        }
+        if wants("island") {
+            let display = DisplayDescriptor(
+                id: 1, name: "Built-in", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950), notch: CGSize(width: 185, height: 32),
+                isBuiltIn: true, hasMenuBar: true
+            )
+            let island = IslandState()
+            island.display = display
+            island.isExpanded = true
+            let frame = IslandLayout.panelFrame(on: display, metrics: model.preferences.islandSize.metrics)
+            host(IslandView(model: model, state: island), size: frame.size)
+        }
+        if parts.contains("probe") {
+            // The search in SwiftUI's own `.sheet`: the arrangement that
+            // hangs on macOS 27 (see `WindowSheet`). Not in the CI set;
+            // run it to see whether a later macOS has fixed it.
+            let root = Color.gray.sheet(isPresented: .constant(true)) { ManualLyricsSearchView(model: model) }
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = CGRect(x: 0, y: 0, width: 600, height: 520)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            hosted.append(window)
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        if parts.contains("sheet"), parts.contains("late") {
+            // The lyrics window's own menu: the window first, the sheet
+            // two seconds later.
+            model.openLyricsWindow()
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            model.lyrics.showsManualSearch = true
+        } else if wants("sheet") {
+            // The hint: the lyrics window and the search sheet in one go.
+            model.searchLyricsByHand()
+        } else if wants("window") {
+            model.openLyricsWindow()
+        }
+        if parts.contains("about") {
+            UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
+            model.openSettings()
+        }
+        say("AX-HOLD ready scenario=\(scenario) windows=\(NSApp.windows.filter(\.isVisible).count)")
+        if wants("sheet"), let folder = environment["LYRIS_RENDER_PREVIEWS"],
+           let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "lyris.lyrics" }),
+           let screen = NSScreen.screens.first {
+            // What the sheet looks like over the lyrics window.
+            RunLoop.current.run(until: Date().addingTimeInterval(3))
+            let frame = window.frame
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = [
+                "-x", "-R",
+                "\(Int(frame.minX - screen.frame.minX)),\(Int(screen.frame.maxY - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))",
+                URL(fileURLWithPath: folder).appendingPathComponent("ax-search-sheet.png").path,
+            ]
+            try? process.run()
+            process.waitUntilExit()
+            say("AX-HOLD captured status=\(process.terminationStatus) sheets=\(window.sheets.count)")
+        }
+
+        let started = Date()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
+            say("AX-HEARTBEAT \(Int(Date().timeIntervalSince(started) * 2))")
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        timer.invalidate()
+        say("AX-HOLD done")
+    }
+
+    /// Straight to the log: a hung run never flushes what `print` holds.
+    nonisolated private static func say(_ text: String) {
+        FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
     private static func menuBarBackdrop(height: CGFloat) -> some View {

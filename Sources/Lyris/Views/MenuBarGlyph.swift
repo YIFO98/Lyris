@@ -1,8 +1,8 @@
 import AppKit
 
-/// The menu-bar icon: a crisp eighth-note paired with two rhythmic lyric
-/// lines, plus an optional live lyric strip capped to `maxWidth` so it never
-/// collides with the MacBook camera notch. Long lines glide smoothly along
+/// The menu-bar icon: the letter L with a note's flag on its stem (chosen
+/// by the owner, 2026-12-09), plus an optional live lyric strip capped to
+/// `maxWidth` so it never collides with the MacBook camera notch. Long lines glide smoothly along
 /// `scrollFraction` within a fixed width so neighboring menu-bar icons never
 /// jitter. Rendered as a template image so macOS automatically tints it for
 /// light and dark menu bars.
@@ -76,60 +76,35 @@ enum MenuBarGlyph {
         defer { NSGraphicsContext.current?.restoreGraphicsState() }
 
         NSColor.black.setFill()
+        let x = bounds.minX
+        let y = bounds.minY + 1
 
-        // 1. Tilted oval notehead (bottom-left)
-        let headTransform = AffineTransform(translationByX: bounds.minX + 5.1, byY: bounds.minY + 13.35)
-        var rotated = headTransform
-        rotated.rotate(byDegrees: -20)
-        let head = NSBezierPath(ovalIn: NSRect(x: -2.85, y: -2.05, width: 5.7, height: 4.1))
-        head.transform(using: rotated)
-        head.fill()
+        // The L: stem and foot, each 2 points thick and on whole points,
+        // so they stay sharp on a 1x display.
+        let letter = NSBezierPath()
+        letter.append(NSBezierPath(roundedRect: NSRect(x: x + 4, y: y + 2, width: 2, height: 12), xRadius: 1, yRadius: 1))
+        letter.append(NSBezierPath(roundedRect: NSRect(x: x + 4, y: y + 12, width: 10, height: 2), xRadius: 1, yRadius: 1))
+        letter.fill()
 
-        // 2. Crisp vertical stem
-        let stem = NSBezierPath(
-            roundedRect: NSRect(x: bounds.minX + 6.45, y: bounds.minY + 2.8, width: 1.7, height: 10.4),
-            xRadius: 0.85,
-            yRadius: 0.85
-        )
-        stem.fill()
-
-        // 3. Graceful musical flag sweeping from top of stem
+        // A note's flag sweeping down from the top of the stem.
         let flag = NSBezierPath()
-        let sx = bounds.minX + 7.3
-        let sy = bounds.minY + 2.85
-        flag.move(to: NSPoint(x: sx, y: sy))
+        flag.move(to: NSPoint(x: x + 5, y: y + 2))
         flag.curve(
-            to: NSPoint(x: bounds.minX + 12.6, y: bounds.minY + 6.7),
-            controlPoint1: NSPoint(x: sx + 2.6, y: sy + 0.35),
-            controlPoint2: NSPoint(x: bounds.minX + 12.7, y: bounds.minY + 4.8)
+            to: NSPoint(x: x + 11, y: y + 8),
+            controlPoint1: NSPoint(x: x + 6.2, y: y + 4),
+            controlPoint2: NSPoint(x: x + 10.8, y: y + 4.4)
         )
         flag.curve(
-            to: NSPoint(x: bounds.minX + 11.4, y: bounds.minY + 7.55),
-            controlPoint1: NSPoint(x: bounds.minX + 12.5, y: bounds.minY + 7.45),
-            controlPoint2: NSPoint(x: bounds.minX + 11.85, y: bounds.minY + 7.7)
+            to: NSPoint(x: x + 9.9, y: y + 8.1),
+            controlPoint1: NSPoint(x: x + 11, y: y + 8.8),
+            controlPoint2: NSPoint(x: x + 10, y: y + 8.8)
         )
         flag.curve(
-            to: NSPoint(x: sx + 0.8, y: sy + 2.15),
-            controlPoint1: NSPoint(x: bounds.minX + 11.1, y: bounds.minY + 5.95),
-            controlPoint2: NSPoint(x: sx + 2.2, y: sy + 2.35)
+            to: NSPoint(x: x + 5, y: y + 5.9),
+            controlPoint1: NSPoint(x: x + 9.5, y: y + 6.4),
+            controlPoint2: NSPoint(x: x + 7.4, y: y + 6)
         )
         flag.close()
         flag.fill()
-
-        // 4. Synchronized lyric lines (active primary + softer translation)
-        let primaryLine = NSBezierPath(
-            roundedRect: NSRect(x: bounds.minX + 10.1, y: bounds.minY + 9.75, width: 6.6, height: 1.85),
-            xRadius: 0.925,
-            yRadius: 0.925
-        )
-        primaryLine.fill()
-
-        NSColor.black.withAlphaComponent(0.55).setFill()
-        let secondaryLine = NSBezierPath(
-            roundedRect: NSRect(x: bounds.minX + 10.1, y: bounds.minY + 13.0, width: 4.7, height: 1.7),
-            xRadius: 0.85,
-            yRadius: 0.85
-        )
-        secondaryLine.fill()
     }
 }

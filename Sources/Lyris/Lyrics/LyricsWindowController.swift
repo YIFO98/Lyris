@@ -113,6 +113,15 @@ struct LyricsWindowView: View {
         // The window is driven by the mouse; a focus ring on the first
         // button only looked like a stuck selection.
         .focusEffectDisabled()
+        // Not SwiftUI's `.sheet`: see `WindowSheet`.
+        .background {
+            WindowSheet(
+                isPresented: model.lyrics.showsManualSearch,
+                onDismiss: { model.lyrics.showsManualSearch = false }
+            ) {
+                ManualLyricsSearchView(model: model)
+            }
+        }
     }
 }
 
@@ -295,6 +304,8 @@ private struct LyricsToolbar: View {
             Menu {
                 Button(tr("重新搜索歌词", "Search for lyrics again")) { lyrics.retry() }
                     .disabled(lyrics.track == nil)
+                Button(tr("手动搜索 LRCLIB…", "Search LRCLIB by Hand…")) { lyrics.showsManualSearch = true }
+                    .disabled(lyrics.track == nil)
                 Divider()
                 Button(tr("导入 LRC 文件…", "Import LRC File…")) { lyrics.importLRC() }
                     .disabled(lyrics.track == nil)
@@ -389,8 +400,9 @@ private struct LyricsColumn: View {
                     ContentUnavailableView {
                         Label(tr("没有找到歌词", "No lyrics found"), systemImage: "text.magnifyingglass")
                     } description: {
-                        Text(tr("LRCLIB 里还没有这首歌。可以导入自己的 LRC 文件，以后播放会自动使用。", "LRCLIB does not have this song yet. Import your own LRC file and it will be used whenever the song plays."))
+                        Text(tr("自动没找到。可以换个写法手动搜 LRCLIB，或导入自己的 LRC 文件，以后播放会自动使用。", "The automatic search found nothing. Search LRCLIB by hand with another spelling, or import your own LRC file; it will be used whenever the song plays."))
                     } actions: {
+                        Button(tr("手动搜索…", "Search by Hand…")) { lyrics.showsManualSearch = true }
                         Button(tr("导入 LRC 文件…", "Import LRC File…")) { lyrics.importLRC() }
                         Button(tr("重新搜索", "Search again")) { lyrics.retry() }
                     }

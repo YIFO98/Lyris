@@ -317,6 +317,18 @@ private struct GeneralSettings: View {
                 )
             }
 
+            Section {
+                Toggle(tr("「音乐」App 不给封面时，到 Apple 的曲库里找", "When the Music app gives no cover, look it up in Apple’s catalogue"), isOn: Binding(
+                    get: { model.preferences.findsMusicArtworkOnline },
+                    set: { model.preferences.findsMusicArtworkOnline = $0 }
+                ))
+            } footer: {
+                SettingsNote(
+                    tr("Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色。", "Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors."),
+                    details: tr("Lyris 先向「音乐」App 多要两次（1 秒和 3 秒后）；还是没有，才向 Apple 的 iTunes 搜索接口按歌名和歌手找这首歌的封面。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一首歌（同歌手、时长相差 2 秒以内）或同一张专辑才用。关掉后不再为封面向 Apple 发送。", "Lyris first asks the Music app twice more (after 1 and 3 seconds). Only if there is still none does it ask Apple’s iTunes Search API for the song’s cover by title and artist. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same song (same artist, length within 2 seconds) or the same album. Turn this off and nothing is sent to Apple for covers.")
+                )
+            }
+
             SpotifyAccountSection(model: model)
 
             Section {
@@ -1253,6 +1265,17 @@ private struct LyricsSettings: View {
             }
 
             Section {
+                Toggle(tr("LRCLIB 找不到时，换美区的歌名再找一次", "When LRCLIB has nothing, try the song’s US name"), isOn: $preferences.findsLyricsByOtherName)
+            } header: {
+                Text(tr("找歌词", "Finding lyrics"))
+            } footer: {
+                SettingsNote(
+                    tr("只对日文、韩文、中文歌名生效：向 Apple 的 iTunes 搜索接口问这首歌在美区叫什么（比如「ヴァンパイア」是 Vampire），再去 LRCLIB 找。", "Only for Japanese, Korean and Chinese titles: asks Apple’s iTunes Search API what the song is called in the US (“ヴァンパイア” is “Vampire”), then looks on LRCLIB again."),
+                    details: tr("发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一个歌手、时长相差 2 秒以内才算同一首。结果和歌词一起缓存，找不到的 3 天内不再问。关掉后不再向 Apple 发送。", "Only the title and artist go to Apple: no sign-in, no account information. It counts as the same song only with the same artist and a length within 2 seconds. The answer is cached with the lyrics, and a miss is not asked about again for 3 days. Turn this off and nothing is sent to Apple.")
+                )
+            }
+
+            Section {
                 LabeledContent(tr("缓存大小", "Cache size")) {
                     Text(cacheBytes.map(Self.byteString) ?? tr("计算中…", "Calculating…"))
                 }
@@ -2091,8 +2114,19 @@ private struct TranslationDownloadButton: View {
 
 private struct AboutSettings: View {
     var body: some View {
+        // Centered while there is room; in a window dragged lower than
+        // the page it scrolls instead of pushing into the title bar.
+        GeometryReader { proxy in
+            ScrollView(.vertical) {
+                page
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var page: some View {
         VStack(spacing: 14) {
-            Spacer()
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 96, height: 96)
@@ -2103,15 +2137,46 @@ private struct AboutSettings: View {
                 .foregroundStyle(.secondary)
             Text(tr("常驻菜单栏的 Spotify 和 Apple Music 歌词", "Spotify and Apple Music lyrics that live in your menu bar"))
                 .font(.callout)
+            AuthorNote()
+                .padding(.top, 4)
             VStack(spacing: 6) {
-                Link(tr("GitHub 项目主页", "GitHub Project Page"), destination: URL(string: "https://github.com/YIFO98/Lyris")!).settingsLink()
+                Link(tr("GitHub 项目主页（欢迎点个 Star）", "GitHub Project Page (stars welcome)"), destination: URL(string: "https://github.com/YIFO98/Lyris")!).settingsLink()
                 Link(tr("歌词来自 LRCLIB", "Lyrics from LRCLIB"), destination: URL(string: "https://lrclib.net")!).settingsLink()
             }
             .font(.callout)
-            Spacer()
         }
-        .frame(maxWidth: .infinity)
         .padding()
+    }
+}
+
+/// A few words from the person who made Lyris.
+struct AuthorNote: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("作者的话", "A note from the author"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(tr(
+                "我一直很喜欢 Spotify，可惜官方始终没有一款好用的桌面歌词工具。我原本不太会写代码，借助 Claude 和 Antigravity，一步步做出了 Lyris。",
+                "I have always loved Spotify, but it never came with a good desktop lyrics tool. I was not much of a programmer, so I built Lyris step by step with the help of Claude and Antigravity."
+            ))
+            Text(tr(
+                "项目完全开源，代码都在 GitHub 上。用着顺手的话，欢迎去点个 Star；也欢迎把源码拿回去，按自己的喜好加功能、改样式。目前主要围绕 Spotify 打磨，Apple Music 精力有限，常用功能也会尽量兼顾。",
+                "Lyris is fully open source, and all the code is on GitHub. If it works well for you, a star there means a lot. You are also welcome to take the source and add features or restyle it to your own taste. Most of my effort goes into Spotify for now. I have less time for Apple Music, but I try to keep its everyday features working too."
+            ))
+        }
+        .font(.callout)
+        .lineSpacing(3)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: 460, alignment: .leading)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+            shape.fill(Color.primary.opacity(0.05))
+            shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        }
     }
 }
 

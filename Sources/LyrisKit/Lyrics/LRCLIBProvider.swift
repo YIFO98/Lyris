@@ -57,6 +57,18 @@ public struct LRCLIBProvider: LyricsProvider {
         return .notFound
     }
 
+    /// What LRCLIB has for words typed by hand, for the listener to pick
+    /// from when the automatic lookup found nothing or the wrong song.
+    /// Nothing is filtered by title, artist or length: that judgement is
+    /// the listener's here. Entries without lyrics are left out.
+    public func hits(matching text: String) async throws -> [LyricsSearchHit] {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return [] }
+        return try await search([("q", words)]).enumerated().compactMap { index, record in
+            LyricsSearchHit(record: record, fallbackID: -(index + 1))
+        }
+    }
+
     /// Ordered, deduplicated search queries from most specific to broadest:
     /// original title/artist -> bilingual artist variants -> Simplified/Traditional
     /// script variants -> title-only -> bilingual title variants (and their
@@ -196,6 +208,7 @@ public struct LRCLIBProvider: LyricsProvider {
     }
 
     struct Record: Decodable, Equatable {
+        var id: Int?
         var trackName: String?
         var artistName: String?
         var albumName: String?
@@ -213,5 +226,71 @@ public struct LRCLIBProvider: LyricsProvider {
                 hasSyncedLyrics: !(syncedLyrics ?? "").isEmpty
             )
         }
+    }
+}
+
+/// One entry of a manual LRCLIB search.
+public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var title: String
+    public var artist: String
+    public var album: String
+    public var duration: TimeInterval?
+    /// Has line times; otherwise plain text that cannot follow the song.
+    public var isSynced: Bool
+    /// The lyrics as LRC (or plain lines), ready to keep as imported lyrics.
+    public var lrc: String
+
+    public init(id: Int, title: String, artist: String, album: String, duration: TimeInterval?, isSynced: Bool, lrc: String) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.isSynced = isSynced
+        self.lrc = lrc
+    }
+
+    init?(record: LRCLIBProvider.Record, fallbackID: Int) {
+        let synced = record.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let plain = record.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasTimes = !synced.isEmpty && !LRCParser.parse(synced, source: LRCLIBProvider.sourceName).lines.isEmpty
+        guard hasTimes || !plain.isEmpty else { return nil }
+        self.init(
+            id: record.id ?? fallbackID,
+            title: record.trackName ?? "",
+            artist: record.artistName ?? "",
+            album: record.albumName ?? "",
+            duration: record.duration.flatMap { $0 > 0 ? $0 : nil },
+            isSynced: hasTimes,
+            lrc: hasTimes ? synced : plain
+        )
+    }
+
+    /// The first words of the lyrics, to tell versions apart at a glance.
+    public func preview(lines count: Int = 2) -> String {
+        LRCParser.parse(lrc, source: LRCLIBProvider.sourceName).lines
+            .map { $0.text.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .prefix(count)
+            .joined(separator: " / ")
+    }
+
+    /// How far its length is from the playing song's, in seconds.
+    public func durationGap(to track: Track) -> TimeInterval? {
+        guard let duration, track.duration > 0 else { return nil }
+        return abs(duration - track.duration)
+    }
+
+    /// Most useful first: lyrics with times before plain text, then the
+    /// closest length to the playing song. LRCLIB's own order breaks ties.
+    public static func ranked(_ hits: [LyricsSearchHit], for track: Track) -> [LyricsSearchHit] {
+        hits.enumerated().sorted { left, right in
+            if left.element.isSynced != right.element.isSynced { return left.element.isSynced }
+            let leftGap = left.element.durationGap(to: track) ?? .greatestFiniteMagnitude
+            let rightGap = right.element.durationGap(to: track) ?? .greatestFiniteMagnitude
+            if leftGap != rightGap { return leftGap < rightGap }
+            return left.offset < right.offset
+        }.map(\.element)
     }
 }

@@ -63,7 +63,11 @@ final class LyricsController {
         return nil
     }
 
+    /// The lyrics window's "搜 LRCLIB" sheet is open.
+    var showsManualSearch = false
+
     @ObservationIgnored private let service: LyricsService
+    @ObservationIgnored private let lrclib: LRCLIBProvider
     @ObservationIgnored let store: LyricsStore
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private let usage: UsageTracker
@@ -82,9 +86,13 @@ final class LyricsController {
             translationDirectory: folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true),
             groupByArtist: preferences.organizesArchiveByArtist
         )
+        lrclib = LRCLIBProvider(userAgent: userAgent)
         service = LyricsService(
-            provider: LRCLIBProvider(userAgent: userAgent),
-            store: store
+            provider: lrclib,
+            store: store,
+            aliases: SwitchedAliasResolver(resolver: ITunesAliasResolver(userAgent: userAgent)) {
+                await MainActor.run { preferences.findsLyricsByOtherName }
+            }
         )
     }
 
@@ -142,6 +150,17 @@ final class LyricsController {
         original = document
         state = .loaded(document)
         translation = .translated(tr("预览", "Preview"))
+    }
+
+    /// "没有找到歌词", for rendering previews.
+    func showPreviewNotFound(for track: Track) {
+        task?.cancel()
+        translationTask?.cancel()
+        explanation = nil
+        self.track = track
+        original = nil
+        state = .notFound
+        translation = .idle
     }
 
     // MARK: Translation
@@ -539,6 +558,30 @@ final class LyricsController {
         }
     }
 
+    /// What LRCLIB has for words typed by hand, the likeliest first.
+    func searchLRCLIB(_ text: String) async throws -> [LyricsSearchHit] {
+        let hits = try await lrclib.hits(matching: text)
+        guard let track else { return hits }
+        return LyricsSearchHit.ranked(hits, for: track)
+    }
+
+    /// Keeps a picked search result as this song's lyrics, the same way an
+    /// imported LRC file is kept: it wins over the automatic lookup until
+    /// "删除导入的歌词".
+    func useLyrics(_ hit: LyricsSearchHit) {
+        guard let track else { return }
+        let key = track.lyricsKey
+        let store = store
+        Task {
+            do {
+                try await store.saveManualLyrics(hit.lrc, for: key, title: track.title, artist: track.artist)
+                if self.track?.lyricsKey == key { load(refresh: false) }
+            } catch {
+                state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
+            }
+        }
+    }
+
     func exportLRC() {
         guard let track, let document else { return }
         let panel = NSSavePanel()
@@ -580,7 +623,7 @@ final class LyricsController {
         throw CocoaError(.fileReadInapplicableStringEncoding)
     }
 
-    private static func message(for error: Error) -> String {
+    static func message(for error: Error) -> String {
         if let providerError = error as? LyricsProviderError {
             switch providerError {
             case .server(let status) where status == 429:
@@ -604,5 +647,21 @@ private struct MissingKeyTranslator: LyricsTranslator {
 
     func translate(_ request: TranslationRequest) async throws -> [String] {
         throw TranslationError.missingAPIKey
+    }
+}
+
+/// The other-name lookup, asked only while its setting is on.
+private struct SwitchedAliasResolver: TrackAliasResolver {
+    let resolver: TrackAliasResolver
+    let isOn: @Sendable () async -> Bool
+
+    init(resolver: TrackAliasResolver, isOn: @escaping @Sendable () async -> Bool) {
+        self.resolver = resolver
+        self.isOn = isOn
+    }
+
+    func alias(for track: Track) async throws -> TrackAlias? {
+        guard await isOn() else { return nil }
+        return try await resolver.alias(for: track)
     }
 }

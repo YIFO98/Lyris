@@ -299,13 +299,18 @@ private struct ExpandedLyricLines: View {
                         alignment: .leading,
                         sweep: model.sweep(moment)
                     )
-                    MarqueeText(
-                        text: model.secondLine(moment),
-                        font: LyricFont.font(family: fontName, size: 13, weight: .medium),
-                        duration: duration,
-                        alignment: .leading
-                    )
-                    .foregroundStyle(.white.opacity(0.55))
+                    if moment.current == nil && model.lyrics.state == .notFound {
+                        ManualSearchHint(model: model, size: 12.5)
+                            .foregroundStyle(.white.opacity(0.75))
+                    } else {
+                        MarqueeText(
+                            text: model.secondLine(moment),
+                            font: LyricFont.font(family: fontName, size: 13, weight: .medium),
+                            duration: duration,
+                            alignment: .leading
+                        )
+                        .foregroundStyle(.white.opacity(0.55))
+                    }
                 }
                 .id(moment.index ?? -1)
                 .transition(.opacity.combined(with: .offset(y: 4)))

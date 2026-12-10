@@ -353,6 +353,10 @@ private struct MenuLyricPreview: View {
                         Text(statusText)
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                        if model.lyrics.state == .notFound {
+                            MenuBarSearchHint(model: model)
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
                     }
                 }
                 .id(moment.index ?? -1)
@@ -396,7 +400,7 @@ private struct MenuLyricPreview: View {
         switch model.lyrics.state {
         case .idle: return ""
         case .loading: return tr("正在找歌词…", "Looking for lyrics…")
-        case .notFound: return tr("没有找到这首歌的歌词。可以在歌词窗口里导入 LRC 文件。", "No lyrics found for this song. You can import an LRC file in the lyrics window.")
+        case .notFound: return tr("没有找到这首歌的歌词。可以手动搜索，或在歌词窗口里导入 LRC 文件。", "No lyrics found for this song. Search by hand, or import an LRC file in the lyrics window.")
         case .failed(let message): return message
         case .loaded(let document):
             switch document.kind {
@@ -750,5 +754,18 @@ private struct PopoverFocusClearer: NSViewRepresentable {
                 self?.window?.makeFirstResponder(nil)
             }
         }
+    }
+}
+
+/// "手动搜索…" in the menu-bar window: opens the search, then closes the
+/// window through SwiftUI's own dismiss action. Closing the NSWindow
+/// directly hid it but left MenuBarExtra counting it as open, and the
+/// next click on the icon did nothing (macOS 27.3).
+private struct MenuBarSearchHint: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ManualSearchHint(model: model, size: 12) { dismiss() }
     }
 }

@@ -134,9 +134,10 @@ struct DevicesMenu: View {
     }
 }
 
-/// "队列": what plays next, title · artist on the left and the length on
-/// the right, like Spotify's mini player. Music's songs can be clicked to
-/// play; Spotify has no public way to jump into its queue.
+/// "队列": what plays next, title · artist on the left, a heart for liked
+/// songs and the length on the right, like Spotify's mini player. Songs can
+/// be clicked to play. Above the next songs, out of sight until the list is
+/// scrolled up, are the ones from before the playing song.
 struct UpNextList: View {
     let model: AppModel
     var rowHeight: CGFloat = 24
@@ -144,9 +145,10 @@ struct UpNextList: View {
 
     var body: some View {
         let items = model.upNext
+        let earlier = model.upEarlier
         VStack(alignment: .leading, spacing: 4) {
             header
-            if items.isEmpty {
+            if items.isEmpty && earlier.isEmpty {
                 Text(model.upNextNote ?? tr("队列是空的", "The queue is empty"))
                     .font(.system(size: fontSize - 1))
                     .opacity(0.6)
@@ -155,14 +157,31 @@ struct UpNextList: View {
                     .padding(.top, 4)
                 Spacer(minLength: 0)
             } else {
-                ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(items) { item in
-                            row(item)
+                // Not lazy: with every row laid out, the jump to the first
+                // next song lands exactly, and there are at most ~50 rows.
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(earlier) { item in
+                                row(item)
+                            }
+                            ForEach(items) { item in
+                                row(item)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.never)
+                    .onChange(of: UpNextAnchor(first: items.first?.id, last: earlier.last?.id, earlier: earlier.count), initial: true) { _, anchor in
+                        // The next song at the top; what played before is a
+                        // scroll up away. With nothing next, the latest
+                        // earlier song sits at the bottom.
+                        if let first = anchor.first {
+                            proxy.scrollTo(first, anchor: .top)
+                        } else if let last = anchor.last {
+                            proxy.scrollTo(last, anchor: .bottom)
                         }
                     }
                 }
-                .scrollIndicators(.never)
                 if let note = model.upNextNote {
                     Text(note)
                         .font(.system(size: fontSize - 2))
@@ -190,7 +209,15 @@ struct UpNextList: View {
         UpNextRow(item: item, rowHeight: rowHeight, fontSize: fontSize) {
             model.playUpNext(item)
         }
+        .id(item.id)
     }
+}
+
+/// Where the list rests: it moves back there when the song changes.
+private struct UpNextAnchor: Equatable {
+    var first: String?
+    var last: String?
+    var earlier: Int
 }
 
 private struct UpNextRow: View {
@@ -212,11 +239,20 @@ private struct UpNextRow: View {
                 + Text(item.artist.isEmpty ? "" : " • " + item.artist).foregroundColor(.secondary))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                // Earlier songs are quieter than the ones still to come.
+                .opacity(item.isEarlier && !hovering ? 0.55 : 1)
             Spacer(minLength: 0)
+            if item.isLiked == true {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: max(7, fontSize - 4)))
+                    .foregroundStyle(Color.pink)
+                    .opacity(item.isEarlier && !hovering ? 0.6 : 0.95)
+                    .accessibilityLabel(tr("已点赞", "Liked"))
+            }
             if let duration = item.duration {
                 Text(TimeFormatter.string(duration))
                     .monospacedDigit()
-                    .opacity(0.6)
+                    .opacity(item.isEarlier && !hovering ? 0.4 : 0.6)
             }
         }
         .font(.system(size: fontSize))
@@ -237,7 +273,9 @@ private struct UpNextRow: View {
             .buttonStyle(.plain)
             .noKeyboardFocus()
             .onHover { hovering = $0 }
-            .help(tr("点击播放：\(item.title)", "Click to play: \(item.title)"))
+            .help(item.isEarlier
+                ? tr("点击再播一次：\(item.title)", "Click to play again: \(item.title)")
+                : tr("点击播放：\(item.title)", "Click to play: \(item.title)"))
         } else {
             content
         }

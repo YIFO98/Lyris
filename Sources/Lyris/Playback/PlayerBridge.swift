@@ -130,11 +130,12 @@ struct PlayerBridge: Sendable {
         }
     }
 
-    /// Music only: the songs after the playing one in its playlist, as
-    /// lines for `MusicUpNextOutput`. Empty when there is no playlist.
-    func readUpNext(limit: Int) async -> String {
+    /// Music only: the songs around the playing one in its playlist, as
+    /// lines for `MusicUpNextOutput`; "unavailable" when the playing song
+    /// has no playlist (Apple Music's online pages), empty at the end of one.
+    func readUpNext(limit: Int, earlier: Int) async -> String {
         guard source == .appleMusic else { return "" }
-        return (try? await run(Self.musicUpNextScript, arguments: [String(limit)])) ?? ""
+        return (try? await run(Self.musicUpNextScript, arguments: [String(limit), String(earlier)])) ?? ""
     }
 
     /// Writes the playing song's cover to `path`. Music has no cover
@@ -248,29 +249,42 @@ struct PlayerBridge: Sendable {
     end run
     """
 
+    /// A song played from Apple Music's online pages is a URL track with
+    /// no `current playlist`: asking for it is an error, which is told
+    /// apart here from a library playlist that has reached its last song.
     private static let musicUpNextScript = safeTextHandler + """
 
     on run argv
         if application id "\(PlayerSource.appleMusic.bundleIdentifier)" is not running then return ""
         set maxCount to (item 1 of argv) as integer
+        set earlierCount to (item 2 of argv) as integer
         tell application id "\(PlayerSource.appleMusic.bundleIdentifier)"
             try
                 set pl to current playlist
                 set currentIndex to index of current track
                 set total to count of tracks of pl
             on error
-                return ""
+                return "\(MusicUpNextOutput.unavailable)"
             end try
             set sep to ASCII character 31
             set output to ""
+            set firstIndex to currentIndex - earlierCount
+            if firstIndex < 1 then set firstIndex to 1
             set lastIndex to currentIndex + maxCount
             if lastIndex > total then set lastIndex to total
-            if lastIndex is less than or equal to currentIndex then return ""
-            repeat with k from (currentIndex + 1) to lastIndex
-                try
-                    set t to track k of pl
-                    set output to output & my safeText(name of t) & sep & my safeText(artist of t) & sep & my safeText(duration of t) & sep & (k as text) & linefeed
-                end try
+            repeat with k from firstIndex to lastIndex
+                if k is not currentIndex then
+                    try
+                        set t to track k of pl
+                        set place to "n"
+                        if k < currentIndex then set place to "e"
+                        set favoriteText to ""
+                        try
+                            set favoriteText to (favorited of t) as text
+                        end try
+                        set output to output & my safeText(name of t) & sep & my safeText(artist of t) & sep & my safeText(duration of t) & sep & (k as text) & sep & place & sep & favoriteText & linefeed
+                    end try
+                end if
             end repeat
             return output
         end tell
