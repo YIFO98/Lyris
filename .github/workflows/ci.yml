@@ -95,5 +95,5 @@ jobs:
       - name: Accessibility walk
         timeout-minutes: 15
         env:
-          AX_SCENARIOS: card card+loaded popup popup+loaded desktop island window window+loaded sheet sheet+loaded about all
+          AX_SCENARIOS: sheet sheet+late probe+plain probe+field probe+progress probe+unavailable probe+lazy probe+results probe+empty flat+field flat+unavailable flat+lazy flat+results flat+empty
         run: scripts/ax-check.sh

@@ -878,8 +878,32 @@ enum PreviewRenderer {
             let frame = IslandLayout.panelFrame(on: display, metrics: model.preferences.islandSize.metrics)
             host(IslandView(model: model, state: island), size: frame.size)
         }
+        // Probes for the search sheet: one piece of it at a time, in a
+        // sheet ("probe") or straight in a window ("flat").
+        let probeNames = ["plain", "field", "progress", "unavailable", "lazy", "results", "empty"]
+        if let name = probeNames.first(where: parts.contains), parts.contains("probe") || parts.contains("flat") {
+            let content = AccessibilityProbe(name: name, model: model)
+            let size = CGSize(width: 600, height: 520)
+            let root = parts.contains("probe")
+                ? AnyView(Color.gray.sheet(isPresented: .constant(true)) { content })
+                : AnyView(content)
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = CGRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            hosted.append(window)
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        if wants("sheet") {
+        if parts.contains("sheet"), parts.contains("late") {
+            // The lyrics window's own menu: the window first, the sheet
+            // two seconds later.
+            model.openLyricsWindow()
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            model.lyrics.showsManualSearch = true
+        } else if wants("sheet") {
             // The hint: the lyrics window and the search sheet in one go.
             model.searchLyricsByHand()
         } else if wants("window") {
@@ -899,6 +923,57 @@ enum PreviewRenderer {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
         timer.invalidate()
         say("AX-HOLD done")
+    }
+
+    /// One piece of the search sheet, for `holdForAccessibilityClient`.
+    private struct AccessibilityProbe: View {
+        let name: String
+        let model: AppModel
+
+        var body: some View {
+            switch name {
+            case "field":
+                VStack {
+                    TextField("probe", text: .constant("words"))
+                        .textFieldStyle(.roundedBorder)
+                    Button("Search") {}.keyboardShortcut(.defaultAction)
+                    Button("Close") {}.keyboardShortcut(.cancelAction)
+                }
+                .padding(18)
+                .frame(width: 540, height: 460)
+            case "progress":
+                ProgressView("Searching…").frame(width: 540, height: 460)
+            case "unavailable":
+                ContentUnavailableView {
+                    Label("No results", systemImage: "text.magnifyingglass")
+                } description: {
+                    Text("Try another spelling.")
+                }
+                .frame(width: 540, height: 460)
+            case "lazy":
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 6) {
+                        ForEach(0..<4, id: \.self) { index in
+                            HStack {
+                                Text("Row \(index)")
+                                Spacer()
+                                Button("Use") {}
+                            }
+                        }
+                    }
+                }
+                .frame(width: 540, height: 460)
+            case "results":
+                ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: [
+                    LyricsSearchHit(id: 1, title: "Vampire", artist: "Lyris Preview", album: "Sample Album", duration: 285, isSynced: true, lrc: "[00:12.00]First line"),
+                    LyricsSearchHit(id: 2, title: "Vampire (Live)", artist: "Lyris Preview", album: "Live", duration: 301, isSynced: false, lrc: "First line"),
+                ])
+            case "empty":
+                ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: [])
+            default:
+                Text("plain").frame(width: 540, height: 460)
+            }
+        }
     }
 
     /// Straight to the log: a hung run never flushes what `print` holds.
