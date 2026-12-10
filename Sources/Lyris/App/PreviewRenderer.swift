@@ -15,6 +15,13 @@ enum PreviewRenderer {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
+    /// The "menubar" accessibility scenario clicks the real menu-bar icon.
+    static var startsAfterLaunch: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["LYRIS_PREVIEW_SET"] == "accessibility"
+            && (environment["LYRIS_AX_SCENARIO"] ?? "").split(separator: "+").contains("menubar")
+    }
+
     static func render(to folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let model = AppModel.shared
@@ -830,11 +837,13 @@ enum PreviewRenderer {
         // "+": card, popup, desktop, island, window (the lyrics window),
         // sheet (the window with the search sheet; "late" puts the sheet
         // up two seconds after the window), about; "loaded" for a song
-        // that has lyrics; "probe" for the known system hang. Unset,
-        // everything but the probe shows at once.
+        // that has lyrics; "probe" for the known system hang; "menubar"
+        // for the real menu-bar window (see `MenuBarPopupWatch`). Unset,
+        // every surface shows at once.
         let scenario = environment["LYRIS_AX_SCENARIO"] ?? "all"
         let parts = Set(scenario.split(separator: "+").map(String.init))
         func wants(_ name: String) -> Bool { parts.contains("all") || parts.contains(name) }
+        let popupWatch = parts.contains("menubar") ? MenuBarPopupWatch(model: model, closesDirectly: parts.contains("oldclose")) : nil
 
         var hosted: [NSWindow] = []
         func host<V: View>(_ view: V, size: CGSize) {
@@ -933,6 +942,7 @@ enum PreviewRenderer {
         let started = Date()
         let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
             say("AX-HEARTBEAT \(Int(Date().timeIntervalSince(started) * 2))")
+            MainActor.assumeIsolated { popupWatch?.tick() }
         }
         RunLoop.current.add(timer, forMode: .common)
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
@@ -940,8 +950,56 @@ enum PreviewRenderer {
         say("AX-HOLD done")
     }
 
+    /// For `scripts/menubar-check.sh`, which clicks the menu-bar icon from
+    /// outside: logs when the window under the icon opens and closes, and
+    /// the first time it is open does what its "手动搜索…" button does.
+    @MainActor
+    private final class MenuBarPopupWatch {
+        private let model: AppModel
+        /// The earlier way, `NSWindow.close()`, kept to show the check
+        /// tells the two apart.
+        private let closesDirectly: Bool
+        private var wasOpen = false
+        private var openTicks = 0
+        private var hasActed = false
+
+        init(model: AppModel, closesDirectly: Bool) {
+            self.model = model
+            self.closesDirectly = closesDirectly
+        }
+
+        private var popup: NSWindow? {
+            NSApp.windows.first { window in
+                window.isVisible && !window.styleMask.contains(.titled)
+                    && !window.className.contains("StatusBar")
+                    && window.frame.width > 200 && window.frame.height > 100
+            }
+        }
+
+        func tick() {
+            let popup = popup
+            if (popup != nil) != wasOpen {
+                wasOpen = popup != nil
+                openTicks = 0
+                PreviewRenderer.say("AX-POPUP \(wasOpen ? "open" : "closed") \(popup?.className ?? "")")
+            }
+            guard let popup, !hasActed else { return }
+            openTicks += 1
+            guard openTicks >= 3 else { return }
+            hasActed = true
+            if closesDirectly {
+                model.searchLyricsByHand()
+                popup.close()
+            } else {
+                MenuBarPopup.close(popup)
+                model.searchLyricsByHand()
+            }
+            PreviewRenderer.say("AX-POPUP acted \(closesDirectly ? "close()" : "click")")
+        }
+    }
+
     /// Straight to the log: a hung run never flushes what `print` holds.
-    nonisolated private static func say(_ text: String) {
+    nonisolated fileprivate static func say(_ text: String) {
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 

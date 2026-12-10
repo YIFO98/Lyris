@@ -88,8 +88,8 @@ struct ManualSearchHint: View {
         Button {
             // The menu-bar window is the key one while it is clicked in.
             let popup = closesItsWindow ? NSApp.keyWindow : nil
+            if let popup, !popup.styleMask.contains(.titled) { MenuBarPopup.close(popup) }
             model.searchLyricsByHand()
-            if let popup, !popup.styleMask.contains(.titled) { popup.close() }
         } label: {
             Label(tr("手动搜索…", "Search by hand…"), systemImage: "magnifyingglass")
                 .labelStyle(.titleAndIcon)
@@ -100,6 +100,40 @@ struct ManualSearchHint: View {
         .buttonStyle(.plain)
         .noKeyboardFocus()
         .help(tr("在 LRCLIB 里手动搜这首歌的歌词，挑一份用", "Search LRCLIB for this song by hand and pick the lyrics to use"))
+    }
+}
+
+/// The window under the menu-bar icon.
+@MainActor
+enum MenuBarPopup {
+    /// Closes it the way a click on the icon does. `NSWindow.close()`
+    /// hides the window but leaves MenuBarExtra counting it as open: the
+    /// next click on the icon then did nothing, and only the second one
+    /// opened it.
+    static func close(_ window: NSWindow) {
+        guard window.isVisible else { return }
+        if let button = statusButton {
+            button.performClick(nil)
+        } else {
+            window.close()
+        }
+    }
+
+    /// Lyris has one menu-bar item; its button sits in a status-bar
+    /// window of this app.
+    private static var statusButton: NSStatusBarButton? {
+        for window in NSApp.windows {
+            if let view = window.contentView, let button = statusButton(in: view) { return button }
+        }
+        return nil
+    }
+
+    private static func statusButton(in view: NSView) -> NSStatusBarButton? {
+        if let button = view as? NSStatusBarButton { return button }
+        for child in view.subviews {
+            if let button = statusButton(in: child) { return button }
+        }
+        return nil
     }
 }
 

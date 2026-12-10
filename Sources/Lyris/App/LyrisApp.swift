@@ -76,6 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the lyrics window opens.
         NSApp.setActivationPolicy(.accessory)
         if let folder = PreviewRenderer.outputFolder {
+            if PreviewRenderer.startsAfterLaunch {
+                // The menu-bar icon is only there once launching is over.
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        PreviewRenderer.render(to: folder)
+                        exit(0)
+                    }
+                }
+                return
+            }
             PreviewRenderer.render(to: folder)
             exit(0)
         }
