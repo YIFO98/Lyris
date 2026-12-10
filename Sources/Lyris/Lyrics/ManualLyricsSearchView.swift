@@ -24,7 +24,11 @@ struct ManualLyricsSearchView: View {
     /// preview images.
     init(model: AppModel, previewQuery: String = "", previewHits: [LyricsSearchHit]? = nil) {
         self.model = model
-        _query = State(initialValue: previewQuery)
+        var initial = previewQuery
+        if LyricsWindowProbe.has("initquery"), previewHits == nil, let track = model.lyrics.track {
+            initial = Self.suggestion(for: track)
+        }
+        _query = State(initialValue: initial)
         _phase = State(initialValue: previewHits.map(Phase.results) ?? .idle)
         isPreview = previewHits != nil
     }
@@ -46,12 +50,20 @@ struct ManualLyricsSearchView: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField(tr("歌名、歌手，换英文名或罗马音试试", "Title, artist; try the English or romanized name"), text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(search)
-                Button(tr("搜索", "Search"), action: search)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+                if LyricsWindowProbe.has("nofield") {
+                    Text(query).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    TextField(tr("歌名、歌手，换英文名或罗马音试试", "Title, artist; try the English or romanized name"), text: $query)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(search)
+                }
+                if LyricsWindowProbe.has("noshortcut") {
+                    Button(tr("搜索", "Search"), action: search)
+                } else {
+                    Button(tr("搜索", "Search"), action: search)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }
             results(for: track)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,11 +83,18 @@ struct ManualLyricsSearchView: View {
         .padding(18)
         .frame(width: 540, height: 460)
         .onAppear {
-            guard !isPreview, query.isEmpty, let track else { return }
-            query = [TextNormalizer.primaryTitle(track.title), TextNormalizer.primaryArtist(track.artist)]
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
-            search()
+            guard !LyricsWindowProbe.has("noauto"), !LyricsWindowProbe.has("task") else { return }
+            if LyricsWindowProbe.has("deferred") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    searchForPlayingSong()
+                }
+            } else {
+                searchForPlayingSong()
+            }
+        }
+        .task {
+            if LyricsWindowProbe.has("task") { searchForPlayingSong() }
         }
         .onDisappear { searchTask?.cancel() }
     }
@@ -86,7 +105,11 @@ struct ManualLyricsSearchView: View {
         case .idle:
             Color.clear
         case .searching:
-            ProgressView(tr("正在搜索…", "Searching…"))
+            if LyricsWindowProbe.has("nospinner") {
+                Text(tr("正在搜索…", "Searching…")).foregroundStyle(.secondary)
+            } else {
+                ProgressView(tr("正在搜索…", "Searching…"))
+            }
         case .failed(let message):
             ContentUnavailableView {
                 Label(tr("搜索失败", "Search failed"), systemImage: "exclamationmark.triangle")
@@ -116,20 +139,41 @@ struct ManualLyricsSearchView: View {
         }
     }
 
+    private static func suggestion(for track: Track) -> String {
+        [TextNormalizer.primaryTitle(track.title), TextNormalizer.primaryArtist(track.artist)]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private func searchForPlayingSong() {
+        guard !isPreview, case .idle = phase, let track = model.lyrics.track else { return }
+        if query.isEmpty { query = Self.suggestion(for: track) }
+        search()
+    }
+
+    private static func probeLog(_ text: String) {
+        guard !LyricsWindowProbe.parts.isEmpty else { return }
+        FileHandle.standardError.write(Data(("AX-PHASE " + text + "\n").utf8))
+    }
+
     private func search() {
         let words = query.trimmingCharacters(in: .whitespaces)
         guard !words.isEmpty else { return }
         searchTask?.cancel()
         phase = .searching
+        Self.probeLog("searching")
+        if LyricsWindowProbe.has("stay") { return }
         searchTask = Task {
             do {
                 let hits = try await model.lyrics.searchLRCLIB(words)
                 guard !Task.isCancelled else { return }
                 phase = .results(hits)
+                Self.probeLog("results \(hits.count)")
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
                 phase = .failed(LyricsController.message(for: error))
+                Self.probeLog("failed")
             }
         }
     }
