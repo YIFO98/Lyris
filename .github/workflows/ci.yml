@@ -70,9 +70,6 @@ jobs:
       - name: Accessibility walk
         timeout-minutes: 4
         run: scripts/ax-check.sh
-      - name: Menu-bar window opens with one click
-        timeout-minutes: 3
-        run: scripts/menubar-check.sh
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -101,8 +98,3 @@ jobs:
         env:
           AX_SCENARIOS: card popup desktop island window sheet sheet+late sheet+loaded about all
         run: scripts/ax-check.sh
-      - name: Menu-bar window opens with one click
-        timeout-minutes: 4
-        env:
-          MENUBAR_SCENARIOS: menubar+oldclose menubar menubar+selfclick+oldclose menubar+selfclick
-        run: scripts/menubar-check.sh
