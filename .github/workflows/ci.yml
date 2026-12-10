@@ -78,8 +78,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The same walk on macOS 27, where a real Mac hung (2026-12-09). Kept
-  # apart so a toolchain difference there does not block the main job.
+  # The same walk on macOS 27, one surface at a time. A real Mac hung there
+  # with the search sheet up (2026-12-09) and macOS 26 does not show it.
+  # Kept apart so a toolchain difference there does not block the main job.
   accessibility:
     name: Accessibility walk (macOS 27)
     runs-on: xcode-27
@@ -95,5 +96,5 @@ jobs:
       - name: Accessibility walk
         timeout-minutes: 15
         env:
-          AX_SCENARIOS: sheet sheet+late sheet+loaded wsheet+real wsheet+flip wsheet+results probe+flip probe+real all
+          AX_SCENARIOS: card popup desktop island window sheet sheet+late sheet+loaded about all
         run: scripts/ax-check.sh

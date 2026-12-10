@@ -828,8 +828,10 @@ enum PreviewRenderer {
         let seconds = environment["LYRIS_AX_HOLD"].flatMap(TimeInterval.init) ?? 200
         // `LYRIS_AX_SCENARIO` narrows it down to some surfaces, joined by
         // "+": card, popup, desktop, island, window (the lyrics window),
-        // sheet (the window with the search sheet), about; and "loaded"
-        // for a song that has lyrics. Unset, everything shows at once.
+        // sheet (the window with the search sheet; "late" puts the sheet
+        // up two seconds after the window), about; "loaded" for a song
+        // that has lyrics; "probe" for the known system hang. Unset,
+        // everything but the probe shows at once.
         let scenario = environment["LYRIS_AX_SCENARIO"] ?? "all"
         let parts = Set(scenario.split(separator: "+").map(String.init))
         func wants(_ name: String) -> Bool { parts.contains("all") || parts.contains(name) }
@@ -878,20 +880,13 @@ enum PreviewRenderer {
             let frame = IslandLayout.panelFrame(on: display, metrics: model.preferences.islandSize.metrics)
             host(IslandView(model: model, state: island), size: frame.size)
         }
-        // Probes for the search sheet: one piece of it at a time, in a
-        // sheet ("probe") or straight in a window ("flat").
-        let probeNames = ["plain", "field", "progress", "unavailable", "lazy", "results", "empty", "real", "flip"]
-        let probeHosts = ["probe", "wsheet", "flat"]
-        if let name = probeNames.first(where: parts.contains), let probeHost = probeHosts.first(where: parts.contains) {
-            let content = AccessibilityProbe(name: name, model: model)
-            let size = CGSize(width: 600, height: 520)
-            let root: AnyView = switch probeHost {
-            case "probe": AnyView(Color.gray.sheet(isPresented: .constant(true)) { content })
-            case "wsheet": AnyView(Color.gray.background { WindowSheet(isPresented: true, onDismiss: {}) { content } })
-            default: AnyView(content)
-            }
+        if parts.contains("probe") {
+            // The search in SwiftUI's own `.sheet`: the arrangement that
+            // hangs on macOS 27 (see `WindowSheet`). Not in the CI set;
+            // run it to see whether a later macOS has fixed it.
+            let root = Color.gray.sheet(isPresented: .constant(true)) { ManualLyricsSearchView(model: model) }
             let hosting = NSHostingView(rootView: root)
-            hosting.frame = CGRect(origin: .zero, size: size)
+            hosting.frame = CGRect(x: 0, y: 0, width: 600, height: 520)
             let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = hosting
@@ -943,82 +938,6 @@ enum PreviewRenderer {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
         timer.invalidate()
         say("AX-HOLD done")
-    }
-
-    /// One piece of the search sheet, for `holdForAccessibilityClient`.
-    private struct AccessibilityProbe: View {
-        let name: String
-        let model: AppModel
-
-        var body: some View {
-            switch name {
-            case "field":
-                VStack {
-                    TextField("probe", text: .constant("words"))
-                        .textFieldStyle(.roundedBorder)
-                    Button("Search") {}.keyboardShortcut(.defaultAction)
-                    Button("Close") {}.keyboardShortcut(.cancelAction)
-                }
-                .padding(18)
-                .frame(width: 540, height: 460)
-            case "progress":
-                ProgressView("Searching…").frame(width: 540, height: 460)
-            case "unavailable":
-                ContentUnavailableView {
-                    Label("No results", systemImage: "text.magnifyingglass")
-                } description: {
-                    Text("Try another spelling.")
-                }
-                .frame(width: 540, height: 460)
-            case "lazy":
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 6) {
-                        ForEach(0..<4, id: \.self) { index in
-                            HStack {
-                                Text("Row \(index)")
-                                Spacer()
-                                Button("Use") {}
-                            }
-                        }
-                    }
-                }
-                .frame(width: 540, height: 460)
-            case "results":
-                ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: [
-                    LyricsSearchHit(id: 1, title: "Vampire", artist: "Lyris Preview", album: "Sample Album", duration: 285, isSynced: true, lrc: "[00:12.00]First line"),
-                    LyricsSearchHit(id: 2, title: "Vampire (Live)", artist: "Lyris Preview", album: "Live", duration: 301, isSynced: false, lrc: "First line"),
-                ])
-            case "empty":
-                ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: [])
-            case "real":
-                ManualLyricsSearchView(model: model)
-            case "flip":
-                AccessibilityFlipProbe()
-            default:
-                Text("plain").frame(width: 540, height: 460)
-            }
-        }
-    }
-
-    /// A branch that swaps two seconds after it shows, like a search that
-    /// comes back.
-    private struct AccessibilityFlipProbe: View {
-        @State private var isDone = false
-
-        var body: some View {
-            VStack {
-                if isDone {
-                    Text("Done")
-                } else {
-                    Text("Working")
-                }
-            }
-            .frame(width: 540, height: 460)
-            .task {
-                try? await Task.sleep(for: .seconds(2))
-                isDone = true
-            }
-        }
     }
 
     /// Straight to the log: a hung run never flushes what `print` holds.
