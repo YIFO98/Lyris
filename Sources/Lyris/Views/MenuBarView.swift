@@ -67,14 +67,14 @@ struct MenuBarView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Button {
+            OpensWindowButton {
                 model.openLyricsWindow()
             } label: {
                 Label(tr("歌词窗口", "Lyrics"), systemImage: "quote.bubble")
             }
             Spacer()
             PopupStyleMenu(model: model)
-            Button {
+            OpensWindowButton {
                 model.openSettings()
             } label: {
                 Label(tr("设置", "Settings"), systemImage: "gear")
@@ -242,7 +242,11 @@ private struct PlayerStatusView: View {
                     if player.source == .spotify {
                         Link(tr("下载 Spotify", "Download Spotify"), destination: URL(string: "https://www.spotify.com/download/mac/")!)
                     }
-                    Button(tr("设置…", "Settings…")) { model.openSettings() }
+                    OpensWindowButton {
+                        model.openSettings()
+                    } label: {
+                        Text(tr("设置…", "Settings…"))
+                    }
                 }
             }
         case .notRunning:
@@ -753,6 +757,24 @@ private struct PopoverFocusClearer: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.window?.makeFirstResponder(nil)
             }
+        }
+    }
+}
+
+/// A button in the menu-bar window that opens another window. The menu-bar
+/// window closes behind it, the same way as under `MenuBarSearchHint`;
+/// left alone it stayed up over the window it had just opened.
+private struct OpensWindowButton<ButtonLabel: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> ButtonLabel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button {
+            action()
+            dismiss()
+        } label: {
+            label()
         }
     }
 }
