@@ -6,7 +6,7 @@
 
 > **English**: Lyris is a native macOS menu bar app that shows time-synced lyrics for Spotify and Apple Music, with automatic translation, an Island for notched displays, a card, desktop lyrics and an immersive full-screen view. The interface is available in English and Simplified Chinese (Settings › General › Language). Requires an Apple Silicon Mac with macOS 14 or later.
 
-**[下载 2.0 测试版](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0-beta.2)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
+**[下载 2.0](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
 
 <p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
 
@@ -22,7 +22,7 @@
 
 ### 2. 五种形态，每块屏幕各选各的
 
-- **灵动岛**：刘海屏上顶部纯黑、接住摄像头，往下溶进封面渐变；外接屏上整块铺满。展开后有控制条和内嵌队列。
+- **灵动岛**：贴着屏幕顶边，顶部纯黑、往下溶进封面渐变，刘海屏上正好接住摄像头；也可以选整块通铺。展开后有控制条和内嵌队列。
 - **小卡片和桌面歌词**：随手拖，松手吸附屏幕边缘和正中；悬停出现控制条、音量条和队列。背景可选封面渐变、液态玻璃（macOS 26 的真玻璃，浅色网页上不发灰）、磨砂或纯色，一根「浓淡」滑块调到顺眼，`↺` 一键复位。
 - **沉浸全屏**：大封面加双语大字，正在唱的一句从左到右亮起来。Esc 退出，空格暂停。
 - **菜单栏实时歌词**：顶部菜单栏直接滚动当前一句，可选双语滚动、优先译文或只显示原文，能限宽避开刘海。
@@ -58,16 +58,18 @@
 ## 下载和第一次打开
 
 1. 到 [Releases](https://github.com/YIFO98/Lyris/releases) 下载最新的 `Lyris-….zip`，双击解压，把 `Lyris.app` 拖进「应用程序」文件夹。
-2. 第一次双击时 macOS 会说无法验证开发者（测试版没有经过 Apple 公证）。先点「完成」，再打开「系统设置 › 隐私与安全性」，往下滚到「安全性」，点「仍要打开」，输入登录密码。这个按钮在你尝试打开后一小时内有效，之后就能正常双击打开。（[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)）
+2. 第一次双击时 macOS 会说无法验证开发者（Lyris 没有经过 Apple 公证）。先点「完成」，再打开「系统设置 › 隐私与安全性」，往下滚到「安全性」，点「仍要打开」，输入登录密码。这个按钮在你尝试打开后一小时内有效，之后就能正常双击打开。（[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)）
 3. Lyris 不在程序坞里显示，打开后到屏幕右上角菜单栏找带符尾的 L 形图标。
 4. 在 Spotify 或「音乐」里放一首歌，macOS 会问「Lyris 想要控制 Spotify」（或「音乐」），点「好」。点错了可以到「系统设置 › 隐私与安全性 › 自动化」里，打开 Lyris 下面对应的开关。
 5. 可选：用 API 翻译时在「设置 › 翻译」填 Key；要收藏、歌单和队列时在「设置 › 通用」登录 Spotify，那里有拿 Client ID 的三步说明。
 
-测试版是临时签名（ad hoc）的，装了新版本后 macOS 可能会再问一次自动化权限，再点一次「好」即可。
+安装包是临时签名（ad hoc）的，装了新版本后 macOS 可能会再问一次自动化权限，再点一次「好」即可。
 
 ## 其他功能
 
 - **歌词窗口**：封面颜色做的渐变背景，整页歌词跟着播放滚动，点任意一句跳过去；可以导入、导出 LRC，手动校准时间。
+- **手动搜索歌词**：没找到歌词时，自己输入歌名和歌手搜 LRCLIB，从候选里挑一个绑定到这首歌。入口在「没有找到歌词」的提示和悬浮歌词的右键菜单里。
+- **卡片缩放和队列回看**：小卡片拖边或拖角自由缩放，够大时显示大封面；队列往上滚能回看之前播过的歌，登录 Spotify 后收藏过的歌带红心标记。
 - **唱到哪亮到哪**：LRC 没有逐字时间，按这句大概要唱多久推进，句后长间奏不会拖慢。
 - **快捷键和自动隐藏**：全局快捷键（默认 ⌃⌥⌘ 加 L / S / ← / → / F）显示隐藏、收藏、校准、沉浸全屏；指定的应用（默认 OBS）运行时自动隐藏屏幕上的歌词；`lyris://hide` 等链接可以交给「快捷指令」按专注模式自动隐藏。
 - **选屏**：自动选屏（刘海屏 → 内建屏 → 有菜单栏的屏），显示器插拔或重新排列后按同一规则重新摆放。
