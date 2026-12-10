@@ -324,8 +324,8 @@ private struct GeneralSettings: View {
                 ))
             } footer: {
                 SettingsNote(
-                    tr("Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色。", "Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors."),
-                    details: tr("Lyris 先向「音乐」App 多要两次（1 秒和 3 秒后）；还是没有，才向 Apple 的 iTunes 搜索接口按歌名和歌手找这首歌的封面。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一首歌（同歌手、时长相差 2 秒以内）或同一张专辑才用。关掉后不再为封面向 Apple 发送。", "Lyris first asks the Music app twice more (after 1 and 3 seconds). Only if there is still none does it ask Apple’s iTunes Search API for the song’s cover by title and artist. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same song (same artist, length within 2 seconds) or the same album. Turn this off and nothing is sent to Apple for covers.")
+                    tr("默认关。Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色；打开后会到 Apple 的曲库里找。", "Off by default. Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors. Turn this on to look covers up in Apple’s catalogue."),
+                    details: tr("不管开没开，Lyris 都会先向「音乐」App 多要两次（1 秒和 3 秒后）。打开这一项后，还是没有时才向 Apple 的 iTunes 搜索接口按歌名和歌手找这首歌的封面。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一首歌（同歌手、时长相差 2 秒以内）或同一张专辑才用。关着的时候不会为封面向 Apple 发送任何东西。", "On or off, Lyris first asks the Music app twice more (after 1 and 3 seconds). With this on, if there is still no cover, it asks Apple’s iTunes Search API for the song’s cover by title and artist. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same song (same artist, length within 2 seconds) or the same album. While this is off, nothing is sent to Apple for covers.")
                 )
             }
 
