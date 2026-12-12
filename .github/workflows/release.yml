@@ -164,13 +164,16 @@ jobs:
           cp latest.json .build/pages-dist/latest.json
           cp "$NAME" ".build/pages-dist/$NAME"
           cp "$NAME" .build/pages-dist/Lyris-latest.zip
-          PACK_URL="https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json"
-          if curl -fsSL --max-time 15 "$PACK_URL" -o .build/translations-pack.tmp 2>/dev/null \
-             && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert isinstance(d.get("entries"), list)' .build/translations-pack.tmp 2>/dev/null; then
-            mv .build/translations-pack.tmp .build/pages-dist/translations-pack.json
-            echo "Mirrored translations-pack.json into Cloudflare Pages bundle"
+          # Format 2 only (no lyric text). Lyris 2.1.0 reads translations-pack.json
+          # and cannot use hashed keys, so that old name is never published again.
+          PACK="translations-pack-v2.json"
+          PACK_URL="https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/$PACK"
+          if curl -fsSL --max-time 15 "$PACK_URL" -o .build/pack.tmp 2>/dev/null \
+             && python3 -I scripts/check-translations-pack.py .build/pack.tmp; then
+            mv .build/pack.tmp ".build/pages-dist/$PACK"
+            echo "Mirrored $PACK into the Pages bundle"
           else
-            rm -f .build/translations-pack.tmp
-            echo "Skipped translations-pack.json mirror (upstream pack not published or unreachable)"
+            rm -f .build/pack.tmp
+            echo "Skipped the $PACK mirror (not published, unreachable, or not format 2)"
           fi
           npx --yes wrangler@4.173.1 pages deploy .build/pages-dist --project-name="$CF_PROJECT" --branch=main

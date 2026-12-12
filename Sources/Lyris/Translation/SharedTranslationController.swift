@@ -5,7 +5,7 @@ import Observation
 import UniformTypeIdentifiers
 
 /// Manages strictly opt-in, one-way read-only pulls of the static open-source
-/// shared translation pack (`translations-pack.json`) and sanitized contributor
+/// shared translation pack (`translations-pack-v2.json`) and sanitized contributor
 /// JSON exports.
 @MainActor
 @Observable
@@ -119,7 +119,7 @@ final class SharedTranslationController {
         }
     }
 
-    /// Manually downloads and merges `translations-pack.json` from the ordered
+    /// Manually downloads and merges the shared pack from the ordered
     /// China-direct / GitHub / mirror sources.
     func syncNow(onComplete: (@MainActor () async -> Void)? = nil) {
         guard !isSyncing else { return }
@@ -176,8 +176,8 @@ final class SharedTranslationController {
                     )
                 } else {
                     self.exportNote = tr(
-                        "已导出 \(pack.entries.count) 首脱敏译文到「\(destination.lastPathComponent)」（已剔除全部时间戳与播放器来源）。",
-                        "Exported \(pack.entries.count) sanitized translations to “\(destination.lastPathComponent)” (all timestamps and player sources stripped)."
+                        "已导出 \(pack.entries.count) 首脱敏译文到「\(destination.lastPathComponent)」（歌词原句只留哈希，已剔除全部时间戳与播放器来源）。",
+                        "Exported \(pack.entries.count) sanitized translations to “\(destination.lastPathComponent)” (lyric lines kept only as hashes; all timestamps and player sources stripped)."
                     )
                 }
             } catch {
@@ -208,6 +208,7 @@ final class SharedTranslationController {
 
         var decodedPack: SharedTranslationPack?
         var sawNotFound = false
+        var sawNewerFormat = false
         var lastError: Error?
 
         for url in candidateURLs {
@@ -215,6 +216,10 @@ final class SharedTranslationController {
             do {
                 let data = try await Self.fetchPackData(from: url, userAgent: userAgent)
                 let pack = try JSONDecoder().decode(SharedTranslationPack.self, from: data)
+                guard pack.isReadable else {
+                    sawNewerFormat = true
+                    continue
+                }
                 decodedPack = pack
                 break
             } catch is CancellationError {
@@ -232,10 +237,16 @@ final class SharedTranslationController {
         guard !Task.isCancelled else { return }
         guard let pack = decodedPack else {
             guard !quiet else { return }
-            if sawNotFound {
+            let fileName = SharedTranslationSourceResolver.packFileName
+            if sawNewerFormat {
                 syncError = tr(
-                    "开源共享词库暂未发布词包文件（translations-pack.json，HTTP 404），欢迎点击下方按钮导出并提交第一份贡献。",
-                    "The open-source shared translation pack has not been published yet (translations-pack.json, HTTP 404). Feel free to export and submit the first contribution below."
+                    "共享词库换了新格式，这个版本读不了。更新 Lyris 后再同步。",
+                    "The shared pack uses a newer format than this version can read. Update Lyris, then sync again."
+                )
+            } else if sawNotFound {
+                syncError = tr(
+                    "开源共享词库暂未发布词包文件（\(fileName)，HTTP 404），欢迎点击下方按钮导出并提交第一份贡献。",
+                    "The open-source shared translation pack has not been published yet (\(fileName), HTTP 404). Feel free to export and submit the first contribution below."
                 )
             } else {
                 let detail = lastError?.localizedDescription ?? tr("网络连接不可用", "Network unavailable")
