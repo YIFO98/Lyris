@@ -41,14 +41,6 @@ cat "$log"
 # Lyris killed it and went on asking for two seconds. Is it back?
 back="$(pgrep -x "System Events" | head -1)"
 echo "EVENTS-CHECK after the kill System Events is process ${back:-none}"
-# For comparison: the same question by bundle identifier does launch it.
-if [ -z "$back" ]; then
-  osascript -e 'tell application id "com.apple.systemevents" to get name' >/dev/null 2>&1
-  sleep 1
-  if pgrep -x "System Events" >/dev/null 2>&1; then
-    echo "EVENTS-CHECK for comparison: an event by bundle identifier started System Events again"
-  fi
-fi
 
 if grep -q '^EVENTS-PROBE skipped' "$log" || grep -q '^EVENTS-PROBE error=-1743' "$log"; then
   echo "EVENTS-CHECK SKIPPED: this machine does not let Lyris send Apple events"

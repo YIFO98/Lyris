@@ -357,6 +357,7 @@ public actor LyricsStore {
     ) -> (imported: Int, skippedExisting: Int) {
         var imported = 0
         var skippedExisting = 0
+        guard pack.isReadable else { return (imported: 0, skippedExisting: 0) }
 
         for entry in pack.entries {
             let fingerprint = entry.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -436,7 +437,8 @@ public actor LyricsStore {
 
     /// Exports all non-system (`!apple`) translations as a sanitized static pack
     /// with zero timestamps (`storedAt`), zero player `source`, and deterministic
-    /// `artist` / `title` ordering.
+    /// `artist` / `title` ordering. Original lines are replaced by
+    /// `SharedLineKey` hashes, so the file holds no lyric text.
     public func exportSanitizedPack(generatedOn: String) -> SharedTranslationPack {
         struct Candidate {
             var storedAt: Date
@@ -457,7 +459,9 @@ public actor LyricsStore {
             let cleanedTranslations = record.translations.reduce(into: [String: String]()) { acc, pair in
                 let key = pair.key.trimmingCharacters(in: .whitespacesAndNewlines)
                 let value = pair.value.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !key.isEmpty, !value.isEmpty {
+                // A line "translated" to itself (names, "oh oh") is never
+                // shown and would put the lyric text back in the file.
+                if !key.isEmpty, !value.isEmpty, value != key {
                     acc[pair.key] = value
                 }
             }
@@ -479,7 +483,7 @@ public actor LyricsStore {
                 title: cleanTitle,
                 artist: cleanArtist,
                 style: style,
-                translations: cleanedTranslations
+                translations: SharedLineKey.hashed(cleanedTranslations)
             )
             let candidate = Candidate(
                 storedAt: record.storedAt,

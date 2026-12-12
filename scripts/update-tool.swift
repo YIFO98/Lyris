@@ -9,7 +9,14 @@ import Foundation
 //   swift scripts/update-tool.swift keygen [--json]
 //   LYRIS_UPDATE_PRIVATE_KEY=<b64> swift scripts/update-tool.swift manifest \
 //     --version 2.0.1 --zip Lyris-2.0.1.zip [--notes-file docs/release-notes/v2.0.1.md] \
-//     [--base-url https://...] [--repo YIFO98/Lyris] [--output latest.json]
+//     [--base-url https://...] [--repo YIFO98/Lyris] [--output latest.json] \
+//     [--require-signature]
+//   swift scripts/update-tool.swift verify --zip Lyris-2.0.1.zip [--manifest latest.json] \
+//     [--version 2.0.1] [--public-key <b64>]
+//
+// `keygen` prints the private key. Run it on your own Mac, never in CI or
+// anywhere that keeps a log, and keep a copy of the private key offline:
+// builds that carry the public key only ever accept updates signed with it.
 
 struct ReleaseEntry: Codable {
     var version: String
@@ -322,6 +329,7 @@ func runManifest(args: [String]) throws {
 func runVerify(args: [String]) throws {
     var manifestPath = "latest.json"
     var zipPath: String?
+    var versionArg: String?
     var pubKeyArg = ProcessInfo.processInfo.environment["LYRIS_UPDATE_PUBLIC_KEY"] ?? ""
 
     var index = 0
@@ -335,6 +343,7 @@ func runVerify(args: [String]) throws {
         switch arg {
         case "--manifest": manifestPath = try nextValue()
         case "--zip": zipPath = try nextValue()
+        case "--version": versionArg = try nextValue()
         case "--public-key": pubKeyArg = try nextValue()
         default:
             throw ToolError.usage("Unknown option for verify: \(arg)")
@@ -352,7 +361,16 @@ func runVerify(args: [String]) throws {
 
     let feed = try JSONDecoder().decode(PartialFeed.self, from: manifestData)
     let entry: ReleaseEntry
-    if let s = feed.stable {
+    if let wanted = versionArg {
+        // A manifest holds a stable and a beta entry. Check the one that
+        // was just written, not whichever comes first.
+        let version = try normalizeVersion(wanted).version
+        let flat = try? JSONDecoder().decode(ReleaseEntry.self, from: manifestData)
+        guard let match = [feed.stable, feed.beta, flat].compactMap({ $0 }).first(where: { $0.version == version }) else {
+            throw ToolError.signatureFailed("no entry for version \(version) in \(manifestPath)")
+        }
+        entry = match
+    } else if let s = feed.stable {
         entry = s
     } else if let b = feed.beta {
         entry = b
@@ -389,8 +407,8 @@ func runVerify(args: [String]) throws {
 let usageText = """
 Usage:
   swift scripts/update-tool.swift keygen [--json]
-  swift scripts/update-tool.swift manifest --version <semver> --zip <path> [--notes-file <md>] [--base-url <url>] [--repo <owner/name>] [--output latest.json]
-  swift scripts/update-tool.swift verify --zip <path> [--manifest latest.json] [--public-key <base64>]
+  swift scripts/update-tool.swift manifest --version <semver> --zip <path> [--notes-file <md>] [--base-url <url>] [--repo <owner/name>] [--output latest.json] [--require-signature]
+  swift scripts/update-tool.swift verify --zip <path> [--manifest latest.json] [--version <semver>] [--public-key <base64>]
 """
 
 do {

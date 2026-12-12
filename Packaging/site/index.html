@@ -4609,7 +4609,7 @@
           })
           .catch(function () {});
 
-        fetch('./translations-pack.json', { cache: 'default' })
+        fetch('./translations-pack-v2.json', { cache: 'default' })
           .then(function (res) {
             if (!res.ok) throw new Error('HTTP ' + res.status);
             return res.json();

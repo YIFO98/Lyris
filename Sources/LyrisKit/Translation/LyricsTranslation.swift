@@ -220,16 +220,31 @@ public enum TranslationPlanner {
 
     /// Attaches translations to every line with the same text. A
     /// translation identical to its line (names, "oh oh") is dropped.
+    /// Translations from a shared pack are keyed by a hash of the line
+    /// (`SharedLineKey`) and are found the same way.
     public static func apply(_ translations: [String: String], to document: LyricsDocument) -> LyricsDocument {
         var result = document
+        let hasHashedKeys = translations.keys.contains(where: SharedLineKey.isHashed)
         for index in result.lines.indices {
             let text = normalized(result.lines[index].text)
-            guard let translation = translations[text]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !translation.isEmpty,
+            guard let translation = translation(of: text, in: translations, hashedKeys: hasHashedKeys),
                   translation != text else { continue }
             result.lines[index].translation = translation
         }
         return result
+    }
+
+    /// How many of `lines` (as `uniqueLines` gives them) have a translation
+    /// in `translations`.
+    public static func coveredLineCount(of lines: [String], in translations: [String: String]) -> Int {
+        let hasHashedKeys = translations.keys.contains(where: SharedLineKey.isHashed)
+        return lines.filter { translation(of: $0, in: translations, hashedKeys: hasHashedKeys) != nil }.count
+    }
+
+    private static func translation(of text: String, in translations: [String: String], hashedKeys: Bool) -> String? {
+        let found = translations[text] ?? (hashedKeys ? translations[SharedLineKey.key(for: text)] : nil)
+        guard let trimmed = found?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     /// Stable fingerprint of the lines, so a cached translation is only
@@ -356,13 +371,20 @@ public struct TranslationArchive: Sendable {
     ) async -> TranslationOutcome? {
         guard TranslationPlanner.needsTranslation(document) else { return nil }
         let lines = TranslationPlanner.uniqueLines(in: document)
-        let candidates = await store.archivedTranslations(
+        let allCandidates = await store.archivedTranslations(
             lyricsKey: track.lyricsKey,
             targetLanguage: targetLanguage,
             fingerprint: TranslationPlanner.fingerprint(of: lines),
             title: track.title,
             artist: track.artist
         )
+        // A shared-pack entry that fits none of these lines (a pack in a
+        // format this version reads wrongly, say) must not hide the song
+        // from the system translation and the API.
+        let candidates = allCandidates.filter { candidate in
+            !TranslationIdentity.isSharedPack(candidate.identity)
+                || TranslationPlanner.coveredLineCount(of: lines, in: candidate.translations) > 0
+        }
         let preferred = identities.lazy.compactMap { identity in candidates.first { $0.identity == identity } }.first
         let chosen = exactly ? preferred : preferred
             ?? candidates.first { !TranslationIdentity.isSystem($0.identity) && !TranslationIdentity.isSharedPack($0.identity) }

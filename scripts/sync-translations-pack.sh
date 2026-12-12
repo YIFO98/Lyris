@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# Exports and merges sanitized non-system translations into `translations-pack.json`
-# for the open-source `Lyris-Translations` repository or Cloudflare Pages mirror.
+# Exports and merges sanitized non-system translations into `translations-pack-v2.json`
+# for the `Lyris-Translations` repository or the project's download site.
 #
-# Zero timestamps (`storedAt`), zero player `source` tags, and zero API endpoints
-# are ever written into the output file.
+# Format 2: no lyric text. Each translation is keyed by "h1:" plus the first
+# 16 hex digits of the SHA-256 of its original line (as Lyris stored it), the
+# same key `SharedLineKey.key(for:)` computes in the app. No timestamps
+# (`storedAt`), player `source` tags or API endpoints are written either.
+# A format-1 pack given to --merge (keys are the original lines) is converted.
 #
 # Usage:
 #   scripts/sync-translations-pack.sh [--archive-dir <TranslationsDir>] \
-#     [--merge <existing-translations-pack.json>] \
-#     [--output <translations-pack.json>]
+#     [--merge <existing-pack.json>] \
+#     [--output <translations-pack-v2.json>]
 set -euo pipefail
 
 ARCHIVE_DIR="${LYRIS_TRANSLATIONS_DIR:-$HOME/Library/Application Support/Lyris/Lyrics/Translations}"
 MERGE_FILE=""
-OUTPUT_FILE="translations-pack.json"
+OUTPUT_FILE="translations-pack-v2.json"
 
 usage() {
   cat <<'EOF'
@@ -23,9 +26,9 @@ Usage:
 Options:
   --archive-dir <dir>   Local Lyris Translations directory to scan
                         (default: ~/Library/Application Support/Lyris/Lyrics/Translations)
-  --merge <pack.json>   Existing translations-pack.json to merge non-destructively
+  --merge <pack.json>   Existing pack (format 1 or 2) to merge non-destructively
                         (local archive entries take priority on matching fingerprint+language)
-  --output <pack.json>  Destination JSON path (default: ./translations-pack.json)
+  --output <pack.json>  Destination JSON path (default: ./translations-pack-v2.json)
   -h, --help            Show this help message
 EOF
 }
@@ -62,8 +65,10 @@ done
 GENERATED_ON="$(TZ=America/Los_Angeles date +%Y-%m-%d)"
 
 python3 - "$ARCHIVE_DIR" "$MERGE_FILE" "$OUTPUT_FILE" "$GENERATED_ON" <<'PY'
+import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -73,6 +78,15 @@ output_path = Path(sys.argv[3]).expanduser()
 generated_on = sys.argv[4]
 
 VALID_STYLES = {"literal", "natural", "poetic"}
+HASHED_KEY = re.compile(r"h1:[0-9a-f]{16}")
+
+
+def line_key(line: str) -> str:
+    """Same as SharedLineKey.key(for:) in LyrisKit. Lines are hashed exactly
+    as Lyris stored them (it trims them before storing)."""
+    if HASHED_KEY.fullmatch(line):
+        return line
+    return "h1:" + hashlib.sha256(line.encode("utf-8")).hexdigest()[:16]
 
 
 def parse_record_parts(record: dict):
@@ -106,12 +120,20 @@ def clean_str(val):
 
 
 def clean_translations(raw):
+    """Translations keyed by line hash. A plain line wins over a hash of it.
+    A "translation" that is just the line again (names, "oh oh") is dropped:
+    Lyris never shows it, and it would put the lyric text back in the file."""
     if not isinstance(raw, dict):
         return {}
-    out = {}
+    hashed, plain = {}, {}
     for k, v in raw.items():
         if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
-            out[k] = v.strip()
+            if v.strip() == k.strip():
+                continue
+            (hashed if HASHED_KEY.fullmatch(k) else plain)[k] = v.strip()
+    out = dict(hashed)
+    for k, v in plain.items():
+        out[line_key(k)] = v
     return out
 
 
@@ -219,9 +241,13 @@ entries.sort(
 pack = {
     "count": len(entries),
     "entries": entries,
-    "formatVersion": 1,
+    "formatVersion": 2,
     "generatedOn": generated_on,
 }
+
+plain_left = sum(1 for e in entries for k in e["translations"] if not HASHED_KEY.fullmatch(k))
+if plain_left:
+    sys.exit(f"Refusing to write: {plain_left} translation keys are still lyric text")
 
 output_path.parent.mkdir(parents=True, exist_ok=True)
 tmp_path = output_path.with_suffix(output_path.suffix + ".tmp")
@@ -230,5 +256,5 @@ with tmp_path.open("w", encoding="utf-8") as f:
     f.write("\n")
 tmp_path.replace(output_path)
 
-print(f"✓ Wrote {len(entries)} sanitized entries to {output_path} (generatedOn={generated_on})")
+print(f"✓ Wrote {len(entries)} sanitized entries to {output_path} (format 2, no lyric text, generatedOn={generated_on})")
 PY

@@ -32,8 +32,6 @@ jobs:
     runs-on: macos-26
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
     steps:
       - uses: actions/checkout@v6
@@ -58,7 +56,14 @@ jobs:
         run: |
           APP=.build/Lyris.app
           BIN="$APP/Contents/MacOS/Lyris"
-          echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          echo "Version: $VERSION"
+          # The built-in updater refuses a package whose version is not the one in
+          # latest.json, and latest.json takes its version from the tag.
+          if [[ "$VERSION" != "${TAG#v}" ]]; then
+            echo "Info.plist says $VERSION but the tag is $TAG: installed copies would refuse this update" >&2
+            exit 1
+          fi
           echo "Architectures: $(lipo -archs "$BIN")"
           test "$(lipo -archs "$BIN")" = "arm64"
           codesign -dv "$APP" 2>&1 | tee codesign.txt
@@ -77,6 +82,7 @@ jobs:
       - name: Prepare archive and signed update manifest
         env:
           LYRIS_UPDATE_PRIVATE_KEY: ${{ secrets.LYRIS_UPDATE_PRIVATE_KEY }}
+          LYRIS_UPDATE_PUBLIC_KEY: ${{ vars.LYRIS_UPDATE_PUBLIC_KEY }}
           LYRIS_UPDATE_BASE_URL: ${{ vars.LYRIS_UPDATE_BASE_URL }}
         run: |
           NAME="Lyris-${TAG#v}.zip"
@@ -88,6 +94,18 @@ jobs:
           elif curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" -o .build/prev-latest.json 2>/dev/null; then
             EXISTING_ARGS=(--existing-manifest .build/prev-latest.json)
           fi
+          # The app just built carries LYRIS_UPDATE_PUBLIC_KEY and from then
+          # on only takes updates signed with its private half. So with a
+          # public key set, an unsigned manifest stops the release here, and
+          # so does a signature that key does not accept (the two halves no
+          # longer match): better than publishing an app that can never
+          # update itself.
+          SIGN_ARGS=()
+          if [[ -n "${LYRIS_UPDATE_PUBLIC_KEY:-}" ]]; then
+            SIGN_ARGS=(--require-signature)
+          elif [[ -n "${LYRIS_UPDATE_PRIVATE_KEY:-}" ]]; then
+            echo "::warning::LYRIS_UPDATE_PRIVATE_KEY is set but the LYRIS_UPDATE_PUBLIC_KEY variable is not: this build does not check signatures."
+          fi
           swift scripts/update-tool.swift manifest \
             --version "${TAG#v}" \
             --zip "$NAME" \
@@ -95,7 +113,15 @@ jobs:
             --base-url "${LYRIS_UPDATE_BASE_URL:-}" \
             --repo "$GITHUB_REPOSITORY" \
             --output latest.json \
+            "${SIGN_ARGS[@]}" \
             "${EXISTING_ARGS[@]}"
+          if [[ -n "${LYRIS_UPDATE_PUBLIC_KEY:-}" ]]; then
+            swift scripts/update-tool.swift verify \
+              --zip "$NAME" \
+              --manifest latest.json \
+              --version "${TAG#v}" \
+              --public-key "$LYRIS_UPDATE_PUBLIC_KEY"
+          fi
 
       - name: Publish
         env:
@@ -115,12 +141,19 @@ jobs:
               "${PRE[@]}"
           fi
 
+      # The Cloudflare token is given to this step alone, not to the whole
+      # job. wrangler is pinned: `@latest` would run whatever npm serves that
+      # day with the token in hand. Raise the version by hand when needed.
       - name: Deploy China-direct mirror and showcase to Cloudflare Pages
-        if: ${{ env.CF_TOKEN != '' && env.CF_ACCOUNT != '' && env.CF_PROJECT != '' }}
+        if: ${{ env.CF_PROJECT != '' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "Cloudflare secrets are not set: nothing deployed to Pages."
+            exit 0
+          fi
           NAME="Lyris-${TAG#v}.zip"
           rm -rf .build/pages-dist
           mkdir -p .build/pages-dist
@@ -131,13 +164,16 @@ jobs:
           cp latest.json .build/pages-dist/latest.json
           cp "$NAME" ".build/pages-dist/$NAME"
           cp "$NAME" .build/pages-dist/Lyris-latest.zip
-          PACK_URL="https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json"
-          if curl -fsSL --max-time 15 "$PACK_URL" -o .build/translations-pack.tmp 2>/dev/null \
-             && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert isinstance(d.get("entries"), list)' .build/translations-pack.tmp 2>/dev/null; then
-            mv .build/translations-pack.tmp .build/pages-dist/translations-pack.json
-            echo "Mirrored translations-pack.json into Cloudflare Pages bundle"
+          # Format 2 only (no lyric text). Lyris 2.1.0 reads translations-pack.json
+          # and cannot use hashed keys, so that old name is never published again.
+          PACK="translations-pack-v2.json"
+          PACK_URL="https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/$PACK"
+          if curl -fsSL --max-time 15 "$PACK_URL" -o .build/pack.tmp 2>/dev/null \
+             && python3 -I scripts/check-translations-pack.py .build/pack.tmp; then
+            mv .build/pack.tmp ".build/pages-dist/$PACK"
+            echo "Mirrored $PACK into the Pages bundle"
           else
-            rm -f .build/translations-pack.tmp
-            echo "Skipped translations-pack.json mirror (upstream pack not published or unreachable)"
+            rm -f .build/pack.tmp
+            echo "Skipped the $PACK mirror (not published, unreachable, or not format 2)"
           fi
-          npx --yes wrangler@latest pages deploy .build/pages-dist --project-name="$CF_PROJECT" --branch=main
+          npx --yes wrangler@4.173.1 pages deploy .build/pages-dist --project-name="$CF_PROJECT" --branch=main
