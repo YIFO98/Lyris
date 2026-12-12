@@ -335,6 +335,8 @@ private struct NowPlayingSection: View {
                 PlaybackMenu(model: model, size: 13)
             }
             .foregroundStyle(.white.opacity(0.85))
+            LikeNoticeFlash(model: model, compact: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

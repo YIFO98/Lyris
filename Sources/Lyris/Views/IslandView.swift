@@ -158,7 +158,7 @@ struct IslandView: View {
         let title = music
             ? (saved ? tr("取消喜爱", "Remove from Favorites") : tr("喜爱这首歌", "Add to Favorites"))
             : (saved ? tr("从喜欢的歌曲中移除", "Remove from Liked Songs") : tr("加入喜欢的歌曲", "Add to Liked Songs"))
-        return (music ? nil : model.spotify.libraryMessage) ?? title
+        return model.likeMessage ?? title
     }
 
     @ViewBuilder
@@ -280,6 +280,11 @@ struct IslandView: View {
                 .frame(height: metrics.shelfHeight)
                 .padding(.bottom, 2)
         }
+        .overlay(alignment: .bottom) {
+            LikeNoticeFlash(model: model, compact: true)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
+        }
         .contentShape(Rectangle())
         .onTapGesture { state.isExpanded = true }
         .accessibilityElement(children: .combine)
@@ -340,6 +345,11 @@ struct IslandView: View {
         .overlay(alignment: .bottom) {
             VolumeFlash(model: model)
                 .padding(.bottom, 4)
+        }
+        .overlay(alignment: .bottom) {
+            LikeNoticeFlash(model: model)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
         }
         // Opened by a click, closed by one: anywhere that is not a button
         // or a slider (those take the click first). Opened by hovering, it

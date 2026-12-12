@@ -126,10 +126,10 @@ public actor LyricsStore {
     // MARK: Manual lyrics
 
     public func manualDocument(for key: String) -> LyricsDocument? {
-        for url in candidates(for: key, in: manualDirectory) {
+        for url in manualCandidateURLs(for: key) {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let document = LRCParser.parse(text, source: LyricsDocument.manualSource)
-            return document.lines.isEmpty ? nil : document
+            if !document.lines.isEmpty { return document }
         }
         return nil
     }
@@ -148,9 +148,25 @@ public actor LyricsStore {
     }
 
     public func removeManualLyrics(for key: String) {
-        for url in candidates(for: key, in: manualDirectory) {
+        for url in manualCandidateURLs(for: key) {
             remove(url, in: manualDirectory)
         }
+    }
+
+    /// Finds manual LRC files for `key`, tolerating a 1–3 second duration
+    /// difference so an LRC imported while playing in Spotify also matches
+    /// the same recording in Apple Music (and vice versa).
+    private func manualCandidateURLs(for key: String) -> [URL] {
+        let exact = candidates(for: key, in: manualDirectory)
+        if !exact.isEmpty { return exact }
+        let pieces = key.components(separatedBy: "|")
+        guard pieces.count == 3, !pieces[0].isEmpty, let seconds = Int(pieces[2]) else { return [] }
+        for delta in [-1, 1, -2, 2, -3, 3] where seconds + delta > 0 {
+            let nearbyKey = "\(pieces[0])|\(pieces[1])|\(seconds + delta)"
+            let matches = candidates(for: nearbyKey, in: manualDirectory)
+            if !matches.isEmpty { return matches }
+        }
+        return []
     }
 
     // MARK: Translations

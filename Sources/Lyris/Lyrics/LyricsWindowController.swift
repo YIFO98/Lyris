@@ -267,6 +267,8 @@ private struct NowPlayingColumn: View {
                     PlaybackMenu(model: model, size: 14)
                 }
                 .frame(width: 260)
+                LikeNoticeFlash(model: model, compact: true)
+                    .frame(width: 260, alignment: .leading)
             }
             Spacer(minLength: 0)
             LyricsToolbar(model: model)

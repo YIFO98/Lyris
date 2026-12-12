@@ -32,6 +32,11 @@ final class PlayerController {
     private(set) var repeatMode: RepeatMode?
     /// Apple Music's favorite flag for the playing song.
     private(set) var isFavorite: Bool?
+    private(set) var isUpdatingFavorite = false
+    /// Shown when Music ignores favoriting an unadded online streaming track.
+    private(set) var musicLibraryMessage: String?
+    /// Bumped whenever Music rejects a favorite toggle on an unadded stream, so surfaces flash a notice.
+    private(set) var musicLibraryNoticeCount = 0
     /// Apple Music: the songs after this one in the playing playlist, read
     /// when a queue list asks for them.
     private(set) var upNext: [UpNextItem] = []
@@ -218,10 +223,38 @@ final class PlayerController {
     }
 
     func setFavorite(_ on: Bool) {
-        guard source == .appleMusic, isFavorite != nil else { return }
+        guard source == .appleMusic, let previous = isFavorite, !isUpdatingFavorite else { return }
+        let targetTrackID = track?.id
+        isUpdatingFavorite = true
         isFavorite = on
         holdFavoriteUntil = ProcessInfo.processInfo.systemUptime + 2
-        send(.setFavorite(on))
+        let bridge = self.bridge
+        Task {
+            defer { isUpdatingFavorite = false }
+            do {
+                let outcome = try await bridge.setMusicFavorite(on)
+                guard track?.id == targetTrackID else { return }
+                switch outcome {
+                case .updated(let confirmed):
+                    isFavorite = confirmed
+                    musicLibraryMessage = nil
+                case .requiresLibrary:
+                    holdFavoriteUntil = 0
+                    isFavorite = previous
+                    musicLibraryMessage = MusicFavoriteResult.libraryRequiredMessage
+                    musicLibraryNoticeCount += 1
+                }
+            } catch PlayerBridgeError.notAuthorized {
+                sourceStatus[bridge.source] = .needsPermission
+                holdFavoriteUntil = 0
+                if track?.id == targetTrackID { isFavorite = previous }
+            } catch {
+                holdFavoriteUntil = 0
+                if track?.id == targetTrackID { isFavorite = previous }
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            wake()
+        }
     }
 
     /// Spotify only: plays a playlist or album in the local app.
@@ -373,6 +406,8 @@ final class PlayerController {
         if chosen != source {
             source = chosen
             volumeBeforeMute = nil
+            holdFavoriteUntil = 0
+            musicLibraryMessage = nil
         }
         guard let reading = readings[source] else { return }
         update(snapshot: reading.snapshot, at: reading.time)
@@ -426,6 +461,17 @@ final class PlayerController {
         newClock.apply(snapshot, at: time)
         if newClock != clock { clock = newClock }
 
+        let trackChanged = snapshot.track?.id != track?.id
+        if trackChanged {
+            holdFavoriteUntil = 0
+            musicLibraryMessage = nil
+            if snapshot.track == nil {
+                upNext = []
+                upEarlier = []
+                upNextUnavailable = false
+            }
+        }
+
         let now = ProcessInfo.processInfo.systemUptime
         if now >= holdVolumeUntil, volume != snapshot.volume { volume = snapshot.volume }
         if now >= holdModesUntil {
@@ -433,6 +479,7 @@ final class PlayerController {
             if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
         }
         if now >= holdFavoriteUntil, isFavorite != snapshot.isFavorite { isFavorite = snapshot.isFavorite }
+        if isFavorite == true, musicLibraryMessage != nil { musicLibraryMessage = nil }
 
         if snapshot.track != track {
             let previous = track
@@ -484,9 +531,21 @@ final class PlayerController {
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lyris/MusicArtwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = trackID.replacingOccurrences(of: MusicScriptOutput.idPrefix, with: "")
+        let rawName = trackID.replacingOccurrences(of: MusicScriptOutput.idPrefix, with: "")
             .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "cover"
-        let file = folder.appendingPathComponent(String(name.prefix(80)) + ".img")
+        let baseName: String
+        if rawName.isEmpty || rawName.count > 64 {
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            for byte in trackID.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+            let suffix = String(hash, radix: 16)
+            baseName = rawName.isEmpty ? suffix : "\(rawName.prefix(48))-\(suffix)"
+        } else {
+            baseName = rawName
+        }
+        let file = folder.appendingPathComponent(baseName + ".img")
         let previous = exportedArtworkPath
         let bridge = PlayerBridge(source: .appleMusic)
         artworkTask = Task {

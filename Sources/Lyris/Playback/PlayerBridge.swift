@@ -96,6 +96,19 @@ struct PlayerBridge: Sendable {
         }
     }
 
+    /// Music only: sets `favorited` and reads it right back so silent ignores
+    /// on unadded Apple Music streaming tracks (`URL track`) are caught instead
+    /// of leaving a false heart on screen. When an online stream belongs to a
+    /// song already in the user's Library, updates the matching library track.
+    func setMusicFavorite(_ on: Bool) async throws -> MusicFavoriteResult {
+        guard source == .appleMusic else { return .requiresLibrary }
+        return try await Self.events.perform {
+            guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+            app.timeout = 5
+            return try Self.guarded(app) { try Self.updateMusicFavorite(on, in: app) }
+        }
+    }
+
     /// Music only: the songs around the playing one in its playlist, as
     /// lines for `MusicUpNextOutput`; "unavailable" when the playing song
     /// has no playlist (Apple Music's online pages), empty at the end of one.
@@ -236,6 +249,10 @@ struct PlayerBridge: Sendable {
         static let nextTrack = fourCharCode("Next") // Music sdef: command next track
         static let previousTrack = fourCharCode("Prev") // Music sdef: command previous track
         static let play = fourCharCode("Play") // Music sdef: command play
+        static let search = fourCharCode("Srch") // Music sdef: command search
+        static let searchFor = fourCharCode("pTrm") // Music sdef: parameter for
+        static let searchOnly = fourCharCode("pAre") // Music sdef: parameter only
+        static let searchNames = fourCharCode("kSrS") // Music sdef: enumerator names
 
         static let playerState = fourCharCode("pPlS") // Music sdef: property player state
         static let playerPosition = fourCharCode("pPos") // Music sdef: property player position
@@ -248,7 +265,11 @@ struct PlayerBridge: Sendable {
         static let repeatOne = fourCharCode("kRp1") // Music sdef: enumerator one
         static let repeatAll = fourCharCode("kAll") // Music sdef: enumerator all
 
+        static let libraryPlaylist = fourCharCode("cLiP") // Music sdef: class library playlist
         static let track = fourCharCode("cTrk") // Music sdef: class track
+        static let urlTrack = fourCharCode("cURT") // Music sdef: class URL track
+        static let fileTrack = fourCharCode("cFlT") // Music sdef: class file track
+        static let sharedTrack = fourCharCode("cShT") // Music sdef: class shared track
         static let artwork = fourCharCode("cArt") // Music sdef: class artwork
         static let name = fourCharCode("pnam") // Music sdef: property name
         static let artist = fourCharCode("pArt") // Music sdef: property artist
@@ -260,6 +281,15 @@ struct PlayerBridge: Sendable {
         static let index = fourCharCode("pidx") // Music sdef: property index
         static let rawData = fourCharCode("pRaw") // Music sdef: property raw data
     }
+
+    private struct LibraryLookupCache {
+        var key: String
+        var checkedAt: TimeInterval
+        var specifier: NSAppleEventDescriptor?
+    }
+
+    /// Accessed exclusively on `events` (`AppleEventThread`).
+    nonisolated(unsafe) private static var cachedLibraryLookup: LibraryLookupCache?
 
     private static func repeatName(_ descriptor: NSAppleEventDescriptor) -> String {
         switch descriptor.enumCodeValue {
@@ -279,20 +309,181 @@ struct PlayerBridge: Sendable {
         }
         if state == "stopped" { return "stopped" }
         let track = property(Music.currentTrack, nil)
+        let title = try value(app, property(Music.name, track))?.scriptText ?? ""
+        let artist = try value(app, property(Music.artist, track))?.scriptText ?? ""
+        let album = try value(app, property(Music.album, track))?.scriptText ?? ""
+        let durationText = try value(app, property(Music.duration, track))?.scriptNumber ?? ""
+        let persistentID = try value(app, property(Music.persistentID, track))?.scriptText ?? ""
+        var favorited = try value(app, property(Music.favorited, track))?.scriptBoolean ?? ""
+
+        // Online Apple Music pages play a transient `URL track` whose own
+        // `favorited` stays false even when the song is in the user's Library
+        // or Favorite Songs. Check the cached library match when applicable.
+        if !title.isEmpty,
+           (try? value(app, track))?.objectClassCode == Music.urlTrack {
+            let lookupKey = "\(title)\u{1F}\(artist)\u{1F}\(durationText)"
+            if let libTrack = resolvedLibraryTrack(
+                app,
+                key: lookupKey,
+                title: title,
+                artist: artist,
+                duration: Double(durationText) ?? 0,
+                maxAge: 6
+            ) {
+                if let libFav = try value(app, property(Music.favorited, libTrack))?.booleanFlag {
+                    favorited = libFav ? "true" : "false"
+                } else {
+                    cachedLibraryLookup = nil
+                }
+            }
+        }
+
         let fields: [String] = [
             state,
             try value(app, property(Music.playerPosition, nil))?.scriptNumber ?? "",
-            try value(app, property(Music.name, track))?.scriptText ?? "",
-            try value(app, property(Music.artist, track))?.scriptText ?? "",
-            try value(app, property(Music.album, track))?.scriptText ?? "",
-            try value(app, property(Music.duration, track))?.scriptNumber ?? "",
-            try value(app, property(Music.persistentID, track))?.scriptText ?? "",
+            title,
+            artist,
+            album,
+            durationText,
+            persistentID,
             try value(app, property(Music.shuffleEnabled, nil))?.scriptBoolean ?? "",
             try value(app, property(Music.songRepeat, nil)).map(repeatName) ?? "",
             try value(app, property(Music.soundVolume, nil))?.scriptNumber ?? "",
-            try value(app, property(Music.favorited, track))?.scriptBoolean ?? "",
+            favorited,
         ]
         return fields.joined(separator: String(SpotifyScriptOutput.separator))
+    }
+
+    private static func updateMusicFavorite(_ on: Bool, in app: AppleEventTarget) throws -> MusicFavoriteResult {
+        let property = AppleEventTarget.property
+        let currentTrack = property(Music.currentTrack, nil)
+        let trackClass = try value(app, currentTrack)?.objectClassCode
+        let title = try value(app, property(Music.name, currentTrack))?.scriptText ?? ""
+        let artist = try value(app, property(Music.artist, currentTrack))?.scriptText ?? ""
+        let durationText = try value(app, property(Music.duration, currentTrack))?.scriptNumber ?? ""
+        let duration = Double(durationText) ?? 0
+        let lookupKey = "\(title)\u{1F}\(artist)\u{1F}\(durationText)"
+
+        if trackClass == Music.urlTrack, !title.isEmpty {
+            // Re-query freshly in case the user just clicked `+` in Music.app.
+            let libTrack = findLibraryTrack(app, title: title, artist: artist, duration: duration)
+            cachedLibraryLookup = LibraryLookupCache(
+                key: lookupKey,
+                checkedAt: ProcessInfo.processInfo.systemUptime,
+                specifier: libTrack
+            )
+            if let libTrack {
+                let readBack = try setAndReadBackFavorite(on, on: libTrack, in: app)
+                return MusicLibraryMatcher.evaluateToggle(requested: on, readBack: readBack)
+            }
+        }
+
+        let directReadBack = try setAndReadBackFavorite(on, on: currentTrack, in: app)
+        if directReadBack == on {
+            return .updated(on)
+        }
+
+        if trackClass != Music.urlTrack, !title.isEmpty,
+           let libTrack = findLibraryTrack(app, title: title, artist: artist, duration: duration) {
+            cachedLibraryLookup = LibraryLookupCache(
+                key: lookupKey,
+                checkedAt: ProcessInfo.processInfo.systemUptime,
+                specifier: libTrack
+            )
+            let readBack = try setAndReadBackFavorite(on, on: libTrack, in: app)
+            return MusicLibraryMatcher.evaluateToggle(requested: on, readBack: readBack)
+        }
+
+        return .requiresLibrary
+    }
+
+    private static func setAndReadBackFavorite(
+        _ on: Bool,
+        on trackSpecifier: NSAppleEventDescriptor,
+        in app: AppleEventTarget
+    ) throws -> Bool? {
+        let favoritedProperty = AppleEventTarget.property(Music.favorited, of: trackSpecifier)
+        do {
+            try app.set(favoritedProperty, to: NSAppleEventDescriptor(boolean: on))
+        } catch let error as AppleEventError where !error.endsTheReading {
+            return nil
+        }
+        return try value(app, favoritedProperty)?.booleanFlag
+    }
+
+    private static func resolvedLibraryTrack(
+        _ app: AppleEventTarget,
+        key: String,
+        title: String,
+        artist: String,
+        duration: TimeInterval,
+        maxAge: TimeInterval
+    ) -> NSAppleEventDescriptor? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = cachedLibraryLookup, cached.key == key, now - cached.checkedAt < maxAge {
+            return cached.specifier
+        }
+        let found = findLibraryTrack(app, title: title, artist: artist, duration: duration)
+        cachedLibraryLookup = LibraryLookupCache(key: key, checkedAt: now, specifier: found)
+        return found
+    }
+
+    /// Searches `library playlist 1` by name for a `shared track` or `file track`
+    /// matching the playing song. Never mutates or duplicates tracks.
+    private static func findLibraryTrack(
+        _ app: AppleEventTarget,
+        title: String,
+        artist: String,
+        duration: TimeInterval
+    ) -> NSAppleEventDescriptor? {
+        let property = AppleEventTarget.property
+        let library = AppleEventTarget.element(Music.libraryPlaylist, at: 1)
+        for term in MusicLibraryMatcher.searchTerms(forTitle: title) {
+            let reply: NSAppleEventDescriptor?
+            do {
+                reply = try app.send(
+                    Music.suite,
+                    Music.search,
+                    direct: library,
+                    parameters: [
+                        (Music.searchFor, NSAppleEventDescriptor(string: term)),
+                        (Music.searchOnly, NSAppleEventDescriptor(enumCode: Music.searchNames)),
+                    ]
+                )
+            } catch {
+                continue
+            }
+            let items = reply?.listItems ?? []
+            guard !items.isEmpty else { continue }
+            var candidates: [MusicLibraryCandidate] = []
+            var specifiers: [Int: NSAppleEventDescriptor] = [:]
+            for (offset, item) in items.prefix(25).enumerated() {
+                let kind = item.objectClassCode
+                let isLibraryKind = kind == Music.sharedTrack || kind == Music.fileTrack
+                guard isLibraryKind else { continue }
+                let itemTitle = (try? value(app, property(Music.name, item)))?.scriptText ?? ""
+                let itemArtist = (try? value(app, property(Music.artist, item)))?.scriptText ?? ""
+                let itemDurationText = (try? value(app, property(Music.duration, item)))?.scriptNumber ?? ""
+                let itemDuration = Double(itemDurationText) ?? 0
+                candidates.append(MusicLibraryCandidate(
+                    index: offset,
+                    title: itemTitle,
+                    artist: itemArtist,
+                    duration: itemDuration,
+                    isLibraryKind: true
+                ))
+                specifiers[offset] = item
+            }
+            if let best = MusicLibraryMatcher.bestMatchIndex(
+                title: title,
+                artist: artist,
+                duration: duration,
+                among: candidates
+            ), let matched = specifiers[best] {
+                return matched
+            }
+        }
+        return nil
     }
 
     /// A song played from Apple Music's online pages is a URL track with

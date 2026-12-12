@@ -309,7 +309,17 @@ final class AppModel {
     }
 
     var isUpdatingLike: Bool {
-        player.source == .spotify && spotify.isUpdatingSaved
+        player.source == .appleMusic ? player.isUpdatingFavorite : spotify.isUpdatingSaved
+    }
+
+    /// Why the last favorite / like attempt could not be saved, shown in tooltips and notices.
+    var likeMessage: String? {
+        player.source == .appleMusic ? player.musicLibraryMessage : spotify.libraryMessage
+    }
+
+    /// Incremented when Apple Music rejects favoriting an unadded streaming track.
+    var likeNoticeTrigger: Int {
+        player.musicLibraryNoticeCount
     }
 
     func toggleLike() {

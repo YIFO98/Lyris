@@ -88,6 +88,11 @@ struct CardView: View {
                 .padding(.trailing, 14)
                 .padding(.bottom, 10)
         }
+        .overlay(alignment: .bottom) {
+            LikeNoticeFlash(model: model, compact: true)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
+        }
         .overlay(alignment: .bottomTrailing) {
             ResizeCornerMark()
                 .foregroundStyle(appearance.textStyle(artwork: artwork))
@@ -237,7 +242,10 @@ struct CardView: View {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if size.height < 84 {
+                    LikeButton(model: model, size: 12)
+                }
                 Button(action: model.player.togglePlayPause) {
                     Label(
                         model.player.isPlaying ? tr("暂停", "Pause") : tr("播放", "Play"),

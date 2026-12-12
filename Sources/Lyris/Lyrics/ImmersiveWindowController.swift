@@ -189,8 +189,9 @@ struct ImmersiveLyricsView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .padding(.horizontal, size.width * 0.07)
-                VStack {
+                VStack(spacing: 10) {
                     Spacer()
+                    LikeNoticeFlash(model: model)
                     ImmersiveControls(model: model, onClose: onClose)
                         .padding(.bottom, max(24, size.height * 0.04))
                 }

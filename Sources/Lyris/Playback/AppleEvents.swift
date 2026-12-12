@@ -165,8 +165,31 @@ extension NSAppleEventDescriptor {
 
     /// "true", "false", or "" when it is neither.
     var scriptBoolean: String {
-        guard descriptorType != Self.typeType, let flag = coerce(toDescriptorType: Self.typeBoolean) else { return "" }
-        return flag.booleanValue ? "true" : "false"
+        booleanFlag.map { $0 ? "true" : "false" } ?? ""
+    }
+
+    /// Boolean value, or nil for `missing value` and non-booleans.
+    var booleanFlag: Bool? {
+        guard descriptorType != Self.typeType, let flag = coerce(toDescriptorType: Self.typeBoolean) else { return nil }
+        return flag.booleanValue
+    }
+
+    /// The `want` class code of a resolved object specifier (such as `'cURT'`, `'cShT'`, `'cFlT'`).
+    var objectClassCode: FourCharCode? {
+        guard let code = forKeyword(fourCharCode("want"))?.typeCodeValue, code != 0 else { return nil }
+        return code
+    }
+
+    /// Unpacks an Apple event list descriptor (or a single object specifier) into Swift descriptors.
+    var listItems: [NSAppleEventDescriptor] {
+        if descriptorType == fourCharCode("list") {
+            guard numberOfItems > 0 else { return [] }
+            return (1...numberOfItems).compactMap { atIndex($0) }
+        }
+        if descriptorType == fourCharCode("obj ") {
+            return [self]
+        }
+        return []
     }
 }
 
