@@ -29,7 +29,7 @@ final class UpdateController {
         static let qaPublicKey = "v2.update.publicKey"
     }
 
-    private static let feedTimeout: TimeInterval = 4
+    private nonisolated static let feedTimeout: TimeInterval = 4
     private static let zipTimeout: TimeInterval = 45
     private static let autoCheckInterval: TimeInterval = 24 * 60 * 60
     private nonisolated static let expectedBundleIdentifier = "com.dyifoo.lyris"
@@ -293,25 +293,18 @@ final class UpdateController {
     // MARK: - Feed Check
 
     private func performCheck(quiet: Bool) async {
-        let trimmedCustom = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validatedCustomBase: URL?
-        do {
-            validatedCustomBase = try UpdateSourceResolver.validateBaseURL(trimmedCustom)
-        } catch {
+        let preflightResult = UpdateFeedChecker.preflight(
+            customBaseURL: customBaseURL,
+            configuredBaseURL: effectiveConfiguredBaseURL,
+            publicKeyBase64: effectivePublicKeyBase64
+        )
+        let preflight: UpdateFeedChecker.Preflight
+        switch preflightResult {
+        case .success(let value):
+            preflight = value
+        case .failure(let error):
             if !quiet {
-                state = .failed(error.localizedDescription)
-            }
-            return
-        }
-
-        let publicKey = effectivePublicKeyBase64
-        if publicKey.isEmpty,
-           let customBase = validatedCustomBase,
-           !UpdateVerifier.isTrustedUnsignedSource(customBase) {
-            if !quiet {
-                state = .failed(
-                    UpdateVerificationError.untrustedMirrorForUnsignedBuild(customBase.absoluteString).localizedDescription
-                )
+                state = .failed(error.message)
             }
             return
         }
@@ -320,88 +313,69 @@ final class UpdateController {
             state = .checking
         }
 
-        let candidates = UpdateSourceResolver.feedURLs(
-            customBaseURL: trimmedCustom,
-            configuredBaseURL: effectiveConfiguredBaseURL
-        ).filter { url in
-            !publicKey.isEmpty || UpdateVerifier.isTrustedUnsignedSource(url)
-        }
-
-        guard !candidates.isEmpty else {
-            if !quiet {
-                state = .failed(tr("没有可用的安全更新源。", "No trusted update source is available."))
-            }
-            return
-        }
-
-        let currentParsed = UpdateVersion(currentVersion) ?? UpdateVersion(major: 0, minor: 0, patch: 0)
-        var firstVerificationError: Error?
-        var lastNetworkError: Error?
-
-        for feedURL in candidates {
-            if Task.isCancelled { return }
-            let isCustomSource = matchesBase(feedURL, base: validatedCustomBase)
-            do {
-                let data = try await fetchFeedData(from: feedURL)
-                let feed = try JSONDecoder().decode(UpdateFeed.self, from: data)
-
-                if let candidate = feed.candidateRelease(current: currentParsed, includeBeta: includeBeta) {
-                    try UpdateVerifier.verifyManifest(
-                        release: candidate,
-                        sourceURL: feedURL,
-                        publicKeyBase64: publicKey
+        let version = currentVersion
+        let userAgent = "Lyris/\(version)"
+        do {
+            let outcome = try await UpdateFeedChecker.check(
+                preflight: preflight,
+                currentVersion: version,
+                includeBeta: includeBeta,
+                fetchFeed: { url in
+                    try await Self.fetchJSONData(
+                        from: url,
+                        accept: "application/json",
+                        userAgent: userAgent
                     )
-                    lastCheckedAt = Date()
-                    pendingRelease = candidate
-                    state = .available(candidate)
-                    return
-                } else {
-                    // Even when no newer version is offered, validate signature on the
-                    // channel entry so tampered manifests cannot masquerade as up-to-date.
-                    if let present = (includeBeta ? (feed.beta ?? feed.stable) : feed.stable) ?? feed.beta {
-                        try UpdateVerifier.verifyManifest(
-                            release: present,
-                            sourceURL: feedURL,
-                            publicKeyBase64: publicKey
-                        )
+                },
+                fetchReleasesAPI: { url in
+                    try await Self.fetchJSONData(
+                        from: url,
+                        accept: "application/vnd.github+json",
+                        userAgent: userAgent
+                    )
+                }
+            )
+            guard !Task.isCancelled else { return }
+            switch outcome {
+            case .available(let candidate):
+                lastCheckedAt = Date()
+                pendingRelease = candidate
+                state = .available(candidate)
+            case .upToDate:
+                lastCheckedAt = Date()
+                pendingRelease = nil
+                state = quiet ? .idle : .upToDate
+            case .failed(let message):
+                if quiet {
+                    if case .checking = state {
+                        state = .idle
                     }
-                    lastCheckedAt = Date()
-                    pendingRelease = nil
-                    state = quiet ? .idle : .upToDate
-                    return
+                } else {
+                    state = .failed(message)
                 }
-            } catch is CancellationError {
-                return
-            } catch let verifyErr as UpdateVerificationError {
-                if firstVerificationError == nil {
-                    firstVerificationError = verifyErr
-                }
-                if isCustomSource {
-                    break
-                }
-            } catch {
-                lastNetworkError = error
             }
-        }
-
-        guard !Task.isCancelled else { return }
-        if quiet {
-            if case .checking = state {
-                state = .idle
-            }
+        } catch is CancellationError {
             return
+        } catch {
+            guard !Task.isCancelled else { return }
+            if quiet {
+                if case .checking = state {
+                    state = .idle
+                }
+            } else {
+                state = .failed(error.localizedDescription)
+            }
         }
-        let surfaced = firstVerificationError ?? lastNetworkError
-        state = .failed(
-            surfaced?.localizedDescription
-                ?? tr("无法连接更新源，请稍后再试。", "Could not reach any update source. Please try again later.")
-        )
     }
 
-    private func fetchFeedData(from url: URL) async throws -> Data {
+    private nonisolated static func fetchJSONData(
+        from url: URL,
+        accept: String,
+        userAgent: String
+    ) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = Self.feedTimeout
-        config.timeoutIntervalForResource = Self.feedTimeout + 1
+        config.timeoutIntervalForRequest = feedTimeout
+        config.timeoutIntervalForResource = feedTimeout + 1
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -410,9 +384,12 @@ final class UpdateController {
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.feedTimeout)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Lyris/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: feedTimeout)
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if url.host?.lowercased() == "api.github.com" {
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        }
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -466,7 +443,7 @@ final class UpdateController {
 
         for zipURL in candidates {
             if Task.isCancelled { return }
-            let isCustomSource = matchesBase(zipURL, base: validatedCustomBase)
+            let isCustomSource = UpdateSourceResolver.matchesCustomBase(zipURL, customBase: validatedCustomBase)
             do {
                 let data = try await downloadArchiveData(from: zipURL, expectedSize: release.size) { [weak self] progress in
                     guard let self else { return }
@@ -711,13 +688,6 @@ final class UpdateController {
         NSApp.terminate(nil)
     }
 
-    private func matchesBase(_ url: URL, base: URL?) -> Bool {
-        guard let base else { return false }
-        return url.scheme?.lowercased() == base.scheme?.lowercased()
-            && url.host?.lowercased() == base.host?.lowercased()
-            && url.port == base.port
-    }
-
     private static func losAngelesTimestamp() -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -728,24 +698,7 @@ final class UpdateController {
     }
 }
 
-// MARK: - Transport & Install Errors
-
-private enum UpdateTransportError: LocalizedError {
-    case badResponse
-    case httpStatus(Int)
-    case insecureRedirect
-
-    var errorDescription: String? {
-        switch self {
-        case .badResponse:
-            return tr("更新服务器返回了无效响应。", "Invalid response from update server.")
-        case .httpStatus(let code):
-            return tr("更新源返回 HTTP \(code)。", "Update server returned HTTP \(code).")
-        case .insecureRedirect:
-            return tr("已拒绝跳转到不安全的 http:// 地址。", "Rejected redirect to insecure http:// URL.")
-        }
-    }
-}
+// MARK: - Install Errors
 
 private enum UpdateInstallError: LocalizedError {
     case extractionFailed(String)

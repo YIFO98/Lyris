@@ -406,6 +406,39 @@ public enum UpdateSourceResolver {
         URL(string: "https://github.com/\(repo)/releases/latest/download/latest.json")!
     }
 
+    public static func officialGitHubReleasesAPIURL(
+        repo: String = defaultGitHubRepo,
+        perPage: Int = 10
+    ) -> URL {
+        URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=\(max(1, perPage))")!
+    }
+
+    public static func isOfficialGitHubFeedURL(
+        _ url: URL,
+        repo: String = defaultGitHubRepo
+    ) -> Bool {
+        url.scheme?.lowercased() == "https"
+            && url.host?.lowercased() == "github.com"
+            && url.path == "/\(repo)/releases/latest/download/latest.json"
+    }
+
+    /// True when `url` belongs to the user-configured `customBase` URL
+    /// (matching scheme, host, port, and path prefix when present).
+    public static func matchesCustomBase(_ url: URL, customBase: URL?) -> Bool {
+        guard let customBase else { return false }
+        guard url.scheme?.lowercased() == customBase.scheme?.lowercased(),
+              url.host?.lowercased() == customBase.host?.lowercased(),
+              url.port == customBase.port
+        else {
+            return false
+        }
+        let basePath = customBase.path
+        if basePath.isEmpty || basePath == "/" {
+            return true
+        }
+        return url.path == basePath || url.path.hasPrefix(basePath + "/")
+    }
+
     public static func officialGitHubZipURL(version: String, repo: String = defaultGitHubRepo) -> URL {
         let normalized = UpdateVersion(version)?.description
             ?? (version.hasPrefix("v") || version.hasPrefix("V") ? String(version.dropFirst()) : version)
@@ -722,6 +755,379 @@ public enum UpdateVerifier {
             diff |= a[index] ^ b[index]
         }
         return diff == 0
+    }
+}
+
+// MARK: - Transport Errors, GitHub Releases API Fallback & Feed Checker
+
+public enum UpdateTransportError: Error, Equatable, LocalizedError, Sendable {
+    case badResponse
+    case httpStatus(Int)
+    case customFeedNotFound
+    case insecureRedirect
+
+    public var errorDescription: String? {
+        switch self {
+        case .badResponse:
+            return tr("更新服务器返回了无效响应。", "Invalid response from update server.")
+        case .httpStatus(let code):
+            return tr("更新源返回 HTTP \(code)。", "Update server returned HTTP \(code).")
+        case .customFeedNotFound:
+            return tr(
+                "自定义更新源未找到更新清单（latest.json，HTTP 404），请检查地址。",
+                "Update manifest (latest.json) was not found at the custom source (HTTP 404). Please check the URL."
+            )
+        case .insecureRedirect:
+            return tr("已拒绝跳转到不安全的 http:// 地址。", "Rejected redirect to insecure http:// URL.")
+        }
+    }
+}
+
+/// Summary of a release entry returned by GitHub's official Releases list API
+/// (`https://api.github.com/repos/<owner>/<repo>/releases?per_page=10`).
+public struct GitHubReleaseSummary: Codable, Equatable, Sendable {
+    public struct Asset: Codable, Equatable, Sendable {
+        public var name: String
+        public var browserDownloadURL: String?
+
+        public init(name: String, browserDownloadURL: String? = nil) {
+            self.name = name
+            self.browserDownloadURL = browserDownloadURL
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name
+            case browserDownloadURL = "browser_download_url"
+        }
+    }
+
+    public var tagName: String
+    public var draft: Bool
+    public var prerelease: Bool
+    public var assets: [Asset]
+
+    public init(
+        tagName: String,
+        draft: Bool = false,
+        prerelease: Bool = false,
+        assets: [Asset] = []
+    ) {
+        self.tagName = tagName
+        self.draft = draft
+        self.prerelease = prerelease
+        self.assets = assets
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tagName = "tag_name"
+        case draft
+        case prerelease
+        case assets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.tagName = try container.decode(String.self, forKey: .tagName)
+        self.draft = try container.decodeIfPresent(Bool.self, forKey: .draft) ?? false
+        self.prerelease = try container.decodeIfPresent(Bool.self, forKey: .prerelease) ?? false
+        self.assets = try container.decodeIfPresent([Asset].self, forKey: .assets) ?? []
+    }
+}
+
+/// Evaluates GitHub's official Releases list API when built-in `latest.json`
+/// endpoints return HTTP 404 (e.g. before any `latest.json` asset has been
+/// published, or when only a beta pre-release carries `latest.json`).
+public enum GitHubReleasesFallback {
+    public enum Resolution: Equatable, Sendable {
+        /// Every published matching release has `version <= current` (or the
+        /// list is empty, or `latest.json` has not been uploaded to any newer
+        /// matching release yet).
+        case upToDate
+        /// A newer eligible release already carries a `latest.json` asset on
+        /// official GitHub Releases.
+        case newerManifestURL(URL)
+    }
+
+    public static func evaluate(
+        releasesData: Data,
+        current: UpdateVersion,
+        includeBeta: Bool,
+        repo: String = UpdateSourceResolver.defaultGitHubRepo
+    ) throws -> Resolution {
+        let releases = try JSONDecoder().decode([GitHubReleaseSummary].self, from: releasesData)
+        return evaluate(releases: releases, current: current, includeBeta: includeBeta, repo: repo)
+    }
+
+    public static func evaluate(
+        releases: [GitHubReleaseSummary],
+        current: UpdateVersion,
+        includeBeta: Bool,
+        repo: String = UpdateSourceResolver.defaultGitHubRepo
+    ) -> Resolution {
+        var bestManifest: (version: UpdateVersion, url: URL)?
+
+        for release in releases where !release.draft {
+            if release.prerelease && !includeBeta {
+                continue
+            }
+            guard let version = UpdateVersion(release.tagName),
+                  version.isEligibleUpgrade(from: current, includeBeta: includeBeta)
+            else {
+                continue
+            }
+            guard let manifestAsset = release.assets.first(where: { $0.name == "latest.json" }),
+                  let rawURL = manifestAsset.browserDownloadURL,
+                  let validatedURL = try? UpdateSourceResolver.validateDownloadURL(rawURL),
+                  validatedURL.scheme?.lowercased() == "https",
+                  validatedURL.host?.lowercased() == "github.com",
+                  validatedURL.path.hasPrefix("/\(repo)/")
+            else {
+                continue
+            }
+            if let existing = bestManifest {
+                if version > existing.version {
+                    bestManifest = (version, validatedURL)
+                }
+            } else {
+                bestManifest = (version, validatedURL)
+            }
+        }
+
+        if let bestManifest {
+            return .newerManifestURL(bestManifest.url)
+        }
+        return .upToDate
+    }
+}
+
+/// Platform-neutral update feed check coordinator shared by `UpdateController`
+/// and `AppUpdateTests`. Distinguishes user-entered `customBaseURL` 404s from
+/// built-in `latest.json` 404s when no manifest release has been published yet.
+public enum UpdateFeedChecker {
+    public enum Outcome: Equatable, Sendable {
+        case available(UpdateRelease)
+        case upToDate
+        case failed(String)
+    }
+
+    public struct Preflight: Equatable, Sendable {
+        public let trimmedCustomBaseURL: String
+        public let validatedCustomBase: URL?
+        public let publicKeyBase64: String
+        public let candidateFeedURLs: [URL]
+    }
+
+    /// Validates URL configuration and source trust policy synchronously before
+    /// any network spinner or request starts.
+    public static func preflight(
+        customBaseURL: String,
+        configuredBaseURL: String?,
+        publicKeyBase64: String,
+        repo: String = UpdateSourceResolver.defaultGitHubRepo
+    ) -> Result<Preflight, UpdatePreflightFailure> {
+        let trimmedCustom = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validatedCustomBase: URL?
+        do {
+            validatedCustomBase = try UpdateSourceResolver.validateBaseURL(trimmedCustom)
+        } catch {
+            return .failure(UpdatePreflightFailure(message: error.localizedDescription))
+        }
+
+        let trimmedKey = publicKeyBase64.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedKey.isEmpty,
+           let customBase = validatedCustomBase,
+           !UpdateVerifier.isTrustedUnsignedSource(customBase, allowedRepo: repo) {
+            return .failure(UpdatePreflightFailure(
+                message: UpdateVerificationError
+                    .untrustedMirrorForUnsignedBuild(customBase.absoluteString)
+                    .localizedDescription
+            ))
+        }
+
+        let candidates = UpdateSourceResolver.feedURLs(
+            customBaseURL: trimmedCustom,
+            configuredBaseURL: configuredBaseURL,
+            repo: repo
+        ).filter { url in
+            !trimmedKey.isEmpty || UpdateVerifier.isTrustedUnsignedSource(url, allowedRepo: repo)
+        }
+
+        guard !candidates.isEmpty else {
+            return .failure(UpdatePreflightFailure(
+                message: tr("没有可用的安全更新源。", "No trusted update source is available.")
+            ))
+        }
+
+        return .success(Preflight(
+            trimmedCustomBaseURL: trimmedCustom,
+            validatedCustomBase: validatedCustomBase,
+            publicKeyBase64: trimmedKey,
+            candidateFeedURLs: candidates
+        ))
+    }
+
+    public struct UpdatePreflightFailure: Error, Equatable, Sendable {
+        public let message: String
+    }
+
+    public static func check(
+        preflight: Preflight,
+        currentVersion: String,
+        includeBeta: Bool,
+        repo: String = UpdateSourceResolver.defaultGitHubRepo,
+        fetchFeed: @Sendable (URL) async throws -> Data,
+        fetchReleasesAPI: @Sendable (URL) async throws -> Data
+    ) async throws -> Outcome {
+        let currentParsed = UpdateVersion(currentVersion) ?? UpdateVersion(major: 0, minor: 0, patch: 0)
+        var firstVerificationError: Error?
+        var customSourceError: Error?
+        var lastNetworkError: Error?
+        var builtInFeedReturned404 = false
+        var officialGitHubFeedReturned404 = false
+
+        for feedURL in preflight.candidateFeedURLs {
+            try Task.checkCancellation()
+            let isCustomSource = UpdateSourceResolver.matchesCustomBase(
+                feedURL,
+                customBase: preflight.validatedCustomBase
+            )
+            let isOfficialGitHub = UpdateSourceResolver.isOfficialGitHubFeedURL(feedURL, repo: repo)
+
+            do {
+                let data = try await fetchFeed(feedURL)
+                return try decodeAndVerifyFeed(
+                    data: data,
+                    sourceURL: feedURL,
+                    currentParsed: currentParsed,
+                    includeBeta: includeBeta,
+                    publicKeyBase64: preflight.publicKeyBase64,
+                    repo: repo
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let verifyErr as UpdateVerificationError {
+                if firstVerificationError == nil {
+                    firstVerificationError = verifyErr
+                }
+                if isCustomSource {
+                    break
+                }
+            } catch UpdateTransportError.httpStatus(404) {
+                if isCustomSource {
+                    customSourceError = UpdateTransportError.customFeedNotFound
+                    break
+                }
+                builtInFeedReturned404 = true
+                lastNetworkError = UpdateTransportError.httpStatus(404)
+                if isOfficialGitHub {
+                    officialGitHubFeedReturned404 = true
+                    break
+                }
+            } catch {
+                if isCustomSource {
+                    customSourceError = error
+                } else {
+                    lastNetworkError = error
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+
+        // When no user customBaseURL was configured and built-in sources returned
+        // HTTP 404 for `latest.json` (e.g. before any `latest.json` release asset
+        // has been published on GitHub), inspect GitHub's official Releases list API.
+        if preflight.validatedCustomBase == nil,
+           firstVerificationError == nil,
+           builtInFeedReturned404 {
+            let apiURL = UpdateSourceResolver.officialGitHubReleasesAPIURL(repo: repo, perPage: 10)
+            do {
+                let releasesData = try await fetchReleasesAPI(apiURL)
+                let resolution = try GitHubReleasesFallback.evaluate(
+                    releasesData: releasesData,
+                    current: currentParsed,
+                    includeBeta: includeBeta,
+                    repo: repo
+                )
+                switch resolution {
+                case .upToDate:
+                    return .upToDate
+                case .newerManifestURL(let assetFeedURL):
+                    guard !preflight.publicKeyBase64.isEmpty
+                        || UpdateVerifier.isTrustedUnsignedSource(assetFeedURL, allowedRepo: repo)
+                    else {
+                        return .upToDate
+                    }
+                    do {
+                        let data = try await fetchFeed(assetFeedURL)
+                        return try decodeAndVerifyFeed(
+                            data: data,
+                            sourceURL: assetFeedURL,
+                            currentParsed: currentParsed,
+                            includeBeta: includeBeta,
+                            publicKeyBase64: preflight.publicKeyBase64,
+                            repo: repo
+                        )
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let verifyErr as UpdateVerificationError {
+                        firstVerificationError = verifyErr
+                    } catch UpdateTransportError.httpStatus(404) {
+                        return .upToDate
+                    } catch {
+                        lastNetworkError = error
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Even if the secondary GitHub API check is rate-limited or 404,
+                // an HTTP 404 directly from `github.com/<repo>/releases/latest/download/latest.json`
+                // proves GitHub was reachable over HTTPS and simply has no published
+                // `latest.json` release asset yet.
+                if officialGitHubFeedReturned404 {
+                    return .upToDate
+                }
+            }
+        }
+
+        let surfaced = firstVerificationError ?? customSourceError ?? lastNetworkError
+        return .failed(
+            surfaced?.localizedDescription
+                ?? tr("无法连接更新源，请稍后再试。", "Could not reach any update source. Please try again later.")
+        )
+    }
+
+    private static func decodeAndVerifyFeed(
+        data: Data,
+        sourceURL: URL,
+        currentParsed: UpdateVersion,
+        includeBeta: Bool,
+        publicKeyBase64: String,
+        repo: String
+    ) throws -> Outcome {
+        let feed = try JSONDecoder().decode(UpdateFeed.self, from: data)
+        if let candidate = feed.candidateRelease(current: currentParsed, includeBeta: includeBeta) {
+            try UpdateVerifier.verifyManifest(
+                release: candidate,
+                sourceURL: sourceURL,
+                publicKeyBase64: publicKeyBase64,
+                allowedRepo: repo
+            )
+            return .available(candidate)
+        }
+
+        // Validate signature on any present channel entry so tampered manifests
+        // cannot masquerade as up-to-date.
+        if let present = (includeBeta ? (feed.beta ?? feed.stable) : feed.stable) ?? feed.beta {
+            try UpdateVerifier.verifyManifest(
+                release: present,
+                sourceURL: sourceURL,
+                publicKeyBase64: publicKeyBase64,
+                allowedRepo: repo
+            )
+        }
+        return .upToDate
     }
 }
 

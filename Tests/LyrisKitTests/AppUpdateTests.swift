@@ -331,4 +331,358 @@ final class AppUpdateTests: XCTestCase {
         }
     }
     #endif
+
+    // MARK: - HTTP 404 Distinction & GitHub Releases Tag Fallback
+
+    func testGitHubReleasesFallbackEvaluatesEmptyLegacyDraftBetaAndManifestAssets() throws {
+        let current = try XCTUnwrap(UpdateVersion("2.0.0"))
+
+        // 1. Empty release list -> upToDate.
+        XCTAssertEqual(
+            try GitHubReleasesFallback.evaluate(
+                releasesData: Data("[]".utf8),
+                current: current,
+                includeBeta: true
+            ),
+            .upToDate
+        )
+
+        // 2. Existing repo state: v2.0.0 + v2.0.0-beta.2 + v1.0.0 without latest.json -> upToDate.
+        let legacyReleasesJSON = """
+        [
+          {
+            "tag_name": "v2.0.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {
+                "name": "Lyris-2.0.0.zip",
+                "browser_download_url": "https://github.com/YIFO98/Lyris/releases/download/v2.0.0/Lyris-2.0.0.zip"
+              }
+            ]
+          },
+          {
+            "tag_name": "v2.0.0-beta.2",
+            "draft": false,
+            "prerelease": true,
+            "assets": []
+          },
+          {
+            "tag_name": "v1.0.0",
+            "draft": false,
+            "prerelease": false
+          }
+        ]
+        """
+        XCTAssertEqual(
+            try GitHubReleasesFallback.evaluate(
+                releasesData: Data(legacyReleasesJSON.utf8),
+                current: current,
+                includeBeta: true
+            ),
+            .upToDate
+        )
+
+        // 3. Draft v2.1.0 (even with latest.json) or newer v2.0.1 tag whose latest.json
+        //    asset has not been uploaded yet -> upToDate.
+        let pendingUploadOrDraftJSON = """
+        [
+          {
+            "tag_name": "v2.1.0",
+            "draft": true,
+            "prerelease": false,
+            "assets": [
+              {
+                "name": "latest.json",
+                "browser_download_url": "https://github.com/YIFO98/Lyris/releases/download/v2.1.0/latest.json"
+              }
+            ]
+          },
+          {
+            "tag_name": "v2.0.1",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {
+                "name": "Lyris-2.0.1.zip",
+                "browser_download_url": "https://github.com/YIFO98/Lyris/releases/download/v2.0.1/Lyris-2.0.1.zip"
+              }
+            ]
+          }
+        ]
+        """
+        XCTAssertEqual(
+            try GitHubReleasesFallback.evaluate(
+                releasesData: Data(pendingUploadOrDraftJSON.utf8),
+                current: current,
+                includeBeta: false
+            ),
+            .upToDate
+        )
+
+        // 4. Newer beta release carrying latest.json on official GitHub:
+        //    ignored when includeBeta == false, resolved when includeBeta == true.
+        let betaWithManifestJSON = """
+        [
+          {
+            "tag_name": "v2.1.0-beta.1",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+              {
+                "name": "latest.json",
+                "browser_download_url": "https://github.com/YIFO98/Lyris/releases/download/v2.1.0-beta.1/latest.json"
+              }
+            ]
+          }
+        ]
+        """
+        XCTAssertEqual(
+            try GitHubReleasesFallback.evaluate(
+                releasesData: Data(betaWithManifestJSON.utf8),
+                current: current,
+                includeBeta: false
+            ),
+            .upToDate
+        )
+        XCTAssertEqual(
+            try GitHubReleasesFallback.evaluate(
+                releasesData: Data(betaWithManifestJSON.utf8),
+                current: current,
+                includeBeta: true
+            ),
+            .newerManifestURL(
+                URL(string: "https://github.com/YIFO98/Lyris/releases/download/v2.1.0-beta.1/latest.json")!
+            )
+        )
+
+        // 5. Asset URL pointing outside official github.com/<repo>/ is rejected.
+        let untrustedAssetHost = [
+            GitHubReleaseSummary(
+                tagName: "v2.2.0",
+                draft: false,
+                prerelease: false,
+                assets: [
+                    .init(
+                        name: "latest.json",
+                        browserDownloadURL: "https://evil.example.com/YIFO98/Lyris/latest.json"
+                    ),
+                ]
+            ),
+        ]
+        XCTAssertEqual(
+            GitHubReleasesFallback.evaluate(
+                releases: untrustedAssetHost,
+                current: current,
+                includeBeta: false
+            ),
+            .upToDate
+        )
+    }
+
+    func testCustomSource404SurfacesClearCustomMessageInsteadOfUpToDate() async throws {
+        let preflightResult = UpdateFeedChecker.preflight(
+            customBaseURL: "http://127.0.0.1:19876",
+            configuredBaseURL: nil,
+            publicKeyBase64: ""
+        )
+        guard case .success(let preflight) = preflightResult else {
+            return XCTFail("Expected loopback preflight to succeed, got \(preflightResult)")
+        }
+
+        L10n.language = .chinese
+        let zhOutcome = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: false,
+            fetchFeed: { _ in
+                throw UpdateTransportError.httpStatus(404)
+            },
+            fetchReleasesAPI: { _ in
+                XCTFail("Secondary GitHub Releases API must not run when user customBaseURL 404s")
+                return Data("[]".utf8)
+            }
+        )
+        XCTAssertEqual(
+            zhOutcome,
+            .failed("自定义更新源未找到更新清单（latest.json，HTTP 404），请检查地址。")
+        )
+
+        L10n.language = .english
+        let enOutcome = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: false,
+            fetchFeed: { _ in
+                throw UpdateTransportError.httpStatus(404)
+            },
+            fetchReleasesAPI: { _ in
+                XCTFail("Secondary GitHub Releases API must not run when user customBaseURL 404s")
+                return Data("[]".utf8)
+            }
+        )
+        XCTAssertEqual(
+            enOutcome,
+            .failed("Update manifest (latest.json) was not found at the custom source (HTTP 404). Please check the URL.")
+        )
+    }
+
+    func testBuiltInSource404ResolvesToUpToDateViaGitHubReleasesAPIOrOfficialGitHub404() async throws {
+        let preflightResult = UpdateFeedChecker.preflight(
+            customBaseURL: "",
+            configuredBaseURL: nil,
+            publicKeyBase64: ""
+        )
+        guard case .success(let preflight) = preflightResult else {
+            return XCTFail("Expected built-in preflight to succeed, got \(preflightResult)")
+        }
+
+        // Case A: Built-in official GitHub latest.json returns 404, and GitHub Releases API
+        // confirms only v2.0.0 / v2.0.0-beta.2 exist without latest.json -> .upToDate.
+        let apiPayload = Data("""
+        [
+          { "tag_name": "v2.0.0", "draft": false, "prerelease": false, "assets": [] },
+          { "tag_name": "v2.0.0-beta.2", "draft": false, "prerelease": true, "assets": [] }
+        ]
+        """.utf8)
+
+        let outcomeWithAPI = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: false,
+            fetchFeed: { url in
+                XCTAssertEqual(
+                    url.absoluteString,
+                    "https://github.com/YIFO98/Lyris/releases/latest/download/latest.json"
+                )
+                throw UpdateTransportError.httpStatus(404)
+            },
+            fetchReleasesAPI: { apiURL in
+                XCTAssertEqual(
+                    apiURL.absoluteString,
+                    "https://api.github.com/repos/YIFO98/Lyris/releases?per_page=10"
+                )
+                return apiPayload
+            }
+        )
+        XCTAssertEqual(outcomeWithAPI, .upToDate)
+
+        // Case B: Official GitHub latest.json returns 404 AND secondary GitHub API is
+        // rate-limited (HTTP 403) or returns 404 -> still .upToDate (no raw HTTP 404 error).
+        let outcomeWhenAPIRateLimited = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: false,
+            fetchFeed: { _ in
+                throw UpdateTransportError.httpStatus(404)
+            },
+            fetchReleasesAPI: { _ in
+                throw UpdateTransportError.httpStatus(403)
+            }
+        )
+        XCTAssertEqual(outcomeWhenAPIRateLimited, .upToDate)
+
+        // Case C: Genuine offline / server 503 error (not 404) must still report .failed.
+        let offlineOutcome = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: false,
+            fetchFeed: { _ in
+                throw UpdateTransportError.httpStatus(503)
+            },
+            fetchReleasesAPI: { _ in
+                XCTFail("Releases API fallback should only run on feed 404")
+                return Data("[]".utf8)
+            }
+        )
+        XCTAssertEqual(offlineOutcome, .failed("更新源返回 HTTP 503。"))
+    }
+
+    #if canImport(CryptoKit)
+    func testThirdPartyMirror404RequiresOfficialConfirmationAndBetaManifestUpgrades() async throws {
+        let privateKey = Curve25519.Signing.PrivateKey()
+        let publicKeyB64 = privateKey.publicKey.rawRepresentation.base64EncodedString()
+
+        let preflightResult = UpdateFeedChecker.preflight(
+            customBaseURL: "",
+            configuredBaseURL: nil,
+            publicKeyBase64: publicKeyB64
+        )
+        guard case .success(let preflight) = preflightResult else {
+            return XCTFail("Expected signed preflight to succeed")
+        }
+
+        // 1. Official GitHub times out (HTTP 504 / network error), third-party mirror returns 404,
+        //    AND official api.github.com ALSO fails -> must NOT trust unauthenticated mirror 404 alone.
+        let unconfirmedMirror404 = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: false,
+            fetchFeed: { url in
+                if url.host == "github.com" {
+                    throw URLError(.timedOut)
+                }
+                throw UpdateTransportError.httpStatus(404)
+            },
+            fetchReleasesAPI: { _ in
+                throw URLError(.timedOut)
+            }
+        )
+        if case .failed = unconfirmedMirror404 {
+            // Expected: unauthenticated mirror 404 without official GitHub/API confirmation fails closed.
+        } else {
+            XCTFail("Expected .failed when only third-party mirrors returned 404, got \(unconfirmedMirror404)")
+        }
+
+        // 2. Stable /releases/latest/download/latest.json returns 404, but api.github.com reveals
+        //    a newer signed beta release with latest.json when includeBeta == true -> .available.
+        let zipBytes = Data("signed-beta-2.1.0-beta.1".utf8)
+        let sha = UpdateVerifier.sha256Hex(of: zipBytes)
+        let payload = UpdateVerifier.canonicalPayload(version: "2.1.0-beta.1", sha256: sha, size: zipBytes.count)
+        let sig = try privateKey.signature(for: Data(payload.utf8)).base64EncodedString()
+        let betaManifestURL = "https://github.com/YIFO98/Lyris/releases/download/v2.1.0-beta.1/latest.json"
+        let betaFeedJSON = Data("""
+        {
+          "beta": {
+            "version": "2.1.0-beta.1",
+            "githubZipURL": "https://github.com/YIFO98/Lyris/releases/download/v2.1.0-beta.1/Lyris-2.1.0-beta.1.zip",
+            "size": \(zipBytes.count),
+            "sha256": "\(sha)",
+            "ed25519": "\(sig)"
+          }
+        }
+        """.utf8)
+        let releasesAPIJSON = Data("""
+        [
+          {
+            "tag_name": "v2.1.0-beta.1",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+              { "name": "latest.json", "browser_download_url": "\(betaManifestURL)" }
+            ]
+          }
+        ]
+        """.utf8)
+
+        let betaOutcome = try await UpdateFeedChecker.check(
+            preflight: preflight,
+            currentVersion: "2.0.0",
+            includeBeta: true,
+            fetchFeed: { url in
+                if url.absoluteString == betaManifestURL {
+                    return betaFeedJSON
+                }
+                throw UpdateTransportError.httpStatus(404)
+            },
+            fetchReleasesAPI: { _ in
+                releasesAPIJSON
+            }
+        )
+        guard case .available(let found) = betaOutcome else {
+            return XCTFail("Expected .available for signed beta manifest, got \(betaOutcome)")
+        }
+        XCTAssertEqual(found.version, "2.1.0-beta.1")
+    }
+    #endif
 }

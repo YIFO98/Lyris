@@ -236,11 +236,21 @@ struct AboutUpdateCard: View {
             }
 
         case .upToDate:
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                Text(tr("当前已是最新版本（\(updater.currentVersion)）", "Lyris \(updater.currentVersion) is up to date"))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(tr(
+                        "当前已是最新版本（\(updater.currentVersion)）",
+                        "Lyris \(updater.currentVersion) is currently the newest version."
+                    ))
                     .font(.callout)
+                }
+                if let last = updater.lastCheckedAt {
+                    Text(tr("上次检查：\(Self.formatTimestamp(last))", "Last checked: \(Self.formatTimestamp(last))"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
         case .available(let release):

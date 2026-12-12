@@ -752,6 +752,20 @@ private struct DisplaySettings: View {
                     "音柱旁：在右侧音柱左边显示红心。封面角标：已喜爱时在左上封面右下角叠一颗小红心。歌名标点：在无刘海屏幕上把顶栏「歌名 · 歌手」中间的圆点换成红心（有刘海的 MacBook 屏幕会自动显示在音柱旁）。当「展开方式」设为「点击」时，音柱旁和歌名标点可以直接点红心收藏或取消，不会展开灵动岛。",
                     "Beside bars: shows the heart to the left of the level bars on the right. Cover badge: badges the bottom-right corner of the cover when liked. Title separator: replaces the dot in “Title · Artist” on displays without a notch (shows beside the bars on notched MacBook displays). When “Expand on” is set to “Click”, Beside bars and Title separator let you click the heart directly without expanding the island."
                 ))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if preferences.islandCompactHeart == .titleDot {
+                        Image(systemName: "info.circle")
+                    }
+                    Text(Self.compactHeartNote(preferences.islandCompactHeart))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.caption)
+                .foregroundStyle(
+                    preferences.islandCompactHeart == .titleDot && displays.contains(where: { $0.notch != nil })
+                        ? Color(red: 1.0, green: 0.76, blue: 0.48)
+                        : .secondary
+                )
             } header: {
                 Text(tr("灵动岛", "Island"))
             } footer: {
@@ -794,6 +808,31 @@ private struct DisplaySettings: View {
             case .followDefault: model.setStyle(nil, for: display)
             case .style(let style): model.setStyle(style, for: display)
             }
+        }
+    }
+
+    private static func compactHeartNote(_ style: IslandCompactHeartStyle) -> String {
+        switch style {
+        case .besideBars:
+            tr(
+                "在所有屏幕的右侧音柱旁显示红心；展开方式设为「点击」时可直接单点收藏。",
+                "Shows the heart beside the right level bars on every display; clickable directly when Expand on is set to Click."
+            )
+        case .coverBadge:
+            tr(
+                "已收藏时在左上角小封面右下叠一颗微角标，不额外占宽度（仅作状态指示）。",
+                "Badges the bottom-right corner of the cover when liked, adding zero width (status indicator only)."
+            )
+        case .titleDot:
+            tr(
+                "无刘海屏把顶栏圆点换成「歌名 ♥ 歌手」；MacBook 刘海屏顶部中央为摄像头、不显示歌名，会自动保持在「音柱旁」显示。",
+                "Replaces the dot in “Title ♥ Artist” on notchless displays; on a notched MacBook display (where the camera occupies the center and no title is shown), the heart stays beside the right bars."
+            )
+        case .off:
+            tr(
+                "收起时不显示红心，展开灵动岛后仍可在控制栏点红心收藏。",
+                "Hides the heart while collapsed; you can still like songs from the expanded control bar."
+            )
         }
     }
 }
