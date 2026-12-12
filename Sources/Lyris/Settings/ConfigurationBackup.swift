@@ -25,6 +25,7 @@ struct ConfigurationBackup: Codable {
         /// Width and height of the card's panel. Backups made by 2.0.0
         /// do not have it, so optional, like the two lookups below.
         var cardSize: [Double]?
+        var islandCompactHeart: String?
     }
 
     struct DisplayAndControlsSection: Codable {
@@ -129,7 +130,8 @@ struct ConfigurationBackup: Codable {
                 desktopFitsLyrics: prefs.desktopFitsLyrics,
                 islandSize: prefs.islandSize.rawValue,
                 islandFitsLyrics: prefs.islandFitsLyrics,
-                cardSize: [Double(prefs.cardSize.width), Double(prefs.cardSize.height)]
+                cardSize: [Double(prefs.cardSize.width), Double(prefs.cardSize.height)],
+                islandCompactHeart: prefs.islandCompactHeart.rawValue
             )
         }
 
@@ -226,6 +228,9 @@ struct ConfigurationBackup: Codable {
             prefs.islandFitsLyrics = section.islandFitsLyrics
             if let size = section.cardSize, size.count == 2, size.allSatisfy(\.isFinite) {
                 prefs.cardSize = CardGeometry.clampedPanelSize(CGSize(width: size[0], height: size[1]))
+            }
+            if let raw = section.islandCompactHeart, let value = IslandCompactHeartStyle(rawValue: raw) {
+                prefs.islandCompactHeart = value
             }
             applied.append(tr("外观与皮肤", "Appearance and skins"))
         }

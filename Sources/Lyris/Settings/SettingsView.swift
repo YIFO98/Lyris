@@ -742,6 +742,16 @@ private struct DisplaySettings: View {
                 }
                 .pickerStyle(.segmented)
                 .help(tr("固定：宽度不动，两侧一直是封面和音柱。跟着歌词变：短句收窄，长句加宽到接近展开宽度，再长就滚动。", "Fixed: the width never moves, with the cover and the level bars on either side. Follows the lyric: narrower for a short line, wider for a long one up to just under the expanded width, then the line scrolls."))
+                Picker(tr("收起时的红心", "Heart when collapsed"), selection: $preferences.islandCompactHeart) {
+                    ForEach(IslandCompactHeartStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .help(tr(
+                    "音柱旁：在右侧音柱左边显示红心。封面角标：已喜爱时在左上封面右下角叠一颗小红心。歌名标点：在无刘海屏幕上把顶栏「歌名 · 歌手」中间的圆点换成红心（有刘海的 MacBook 屏幕会自动显示在音柱旁）。当「展开方式」设为「点击」时，音柱旁和歌名标点可以直接点红心收藏或取消，不会展开灵动岛。",
+                    "Beside bars: shows the heart to the left of the level bars on the right. Cover badge: badges the bottom-right corner of the cover when liked. Title separator: replaces the dot in “Title · Artist” on displays without a notch (shows beside the bars on notched MacBook displays). When “Expand on” is set to “Click”, Beside bars and Title separator let you click the heart directly without expanding the island."
+                ))
             } header: {
                 Text(tr("灵动岛", "Island"))
             } footer: {
