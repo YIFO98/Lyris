@@ -31,6 +31,7 @@ final class AppModel {
     let usage: UsageTracker
     let autoHide = AutoHideMonitor()
     let hotkeys = HotkeyCenter()
+    let updater = UpdateController()
 
     /// Hidden from the menu bar, a shortcut or a `lyris://` link. Not kept
     /// across launches, so the lyrics never stay hidden by surprise.
@@ -157,6 +158,7 @@ final class AppModel {
             self.foundLyricsByOtherName = on
             if turnedOn { self.lyrics.retryIfNotFound() }
         }
+        updater.scheduleLaunchCheckIfNeeded()
     }
 
     private func updateMenuBarLyricMonitor() {
@@ -612,6 +614,11 @@ final class AppModel {
             settingsWindow = SettingsWindowController(model: self)
         }
         settingsWindow?.show()
+    }
+
+    func openAboutSettings() {
+        UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
+        openSettings()
     }
 
     // MARK: Lyrics timing

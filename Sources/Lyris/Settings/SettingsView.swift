@@ -88,7 +88,7 @@ struct SettingsView: View {
                 case .lyrics: LyricsSettings(model: model)
                 case .translation: TranslationSettings(model: model)
                 case .controls: ControlsSettings(model: model)
-                case .about: AboutSettings()
+                case .about: AboutSettings(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,7 +103,7 @@ struct SettingsView: View {
         [
             ("general", AnyView(GeneralSettings(model: model))),
             ("translation", AnyView(TranslationSettings(model: model))),
-            ("about", AnyView(AboutSettings())),
+            ("about", AnyView(AboutSettings(model: model))),
         ]
     }
 }
@@ -2129,6 +2129,8 @@ private struct TranslationDownloadButton: View {
 // MARK: - About
 
 private struct AboutSettings: View {
+    let model: AppModel
+
     var body: some View {
         // Centered while there is room; in a window dragged lower than
         // the page it scrolls instead of pushing into the title bar.
@@ -2153,8 +2155,9 @@ private struct AboutSettings: View {
                 .foregroundStyle(.secondary)
             Text(tr("常驻菜单栏的 Spotify 和 Apple Music 歌词", "Spotify and Apple Music lyrics that live in your menu bar"))
                 .font(.callout)
-            AuthorNote()
+            AboutUpdateCard(updater: model.updater)
                 .padding(.top, 4)
+            AuthorNote()
             VStack(spacing: 6) {
                 Link(tr("GitHub 项目主页（欢迎点个 Star）", "GitHub Project Page (stars welcome)"), destination: URL(string: "https://github.com/YIFO98/Lyris")!).settingsLink()
                 Link(tr("歌词来自 LRCLIB", "Lyrics from LRCLIB"), destination: URL(string: "https://lrclib.net")!).settingsLink()

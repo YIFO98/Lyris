@@ -27,6 +27,9 @@ struct MenuBarView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 14) {
+            MenuBarUpdateBanner(updater: model.updater) {
+                model.openAboutSettings()
+            }
             PlayerStatusView(model: model)
             HairLine()
             PresentationControls(model: model)
