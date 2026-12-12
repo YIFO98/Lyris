@@ -22,6 +22,9 @@ struct ConfigurationBackup: Codable {
         var desktopFitsLyrics: Bool
         var islandSize: String
         var islandFitsLyrics: Bool
+        /// Width and height of the card's panel. Backups made by 2.0.0
+        /// do not have it, so optional, like the two lookups below.
+        var cardSize: [Double]?
     }
 
     struct DisplayAndControlsSection: Codable {
@@ -45,6 +48,8 @@ struct ConfigurationBackup: Codable {
         var showsTranslation: Bool
         var sweepLyrics: Bool
         var lyricOffset: Double
+        var findsLyricsByOtherName: Bool?
+        var findsMusicArtworkOnline: Bool?
     }
 
     struct TranslationSection: Codable {
@@ -123,7 +128,8 @@ struct ConfigurationBackup: Codable {
                 desktopLyricsWidth: prefs.desktopLyricsWidth,
                 desktopFitsLyrics: prefs.desktopFitsLyrics,
                 islandSize: prefs.islandSize.rawValue,
-                islandFitsLyrics: prefs.islandFitsLyrics
+                islandFitsLyrics: prefs.islandFitsLyrics,
+                cardSize: [Double(prefs.cardSize.width), Double(prefs.cardSize.height)]
             )
         }
 
@@ -148,7 +154,9 @@ struct ConfigurationBackup: Codable {
                 playerSource: prefs.playerSource.rawValue,
                 showsTranslation: prefs.showsTranslation,
                 sweepLyrics: prefs.sweepLyrics,
-                lyricOffset: prefs.lyricOffset
+                lyricOffset: prefs.lyricOffset,
+                findsLyricsByOtherName: prefs.findsLyricsByOtherName,
+                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline
             )
         }
 
@@ -216,6 +224,9 @@ struct ConfigurationBackup: Codable {
                 prefs.islandSize = value
             }
             prefs.islandFitsLyrics = section.islandFitsLyrics
+            if let size = section.cardSize, size.count == 2, size.allSatisfy(\.isFinite) {
+                prefs.cardSize = CardGeometry.clampedPanelSize(CGSize(width: size[0], height: size[1]))
+            }
             applied.append(tr("外观与皮肤", "Appearance and skins"))
         }
 
@@ -248,6 +259,12 @@ struct ConfigurationBackup: Codable {
             prefs.showsTranslation = section.showsTranslation
             prefs.sweepLyrics = section.sweepLyrics
             prefs.lyricOffset = min(max(section.lyricOffset, -5), 5)
+            if let value = section.findsLyricsByOtherName {
+                prefs.findsLyricsByOtherName = value
+            }
+            if let value = section.findsMusicArtworkOnline {
+                prefs.findsMusicArtworkOnline = value
+            }
             model.relayoutOverlays()
             applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))
         }

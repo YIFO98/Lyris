@@ -53,6 +53,9 @@ final class AppModel {
     @ObservationIgnored private var immersiveWindow: ImmersiveWindowController?
     @ObservationIgnored private var settingsWindow: SettingsWindowController?
     @ObservationIgnored private var started = false
+    /// The two lookup switches as last seen, to tell "just turned on".
+    @ObservationIgnored private var foundCoversOnline = false
+    @ObservationIgnored private var foundLyricsByOtherName = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
@@ -135,6 +138,24 @@ final class AppModel {
             _ = self.preferences.menuBarLyricsContent
             _ = self.preferences.menuBarLyricsWidth
             self.updateMenuBarLyricMonitor()
+        }
+        // A lookup switched on applies to the playing song at once, not
+        // from the next one: otherwise the switch looks broken.
+        foundCoversOnline = preferences.findsMusicArtworkOnline
+        trackChanges { [weak self] in
+            guard let self else { return }
+            let on = self.preferences.findsMusicArtworkOnline
+            let turnedOn = on && !self.foundCoversOnline
+            self.foundCoversOnline = on
+            if turnedOn { self.player.artworkFallbackTurnedOn() }
+        }
+        foundLyricsByOtherName = preferences.findsLyricsByOtherName
+        trackChanges { [weak self] in
+            guard let self else { return }
+            let on = self.preferences.findsLyricsByOtherName
+            let turnedOn = on && !self.foundLyricsByOtherName
+            self.foundLyricsByOtherName = on
+            if turnedOn { self.lyrics.retryIfNotFound() }
         }
     }
 

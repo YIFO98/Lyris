@@ -228,6 +228,14 @@ struct IslandView: View {
             VolumeFlash(model: model)
                 .padding(.bottom, 4)
         }
+        // Opened by a click, closed by one: anywhere that is not a button
+        // or a slider (those take the click first). Opened by hovering, it
+        // closes when the pointer leaves, and a click changes nothing.
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if model.preferences.islandTrigger == .click { state.isExpanded = false }
+        }
+        .accessibilityAction(.escape) { state.isExpanded = false }
     }
 }
 

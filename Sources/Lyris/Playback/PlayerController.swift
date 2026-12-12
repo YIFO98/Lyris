@@ -76,6 +76,11 @@ final class PlayerController {
     /// a song again does not ask again.
     @ObservationIgnored private var fallbackCovers: [String: URL?] = [:]
     @ObservationIgnored private var upNextTask: Task<Void, Never>?
+    /// When each app last quit. It is left alone for a moment afterwards:
+    /// notifications it posted on the way out and a poll already due say
+    /// nothing new.
+    @ObservationIgnored private var quitAt: [PlayerSource: TimeInterval] = [:]
+    private static let quitCooldown: TimeInterval = 2
 
     private var bridge: PlayerBridge { PlayerBridge(source: source) }
 
@@ -108,12 +113,20 @@ final class PlayerController {
         let workspace = NSWorkspace.shared.notificationCenter
         let bundleIDs = Set(PlayerSource.allCases.map(\.bundleIdentifier))
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            let quit = name == NSWorkspace.didTerminateApplicationNotification
             let observer = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard let id = app?.bundleIdentifier, bundleIDs.contains(id) else { return }
+                guard let id = app?.bundleIdentifier, bundleIDs.contains(id),
+                      let source = PlayerSource.allCases.first(where: { $0.bundleIdentifier == id }) else { return }
                 MainActor.assumeIsolated {
-                    self?.readAllNext = true
-                    self?.wake()
+                    guard let self else { return }
+                    if quit {
+                        self.playerDidQuit(source)
+                    } else {
+                        self.quitAt[source] = nil
+                    }
+                    self.readAllNext = true
+                    self.wake()
                 }
             }
             observers.append((workspace, observer))
@@ -300,6 +313,19 @@ final class PlayerController {
         var time: TimeInterval
     }
 
+    /// The app is gone: shown at once, without asking it anything.
+    private func playerDidQuit(_ quitSource: PlayerSource) {
+        // Another copy of the app may still run.
+        guard !PlayerBridge.isRunning(quitSource) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        quitAt[quitSource] = now
+        sourceStatus[quitSource] = .notRunning
+        lastStates[quitSource] = nil
+        if quitSource == source {
+            update(snapshot: .stopped, at: now)
+        }
+    }
+
     private func poll() async {
         guard !isPolling else { return }
         isPolling = true
@@ -319,7 +345,13 @@ final class PlayerController {
 
         var readings: [PlayerSource: Reading] = [:]
         for candidate in toRead {
-            let reading = await read(candidate)
+            // No answer in time says nothing new about the app: what was
+            // known stays.
+            guard var reading = await read(candidate) else { continue }
+            // It quit while it was being read: the answer is from before.
+            if quitAt[candidate] != nil, reading.status != .notInstalled {
+                reading = Reading(status: .notRunning, snapshot: .stopped, time: ProcessInfo.processInfo.systemUptime)
+            }
             readings[candidate] = reading
             sourceStatus[candidate] = reading.status
             switch reading.status {
@@ -346,10 +378,16 @@ final class PlayerController {
         update(snapshot: reading.snapshot, at: reading.time)
     }
 
-    private func read(_ candidate: PlayerSource) async -> Reading {
+    private func read(_ candidate: PlayerSource) async -> Reading? {
         let now = ProcessInfo.processInfo.systemUptime
         guard PlayerBridge.isInstalled(candidate) else {
             return Reading(status: .notInstalled, snapshot: .stopped, time: now)
+        }
+        if let quit = quitAt[candidate] {
+            if now - quit < Self.quitCooldown {
+                return Reading(status: .notRunning, snapshot: .stopped, time: now)
+            }
+            quitAt[candidate] = nil
         }
         guard PlayerBridge.isRunning(candidate) else {
             return Reading(status: .notRunning, snapshot: .stopped, time: now)
@@ -372,6 +410,8 @@ final class PlayerController {
             return Reading(status: .needsPermission, snapshot: .stopped, time: now)
         } catch PlayerBridgeError.notRunning {
             return Reading(status: .notRunning, snapshot: .stopped, time: now)
+        } catch PlayerBridgeError.timedOut {
+            return nil
         } catch PlayerBridgeError.scriptFailed(let message) {
             return Reading(status: .failed(message), snapshot: nil, time: now)
         } catch {
@@ -426,9 +466,18 @@ final class PlayerController {
         }
     }
 
+    /// Looking covers up in Apple's catalogue was just turned on. "No cover"
+    /// answers from while it was off do not count, and a playing song
+    /// without a cover gets one now instead of at the next song.
+    func artworkFallbackTurnedOn() {
+        fallbackCovers.removeAll()
+        guard source == .appleMusic, track != nil, artwork == nil else { return }
+        loadMusicArtwork(waits: [0])
+    }
+
     /// Music hands over the cover as data: written to a file in Caches and
     /// read from there. Only the playing song's file is kept.
-    private func loadMusicArtwork() {
+    private func loadMusicArtwork(waits: [Int] = [0, 1, 2]) {
         artworkTask?.cancel()
         artwork = nil
         guard let trackID = track?.id else { return }
@@ -444,7 +493,7 @@ final class PlayerController {
             // A song from Music's online pages often has no cover yet when
             // it starts: asked again one and three seconds in.
             var written = false
-            for wait in [0, 1, 2] {
+            for wait in waits {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard !Task.isCancelled, track?.id == trackID else { return }
                 written = await bridge.exportArtwork(to: file.path)

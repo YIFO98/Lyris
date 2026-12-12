@@ -17,7 +17,7 @@ public enum RepeatMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// A music app on this Mac that Lyris reads through AppleScript.
+/// A music app on this Mac that Lyris reads through Apple events.
 public enum PlayerSource: String, CaseIterable, Codable, Sendable {
     case spotify
     case appleMusic
@@ -102,8 +102,8 @@ public enum PlayerSourceChooser {
     }
 }
 
-/// Parses the one-line reading of the Music app's AppleScript, separated
-/// by U+001F like Spotify's:
+/// Parses the one-line reading of the Music app, put together the same
+/// way and separated by U+001F like Spotify's:
 ///
 ///     state ␟ position ␟ title ␟ artist ␟ album ␟ duration ␟ persistent ID ␟ shuffle ␟ repeat ␟ volume ␟ favorited
 ///

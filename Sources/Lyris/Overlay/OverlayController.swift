@@ -53,6 +53,7 @@ final class OverlayController {
     private unowned let model: AppModel
     private var overlays: [UInt32: DisplayOverlay] = [:]
     private var mouseMonitors: [Any] = []
+    private let fullScreen = FullScreenWatcher()
 
     init(model: AppModel) {
         self.model = model
@@ -92,6 +93,14 @@ final class OverlayController {
                 )
                 if style != .hidden, display.id != immersive { wanted[display.id] = (display, style) }
             }
+        }
+
+        // With "在全屏应用上方也显示" off, a display that a full-screen app
+        // covers gets nothing; the other displays keep theirs. The watcher
+        // is set before it is read: switched on, it looks at once.
+        fullScreen.setWatching(!preferences.showsOverFullScreenApps && !wanted.isEmpty)
+        for id in fullScreen.coveredDisplays {
+            wanted[id] = nil
         }
 
         for (id, overlay) in overlays where wanted[id] == nil {

@@ -17,6 +17,17 @@ enum PreviewRenderer {
 
     static func render(to folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Checks against the real system instead of pictures.
+        switch ProcessInfo.processInfo.environment["LYRIS_PREVIEW_SET"] {
+        case "fullscreen":
+            SystemProbes.watchFullScreen()
+            return
+        case "events":
+            SystemProbes.checkAppleEvents()
+            return
+        default:
+            break
+        }
         let model = AppModel.shared
         let track = Track(id: "spotify:track:preview", title: "Morning Light", artist: "Lyris Preview", album: "Sample", duration: 200)
         let document = LyricsDocument(kind: .synced, lines: [

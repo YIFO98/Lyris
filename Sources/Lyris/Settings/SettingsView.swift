@@ -676,7 +676,7 @@ private struct DisplaySettings: View {
             } footer: {
                 SettingsNote(
                     tr("每块显示器默认独立切换样式，拔掉再接上会自动恢复；皮肤和透明度请到「外观」页调节。", "Each display switches style on its own by default and is restored when unplugged and reconnected. Skins and opacity are under Appearance."),
-                    details: tr("支持三种桌面悬浮样式：顶部「灵动岛」、角落「小卡片」、大号悬浮「桌面歌词」，另外还可同时开启下方的「顶部菜单栏实时歌词」。", "There are three floating styles: the Island at the top, the Card in a corner and the large Desktop lyrics. “Live lyrics in the menu bar” below can be on at the same time.")
+                    details: tr("支持三种桌面悬浮样式：顶部「灵动岛」、角落「小卡片」、大号悬浮「桌面歌词」，另外还可同时开启下方的「顶部菜单栏实时歌词」。\n\n「在全屏应用上方也显示」关着时，哪块屏幕上有应用全屏，那块屏幕的歌词就让开，退出全屏后自己回来，其他屏幕照常显示。只在浏览器窗口里铺满的「网页全屏」不算全屏。", "There are three floating styles: the Island at the top, the Card in a corner and the large Desktop lyrics. “Live lyrics in the menu bar” below can be on at the same time.\n\nWith “Also show above full-screen apps” off, the lyrics step aside on a display while an app is full screen there and come back when it leaves; other displays keep theirs. A video that only fills its browser window is not full screen.")
                 )
             }
 
@@ -729,6 +729,7 @@ private struct DisplaySettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .help(tr("鼠标悬停：移上去展开，移开收起。点击：点一下展开，再点一下空白处收起，移开也会收起。", "Hover: opens under the pointer and closes when it leaves. Click: one click opens it; a click on an empty part, or moving away, closes it."))
                 Picker(tr("大小", "Size"), selection: $preferences.islandSize) {
                     ForEach(IslandSize.allCases) { size in
                         Text(size.title).tag(size)
@@ -1235,7 +1236,7 @@ private struct LyricsSettings: View {
         Form {
             Section {
                 LyricFontPicker(fontName: $preferences.lyricFontName)
-                Toggle(tr("显示翻译（歌词自带双语时）", "Show translation (when the lyrics come with one)"), isOn: $preferences.showsTranslation)
+                Toggle(tr("显示译文（双语歌词与翻译结果）", "Show translations"), isOn: $preferences.showsTranslation)
                 Toggle(tr("唱到哪亮到哪", "Highlight as it is sung"), isOn: $preferences.sweepLyrics)
             } header: {
                 Text(tr("显示", "Display"))
@@ -1449,17 +1450,22 @@ private struct TranslationSettings: View {
         Section {
             if engine.compatibleProvider != nil {
                 TextField(tr("接口地址", "API address"), text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
+                    // A song whose translation failed gets another go once
+                    // the address or the model is corrected.
+                    .onSubmit { model.lyrics.retryTranslationIfFailed() }
             }
             SecureField("API Key", text: $apiKey)
             LabeledContent(tr("模型", "Model")) {
                 HStack(spacing: 6) {
                     TextField(tr("模型", "Model"), text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? tr("必填", "Required") : engine.defaultModel))
                         .labelsHidden()
+                        .onSubmit { model.lyrics.retryTranslationIfFailed() }
                     let models = preferences.translationModelLists[engine.rawValue] ?? []
                     Menu {
                         ForEach(models, id: \.self) { name in
                             Button {
                                 modelBinding(for: engine).wrappedValue = name
+                                model.lyrics.retryTranslationIfFailed()
                             } label: {
                                 if name == preferences.model(for: engine) {
                                     Label(name, systemImage: "checkmark")

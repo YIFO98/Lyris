@@ -6,6 +6,9 @@ enum PlayerBridgeError: Error, Equatable {
     /// macOS Automation permission for the app was denied (-1743).
     case notAuthorized
     case notRunning
+    /// The app did not answer in time: it is busy, or macOS is still asking
+    /// the user whether Lyris may control it.
+    case timedOut
     case scriptFailed(String)
 }
 
@@ -28,23 +31,39 @@ enum PlayerCommand: Sendable {
     case playPlaylistTrack(Int)
 }
 
-/// Talks to Spotify or the Music app through their public AppleScript
-/// dictionaries. Every script first checks that the app is running,
-/// because a plain `tell application` would launch it.
+/// Talks to Spotify or the Music app with Apple events, using the terms of
+/// their public scripting dictionaries.
 ///
-/// Scripts run through `/usr/bin/osascript` off the main thread, so a slow
-/// player never stalls the interface.
+/// Every event is addressed to the process ID of the app that is running
+/// now (see `AppleEventTarget`), never to its bundle identifier: an event
+/// to a bundle identifier launches the app, which brought Spotify back a
+/// moment after the user quit it.
+///
+/// Events are sent off the main thread, so a slow player never stalls the
+/// interface.
 struct PlayerBridge: Sendable {
     let source: PlayerSource
 
     var bundleIdentifier: String { source.bundleIdentifier }
 
+    /// State readings and commands, in order.
+    private static let events = AppleEventThread(name: "Lyris player events")
+    /// The queue and the cover: many events, or a lot of data.
+    private static let slowEvents = AppleEventThread(name: "Lyris player lists")
+
     static func isInstalled(_ source: PlayerSource) -> Bool {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: source.bundleIdentifier) != nil
     }
 
+    /// The process of the app, when it runs and has not just quit.
+    static func runningProcess(_ source: PlayerSource) -> pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier)
+            .first { !$0.isTerminated && $0.processIdentifier > 0 }?
+            .processIdentifier
+    }
+
     static func isRunning(_ source: PlayerSource) -> Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).isEmpty
+        runningProcess(source) != nil
     }
 
     static func launch(_ source: PlayerSource) {
@@ -55,78 +74,25 @@ struct PlayerBridge: Sendable {
     /// Returns `notrunning`, `stopped`, or a line for `SpotifyScriptOutput`
     /// or `MusicScriptOutput`.
     func readState() async throws -> String {
-        try await run(source == .spotify ? Self.spotifyReadScript : Self.musicReadScript)
+        let source = source
+        return try await Self.events.perform {
+            guard let app = Self.target(source) else { return "notrunning" }
+            return try Self.guarded(app) {
+                switch source {
+                case .spotify: return try Self.spotifyState(app)
+                case .appleMusic: return try Self.musicState(app)
+                }
+            }
+        }
     }
 
     func perform(_ command: PlayerCommand) async throws {
-        switch command {
-        case .playPause:
-            _ = try await run(commandScript("playpause"))
-        case .nextTrack:
-            _ = try await run(commandScript("next track"))
-        case .previousTrack:
-            _ = try await run(commandScript("previous track"))
-        case .seek(let position):
-            // Milliseconds as an integer: a decimal string would break in
-            // locales that use a comma.
-            let milliseconds = String(Int((max(0, position) * 1000).rounded()))
-            _ = try await run(
-                commandScript("set player position to ((item 1 of argv) as integer) / 1000"),
-                arguments: [milliseconds]
-            )
-        case .setVolume(let volume):
-            _ = try await run(
-                commandScript("set sound volume to ((item 1 of argv) as integer)"),
-                arguments: [String(min(100, max(0, volume)))]
-            )
-        case .setShuffle(let on):
-            let property = source == .spotify ? "shuffling" : "shuffle enabled"
-            _ = try await run(commandScript("set \(property) to \(on ? "true" : "false")"))
-        case .setRepeat(let mode):
-            switch source {
-            case .spotify:
-                // AppleScript has on and off; one song needs the Web API.
-                _ = try await run(commandScript("set repeating to \(mode == .off ? "false" : "true")"))
-            case .appleMusic:
-                let value = switch mode {
-                case .off: "off"
-                case .all: "all"
-                case .one: "one"
-                }
-                _ = try await run(commandScript("set song repeat to \(value)"))
-            }
-        case .setFavorite(let on):
-            guard source == .appleMusic else { return }
-            _ = try await run(commandScript("set favorited of current track to \(on ? "true" : "false")"))
-        case .playContext(let uri):
-            guard source == .spotify else { return }
-            _ = try await run(commandScript("play track (item 1 of argv)"), arguments: [uri])
-        case .playTrack(let uri, let context):
-            guard source == .spotify else { return }
-            if let context, !context.isEmpty {
-                let script = """
-                on run argv
-                    if application id "\(bundleIdentifier)" is not running then return "notrunning"
-                    tell application id "\(bundleIdentifier)"
-                        try
-                            play track (item 1 of argv) in context (item 2 of argv)
-                        on error
-                            play track (item 1 of argv)
-                        end try
-                    end tell
-                    return "ok"
-                end run
-                """
-                _ = try await run(script, arguments: [uri, context])
-            } else {
-                _ = try await run(commandScript("play track (item 1 of argv)"), arguments: [uri])
-            }
-        case .playPlaylistTrack(let index):
-            guard source == .appleMusic else { return }
-            _ = try await run(
-                commandScript("play track ((item 1 of argv) as integer) of current playlist"),
-                arguments: [String(index)]
-            )
+        let source = source
+        try await Self.events.perform {
+            guard var app = Self.target(source) else { throw PlayerBridgeError.notRunning }
+            // Starting a song can take the app a moment longer.
+            app.timeout = 5
+            try Self.guarded(app) { try Self.send(command, to: app, source: source) }
         }
     }
 
@@ -135,7 +101,11 @@ struct PlayerBridge: Sendable {
     /// has no playlist (Apple Music's online pages), empty at the end of one.
     func readUpNext(limit: Int, earlier: Int) async -> String {
         guard source == .appleMusic else { return "" }
-        return (try? await run(Self.musicUpNextScript, arguments: [String(limit), String(earlier)])) ?? ""
+        let output = try? await Self.slowEvents.perform {
+            guard let app = Self.target(.appleMusic) else { return "" }
+            return Self.musicUpNext(app, limit: limit, earlier: earlier)
+        }
+        return output ?? ""
     }
 
     /// Writes the playing song's cover to `path`. Music has no cover
@@ -143,178 +113,296 @@ struct PlayerBridge: Sendable {
     /// no cover (radio, some streams).
     func exportArtwork(to path: String) async -> Bool {
         guard source == .appleMusic else { return false }
-        let output = try? await run(Self.musicArtworkScript, arguments: [path])
-        return output == "ok"
+        let written = try? await Self.slowEvents.perform {
+            guard var app = Self.target(.appleMusic) else { return false }
+            app.timeout = 5
+            let cover = AppleEventTarget.element(Music.artwork, at: 1, of: AppleEventTarget.property(Music.currentTrack))
+            guard let data = try? app.get(AppleEventTarget.property(Music.rawData, of: cover)).data, !data.isEmpty else { return false }
+            return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+        }
+        return written ?? false
     }
 
-    private func run(_ source: String, arguments: [String] = []) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            let output = Pipe()
-            let errors = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            process.arguments = ["-e", source] + arguments
-            process.standardOutput = output
-            process.standardError = errors
-            process.terminationHandler = { process in
-                let stdout = output.fileHandleForReading.readDataToEndOfFile()
-                let stderr = errors.fileHandleForReading.readDataToEndOfFile()
-                if process.terminationStatus == 0 {
-                    let text = String(decoding: stdout, as: UTF8.self)
-                        .trimmingCharacters(in: .newlines)
-                    continuation.resume(returning: text)
-                } else {
-                    let message = String(decoding: stderr, as: UTF8.self)
-                    continuation.resume(throwing: Self.error(from: message))
+    // MARK: Sending
+
+    private static func target(_ source: PlayerSource) -> AppleEventTarget? {
+        runningProcess(source).map { AppleEventTarget(processID: $0) }
+    }
+
+    /// Runs `work`, turning Apple event errors into the bridge's own.
+    private static func guarded<Value>(_ app: AppleEventTarget, _ work: () throws -> Value) throws -> Value {
+        do {
+            return try work()
+        } catch let error as AppleEventError {
+            switch error.code {
+            case AppleEventError.notPermitted:
+                throw PlayerBridgeError.notAuthorized
+            case AppleEventError.processNotFound, AppleEventError.connectionInvalid:
+                throw PlayerBridgeError.notRunning
+            case AppleEventError.timedOut:
+                throw PlayerBridgeError.timedOut
+            default:
+                // Whatever the number, a process that is gone is "not running".
+                if NSRunningApplication(processIdentifier: app.processID)?.isTerminated != false {
+                    throw PlayerBridgeError.notRunning
                 }
-            }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: PlayerBridgeError.scriptFailed(error.localizedDescription))
+                throw PlayerBridgeError.scriptFailed("Apple event error \(error.code)")
             }
         }
     }
 
-    private static func error(from message: String) -> PlayerBridgeError {
-        if message.contains("-1743") { return .notAuthorized }
-        if message.contains("-600") || message.contains("-609") { return .notRunning }
-        return .scriptFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
+    /// One property, read like the scripts' `safeText`: an error that is
+    /// only about this property (no such object, not available for this
+    /// kind of track) reads as nothing.
+    private static func value(_ app: AppleEventTarget, _ specifier: NSAppleEventDescriptor) throws -> NSAppleEventDescriptor? {
+        do {
+            return try app.get(specifier)
+        } catch let error as AppleEventError where !error.endsTheReading {
+            return nil
+        }
     }
 
-    private func commandScript(_ statement: String) -> String {
-        """
-        on run argv
-            if application id "\(bundleIdentifier)" is not running then return "notrunning"
-            tell application id "\(bundleIdentifier)" to \(statement)
-            return "ok"
-        end run
-        """
+    // MARK: Spotify
+
+    /// Codes from Spotify.sdef in the Spotify app (read 2026-12 from
+    /// published copies of the file; CI has no Spotify to check against).
+    private enum Spotify {
+        static let suite = fourCharCode("spfy")
+        static let playPause = fourCharCode("PlPs")
+        static let nextTrack = fourCharCode("Next")
+        static let previousTrack = fourCharCode("Prev")
+        static let playTrack = fourCharCode("PCtx")
+        static let inContext = fourCharCode("cotx")
+
+        static let playerState = fourCharCode("pPlS")
+        static let playerPosition = fourCharCode("pPos")
+        static let currentTrack = fourCharCode("pTrk")
+        static let soundVolume = fourCharCode("pVol")
+        static let shuffling = fourCharCode("pShu")
+        static let repeating = fourCharCode("pRep")
+
+        static let name = fourCharCode("pnam")
+        static let artist = fourCharCode("pArt")
+        static let album = fourCharCode("pAlb")
+        static let duration = fourCharCode("pDur")
+        static let spotifyURL = fourCharCode("spur")
+        static let artworkURL = fourCharCode("aUrl")
     }
 
-    private static let safeTextHandler = """
-    on safeText(candidate)
-        try
-            if candidate is missing value then return ""
-            return candidate as text
-        on error
-            return ""
-        end try
-    end safeText
-    """
+    /// Both apps use iTunes' codes for the player state.
+    private static func stateName(_ descriptor: NSAppleEventDescriptor) -> String? {
+        switch descriptor.enumCodeValue {
+        case fourCharCode("kPSP"): "playing" // Music sdef: enumerator playing
+        case fourCharCode("kPSp"): "paused" // Music sdef: enumerator paused
+        case fourCharCode("kPSS"): "stopped" // Music sdef: enumerator stopped
+        case fourCharCode("kPSF"): "fast forwarding" // Music sdef: enumerator fast forwarding
+        case fourCharCode("kPSR"): "rewinding" // Music sdef: enumerator rewinding
+        default: nil
+        }
+    }
 
-    private static let spotifyReadScript = safeTextHandler + """
+    /// Field order matches `SpotifyScriptOutput`.
+    private static func spotifyState(_ app: AppleEventTarget) throws -> String {
+        let property = AppleEventTarget.property
+        guard let state = stateName(try app.get(property(Spotify.playerState, nil))) else {
+            throw PlayerBridgeError.scriptFailed("player state")
+        }
+        if state == "stopped" { return "stopped" }
+        let track = property(Spotify.currentTrack, nil)
+        let fields: [String] = [
+            state,
+            try value(app, property(Spotify.playerPosition, nil))?.scriptNumber ?? "",
+            try value(app, property(Spotify.name, track))?.scriptText ?? "",
+            try value(app, property(Spotify.artist, track))?.scriptText ?? "",
+            try value(app, property(Spotify.album, track))?.scriptText ?? "",
+            try value(app, property(Spotify.duration, track))?.scriptNumber ?? "",
+            try value(app, property(Spotify.spotifyURL, track))?.scriptText ?? "",
+            try value(app, property(Spotify.artworkURL, track))?.scriptText ?? "",
+            try value(app, property(Spotify.shuffling, nil))?.scriptBoolean ?? "",
+            try value(app, property(Spotify.repeating, nil))?.scriptBoolean ?? "",
+            try value(app, property(Spotify.soundVolume, nil))?.scriptNumber ?? "",
+        ]
+        return fields.joined(separator: String(SpotifyScriptOutput.separator))
+    }
 
-    on run argv
-        if application id "\(PlayerSource.spotify.bundleIdentifier)" is not running then return "notrunning"
-        tell application id "\(PlayerSource.spotify.bundleIdentifier)"
-            set playbackState to player state as text
-            if playbackState is "stopped" then return "stopped"
-            set sep to ASCII character 31
-            set t to current track
-            set output to playbackState & sep & my safeText(player position)
-            set output to output & sep & my safeText(name of t) & sep & my safeText(artist of t)
-            set output to output & sep & my safeText(album of t) & sep & my safeText(duration of t)
-            set output to output & sep & my safeText(spotify url of t) & sep & my safeText(artwork url of t)
-            set output to output & sep & my safeText(shuffling) & sep & my safeText(repeating)
-            set output to output & sep & my safeText(sound volume)
-            return output
-        end tell
-    end run
-    """
+    // MARK: Music
+
+    /// Codes from the Music app's scripting dictionary. The comment on
+    /// each line names the term; `scripts/sdef-check.sh` reads these lines
+    /// and checks every pair against the Music app on the build machine.
+    private enum Music {
+        static let suite = fourCharCode("hook") // Music sdef: suite
+        static let playPause = fourCharCode("PlPs") // Music sdef: command playpause
+        static let nextTrack = fourCharCode("Next") // Music sdef: command next track
+        static let previousTrack = fourCharCode("Prev") // Music sdef: command previous track
+        static let play = fourCharCode("Play") // Music sdef: command play
+
+        static let playerState = fourCharCode("pPlS") // Music sdef: property player state
+        static let playerPosition = fourCharCode("pPos") // Music sdef: property player position
+        static let currentTrack = fourCharCode("pTrk") // Music sdef: property current track
+        static let currentPlaylist = fourCharCode("pPla") // Music sdef: property current playlist
+        static let soundVolume = fourCharCode("pVol") // Music sdef: property sound volume
+        static let shuffleEnabled = fourCharCode("pShf") // Music sdef: property shuffle enabled
+        static let songRepeat = fourCharCode("pRpt") // Music sdef: property song repeat
+        static let repeatOff = fourCharCode("kRpO") // Music sdef: enumerator off
+        static let repeatOne = fourCharCode("kRp1") // Music sdef: enumerator one
+        static let repeatAll = fourCharCode("kAll") // Music sdef: enumerator all
+
+        static let track = fourCharCode("cTrk") // Music sdef: class track
+        static let artwork = fourCharCode("cArt") // Music sdef: class artwork
+        static let name = fourCharCode("pnam") // Music sdef: property name
+        static let artist = fourCharCode("pArt") // Music sdef: property artist
+        static let album = fourCharCode("pAlb") // Music sdef: property album
+        static let duration = fourCharCode("pDur") // Music sdef: property duration
+        static let persistentID = fourCharCode("pPIS") // Music sdef: property persistent ID
+        static let favorited = fourCharCode("pFav") // Music sdef: property favorited
+        static let index = fourCharCode("pidx") // Music sdef: property index
+        static let rawData = fourCharCode("pRaw") // Music sdef: property raw data
+    }
+
+    private static func repeatName(_ descriptor: NSAppleEventDescriptor) -> String {
+        switch descriptor.enumCodeValue {
+        case Music.repeatOff: "off"
+        case Music.repeatOne: "one"
+        case Music.repeatAll: "all"
+        default: ""
+        }
+    }
 
     /// Field order matches `MusicScriptOutput`. A radio stream has no
     /// album, length or persistent ID; those come back empty.
-    private static let musicReadScript = safeTextHandler + """
-
-    on run argv
-        if application id "\(PlayerSource.appleMusic.bundleIdentifier)" is not running then return "notrunning"
-        tell application id "\(PlayerSource.appleMusic.bundleIdentifier)"
-            set playbackState to player state as text
-            if playbackState is "stopped" then return "stopped"
-            set sep to ASCII character 31
-            set t to current track
-            set output to playbackState & sep & my safeText(player position)
-            set output to output & sep & my safeText(name of t) & sep & my safeText(artist of t)
-            set output to output & sep & my safeText(album of t) & sep & my safeText(duration of t)
-            set output to output & sep & my safeText(persistent ID of t)
-            set output to output & sep & my safeText(shuffle enabled) & sep & my safeText(song repeat)
-            set output to output & sep & my safeText(sound volume)
-            set favoriteText to ""
-            try
-                set favoriteText to (favorited of t) as text
-            end try
-            return output & sep & favoriteText
-        end tell
-    end run
-    """
+    private static func musicState(_ app: AppleEventTarget) throws -> String {
+        let property = AppleEventTarget.property
+        guard let state = stateName(try app.get(property(Music.playerState, nil))) else {
+            throw PlayerBridgeError.scriptFailed("player state")
+        }
+        if state == "stopped" { return "stopped" }
+        let track = property(Music.currentTrack, nil)
+        let fields: [String] = [
+            state,
+            try value(app, property(Music.playerPosition, nil))?.scriptNumber ?? "",
+            try value(app, property(Music.name, track))?.scriptText ?? "",
+            try value(app, property(Music.artist, track))?.scriptText ?? "",
+            try value(app, property(Music.album, track))?.scriptText ?? "",
+            try value(app, property(Music.duration, track))?.scriptNumber ?? "",
+            try value(app, property(Music.persistentID, track))?.scriptText ?? "",
+            try value(app, property(Music.shuffleEnabled, nil))?.scriptBoolean ?? "",
+            try value(app, property(Music.songRepeat, nil)).map(repeatName) ?? "",
+            try value(app, property(Music.soundVolume, nil))?.scriptNumber ?? "",
+            try value(app, property(Music.favorited, track))?.scriptBoolean ?? "",
+        ]
+        return fields.joined(separator: String(SpotifyScriptOutput.separator))
+    }
 
     /// A song played from Apple Music's online pages is a URL track with
     /// no `current playlist`: asking for it is an error, which is told
     /// apart here from a library playlist that has reached its last song.
-    private static let musicUpNextScript = safeTextHandler + """
+    private static func musicUpNext(_ app: AppleEventTarget, limit: Int, earlier: Int) -> String {
+        let property = AppleEventTarget.property
+        let playlist = property(Music.currentPlaylist, nil)
+        guard let currentIndex = (try? app.get(property(Music.index, property(Music.currentTrack, nil))))
+                .flatMap({ $0.scriptNumber.isEmpty ? nil : Int($0.int32Value) }),
+              let total = try? app.count(Music.track, of: playlist)
+        else {
+            return MusicUpNextOutput.unavailable
+        }
+        let separator = String(SpotifyScriptOutput.separator)
+        let first = max(1, currentIndex - earlier)
+        let last = min(total, currentIndex + limit)
+        var output = ""
+        guard first <= last else { return output }
+        for position in first...last where position != currentIndex {
+            let track = AppleEventTarget.element(Music.track, at: position, of: playlist)
+            do {
+                // A track without a name is not one to list.
+                let name = try app.get(property(Music.name, track)).scriptText
+                let fields: [String] = [
+                    name,
+                    try value(app, property(Music.artist, track))?.scriptText ?? "",
+                    try value(app, property(Music.duration, track))?.scriptNumber ?? "",
+                    String(position),
+                    position < currentIndex ? "e" : "n",
+                    try value(app, property(Music.favorited, track))?.scriptBoolean ?? "",
+                ]
+                output += fields.joined(separator: separator) + "\n"
+            } catch let error as AppleEventError where !error.endsTheReading {
+                continue
+            } catch {
+                // The app quit or stopped answering: what was read so far.
+                break
+            }
+        }
+        return output
+    }
 
-    on run argv
-        if application id "\(PlayerSource.appleMusic.bundleIdentifier)" is not running then return ""
-        set maxCount to (item 1 of argv) as integer
-        set earlierCount to (item 2 of argv) as integer
-        tell application id "\(PlayerSource.appleMusic.bundleIdentifier)"
-            try
-                set pl to current playlist
-                set currentIndex to index of current track
-                set total to count of tracks of pl
-            on error
-                return "\(MusicUpNextOutput.unavailable)"
-            end try
-            set sep to ASCII character 31
-            set output to ""
-            set firstIndex to currentIndex - earlierCount
-            if firstIndex < 1 then set firstIndex to 1
-            set lastIndex to currentIndex + maxCount
-            if lastIndex > total then set lastIndex to total
-            repeat with k from firstIndex to lastIndex
-                if k is not currentIndex then
-                    try
-                        set t to track k of pl
-                        set place to "n"
-                        if k < currentIndex then set place to "e"
-                        set favoriteText to ""
-                        try
-                            set favoriteText to (favorited of t) as text
-                        end try
-                        set output to output & my safeText(name of t) & sep & my safeText(artist of t) & sep & my safeText(duration of t) & sep & (k as text) & sep & place & sep & favoriteText & linefeed
-                    end try
-                end if
-            end repeat
-            return output
-        end tell
-    end run
-    """
+    // MARK: Commands
 
-    /// The file is written outside the `tell` block: inside it the Music
-    /// app, not osascript, would be asked to open the file.
-    private static let musicArtworkScript = """
-    on run argv
-        if application id "\(PlayerSource.appleMusic.bundleIdentifier)" is not running then return "notrunning"
-        tell application id "\(PlayerSource.appleMusic.bundleIdentifier)"
-            try
-                set coverData to raw data of artwork 1 of current track
-            on error
-                return "none"
-            end try
-        end tell
-        set coverFile to open for access (POSIX file (item 1 of argv)) with write permission
-        try
-            set eof coverFile to 0
-            write coverData to coverFile
-            close access coverFile
-        on error
-            try
-                close access coverFile
-            end try
-            return "none"
-        end try
-        return "ok"
-    end run
-    """
+    private static func send(_ command: PlayerCommand, to app: AppleEventTarget, source: PlayerSource) throws {
+        let property = AppleEventTarget.property
+        let suite = source == .spotify ? Spotify.suite : Music.suite
+        switch command {
+        case .playPause:
+            try app.send(suite, source == .spotify ? Spotify.playPause : Music.playPause)
+        case .nextTrack:
+            try app.send(suite, source == .spotify ? Spotify.nextTrack : Music.nextTrack)
+        case .previousTrack:
+            try app.send(suite, source == .spotify ? Spotify.previousTrack : Music.previousTrack)
+        case .seek(let position):
+            // Whole milliseconds, as before.
+            let seconds = (max(0, position) * 1000).rounded() / 1000
+            let code = source == .spotify ? Spotify.playerPosition : Music.playerPosition
+            try app.set(property(code, nil), to: NSAppleEventDescriptor(double: seconds))
+        case .setVolume(let volume):
+            let code = source == .spotify ? Spotify.soundVolume : Music.soundVolume
+            try app.set(property(code, nil), to: NSAppleEventDescriptor(int32: Int32(min(100, max(0, volume)))))
+        case .setShuffle(let on):
+            let code = source == .spotify ? Spotify.shuffling : Music.shuffleEnabled
+            try app.set(property(code, nil), to: NSAppleEventDescriptor(boolean: on))
+        case .setRepeat(let mode):
+            switch source {
+            case .spotify:
+                // The dictionary has on and off; one song needs the Web API.
+                try app.set(property(Spotify.repeating, nil), to: NSAppleEventDescriptor(boolean: mode != .off))
+            case .appleMusic:
+                let value = switch mode {
+                case .off: Music.repeatOff
+                case .all: Music.repeatAll
+                case .one: Music.repeatOne
+                }
+                try app.set(property(Music.songRepeat, nil), to: NSAppleEventDescriptor(enumCode: value))
+            }
+        case .setFavorite(let on):
+            guard source == .appleMusic else { return }
+            try app.set(
+                property(Music.favorited, property(Music.currentTrack, nil)),
+                to: NSAppleEventDescriptor(boolean: on)
+            )
+        case .playContext(let uri):
+            guard source == .spotify else { return }
+            try app.send(Spotify.suite, Spotify.playTrack, direct: NSAppleEventDescriptor(string: uri))
+        case .playTrack(let uri, let context):
+            guard source == .spotify else { return }
+            if let context, !context.isEmpty {
+                do {
+                    try app.send(
+                        Spotify.suite,
+                        Spotify.playTrack,
+                        direct: NSAppleEventDescriptor(string: uri),
+                        parameters: [(Spotify.inContext, NSAppleEventDescriptor(string: context))]
+                    )
+                    return
+                } catch let error as AppleEventError where !error.endsTheReading {
+                    // Not playable in that playlist or album: on its own.
+                }
+            }
+            try app.send(Spotify.suite, Spotify.playTrack, direct: NSAppleEventDescriptor(string: uri))
+        case .playPlaylistTrack(let index):
+            guard source == .appleMusic else { return }
+            try app.send(
+                Music.suite,
+                Music.play,
+                direct: AppleEventTarget.element(Music.track, at: index, of: property(Music.currentPlaylist, nil))
+            )
+        }
+    }
 }
