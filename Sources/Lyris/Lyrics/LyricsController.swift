@@ -293,7 +293,7 @@ final class LyricsController {
             var shown: String?
 
             if !refresh {
-                let preferred = [plan.api?.translator.cacheIdentity, plan.system?.cacheIdentity].compactMap { $0 }
+                let preferred = [plan.api?.translator.cacheIdentity].compactMap { $0 }
                 let exact = exactEngine && plan.api != nil
                 if let hit = await TranslationArchive(store: store).lookup(
                     document,

@@ -125,7 +125,19 @@ jobs:
           rm -rf .build/pages-dist
           mkdir -p .build/pages-dist
           cp Packaging/site/index.html .build/pages-dist/index.html
+          if [[ -d Packaging/site/assets ]]; then
+            cp -R Packaging/site/assets .build/pages-dist/assets
+          fi
           cp latest.json .build/pages-dist/latest.json
           cp "$NAME" ".build/pages-dist/$NAME"
           cp "$NAME" .build/pages-dist/Lyris-latest.zip
+          PACK_URL="https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json"
+          if curl -fsSL --max-time 15 "$PACK_URL" -o .build/translations-pack.tmp 2>/dev/null \
+             && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert isinstance(d.get("entries"), list)' .build/translations-pack.tmp 2>/dev/null; then
+            mv .build/translations-pack.tmp .build/pages-dist/translations-pack.json
+            echo "Mirrored translations-pack.json into Cloudflare Pages bundle"
+          else
+            rm -f .build/translations-pack.tmp
+            echo "Skipped translations-pack.json mirror (upstream pack not published or unreachable)"
+          fi
           npx --yes wrangler@latest pages deploy .build/pages-dist --project-name="$CF_PROJECT" --branch=main

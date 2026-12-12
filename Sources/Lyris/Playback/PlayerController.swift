@@ -493,11 +493,36 @@ final class PlayerController {
     }
 
     /// Fixed playing state for rendering previews without a player.
-    func showPreview(track: Track, position: TimeInterval, artwork: Artwork?, volume: Int? = 64) {
+    func showPreview(
+        track: Track,
+        position: TimeInterval,
+        artwork: Artwork?,
+        volume: Int? = 64,
+        isFavorite: Bool? = nil,
+        source previewSource: PlayerSource? = nil
+    ) {
+        if let previewSource {
+            source = previewSource
+        }
         sourceStatus[source] = .ready
-        update(snapshot: PlayerSnapshot(track: track, state: .playing, position: position, volume: volume, isShuffling: false, repeatMode: .off), at: ProcessInfo.processInfo.systemUptime)
+        update(
+            snapshot: PlayerSnapshot(
+                track: track,
+                state: .playing,
+                position: position,
+                volume: volume,
+                isShuffling: false,
+                repeatMode: .off,
+                isFavorite: isFavorite
+            ),
+            at: ProcessInfo.processInfo.systemUptime
+        )
+        artworkTask?.cancel()
         self.volume = volume
         self.artwork = artwork
+        if let isFavorite {
+            self.isFavorite = isFavorite
+        }
     }
 
     private func loadArtwork(_ url: URL?) {
