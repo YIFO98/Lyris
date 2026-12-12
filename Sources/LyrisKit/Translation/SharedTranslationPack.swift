@@ -1,0 +1,232 @@
+import Foundation
+
+/// Static, privacy-first community translation bundle (`translations-pack.json`).
+///
+/// Downloaded in full as a single read-only static JSON file and matched
+/// completely offline on the user's Mac by `(fingerprint, targetLanguage)` and
+/// `lyricsKey`, so Lyris never queries any server per song and never transmits
+/// listening history.
+public struct SharedTranslationPack: Codable, Equatable, Sendable {
+    public static let currentFormatVersion = 1
+
+    public struct Entry: Codable, Equatable, Sendable {
+        public var lyricsKey: String
+        public var targetLanguage: String
+        public var fingerprint: String
+        public var title: String?
+        public var artist: String?
+        public var style: String?
+        public var translations: [String: String]
+
+        public init(
+            lyricsKey: String,
+            targetLanguage: String,
+            fingerprint: String,
+            title: String? = nil,
+            artist: String? = nil,
+            style: String? = nil,
+            translations: [String: String]
+        ) {
+            self.lyricsKey = lyricsKey
+            self.targetLanguage = targetLanguage
+            self.fingerprint = fingerprint
+            self.title = Self.nonEmpty(title)
+            self.artist = Self.nonEmpty(artist)
+            self.style = Self.nonEmpty(style)
+            self.translations = translations
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case lyricsKey
+            case targetLanguage
+            case fingerprint
+            case title
+            case artist
+            case style
+            case translations
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let rawTitle = Self.nonEmpty(try container.decodeIfPresent(String.self, forKey: .title))
+            let rawArtist = Self.nonEmpty(try container.decodeIfPresent(String.self, forKey: .artist))
+            let decodedKey = try container.decode(String.self, forKey: .lyricsKey)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self.lyricsKey = decodedKey
+            self.targetLanguage = try container.decode(String.self, forKey: .targetLanguage)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self.fingerprint = try container.decode(String.self, forKey: .fingerprint)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self.title = rawTitle
+            self.artist = rawArtist
+            self.style = Self.nonEmpty(try container.decodeIfPresent(String.self, forKey: .style))
+            self.translations = try container.decode([String: String].self, forKey: .translations)
+        }
+
+        private static func nonEmpty(_ text: String?) -> String? {
+            guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
+    }
+
+    public var formatVersion: Int
+    public var generatedOn: String?
+    public var count: Int?
+    public var entries: [Entry]
+
+    public init(
+        formatVersion: Int = Self.currentFormatVersion,
+        generatedOn: String? = nil,
+        count: Int? = nil,
+        entries: [Entry]
+    ) {
+        self.formatVersion = formatVersion
+        self.generatedOn = Self.nonEmpty(generatedOn)
+        self.count = count
+        self.entries = entries
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case formatVersion
+        case generatedOn
+        case count
+        case entries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.formatVersion = try container.decodeIfPresent(Int.self, forKey: .formatVersion)
+            ?? Self.currentFormatVersion
+        self.generatedOn = Self.nonEmpty(try container.decodeIfPresent(String.self, forKey: .generatedOn))
+        self.count = try container.decodeIfPresent(Int.self, forKey: .count)
+        self.entries = try container.decode([Entry].self, forKey: .entries)
+    }
+
+    /// Pretty-printed, key-sorted UTF-8 JSON with zero timestamps or player sources.
+    public func encodedPrettyJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        var data = try encoder.encode(self)
+        if data.last != UInt8(ascii: "\n") {
+            data.append(UInt8(ascii: "\n"))
+        }
+        return data
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
+/// Ordered China-direct and global one-way `GET` URLs for `translations-pack.json`.
+public enum SharedTranslationSourceResolver {
+    public static let defaultGitHubRepo = "YIFO98/Lyris-Translations"
+    public static let defaultBranch = "main"
+    public static let packFileName = "translations-pack.json"
+    public static let domesticMirrorPrefixes: [String] = [
+        "https://ghfast.top/",
+        "https://gh-proxy.com/",
+    ]
+
+    public static var repositoryWebURL: URL {
+        URL(string: "https://github.com/\(defaultGitHubRepo)")!
+    }
+
+    public static func officialGitHubRawURL(
+        repo: String = defaultGitHubRepo,
+        branch: String = defaultBranch
+    ) -> URL {
+        URL(string: "https://raw.githubusercontent.com/\(repo)/\(branch)/\(packFileName)")!
+    }
+
+    /// Wraps an official `https://raw.githubusercontent.com/...` URL with
+    /// domestic GitHub acceleration mirrors (`ghfast.top`, `gh-proxy.com`).
+    public static func mirrorURLs(wrapping rawGitHubURL: URL) -> [URL] {
+        guard rawGitHubURL.scheme?.lowercased() == "https",
+              rawGitHubURL.host?.lowercased() == "raw.githubusercontent.com"
+        else {
+            return []
+        }
+        return domesticMirrorPrefixes.compactMap { prefix in
+            URL(string: prefix + rawGitHubURL.absoluteString)
+        }
+    }
+
+    /// Reads `LYRISUpdateBaseURL` from `Info.plist` or `LYRIS_UPDATE_BASE_URL`
+    /// from the process environment when non-empty.
+    public static func configuredBaseURL(
+        bundle: Bundle = .main,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        if let plistValue = (bundle.object(forInfoDictionaryKey: "LYRISUpdateBaseURL") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !plistValue.isEmpty {
+            return plistValue
+        }
+        if let envValue = environment["LYRIS_UPDATE_BASE_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envValue.isEmpty {
+            return envValue
+        }
+        return nil
+    }
+
+    /// Ordered one-way `GET` candidate URLs for `translations-pack.json`:
+    /// 1) `{configuredBaseURL}/translations-pack.json` (Cloudflare Pages China-direct mirror)
+    /// 2) `https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json`
+    /// 3) `https://ghfast.top/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json`
+    /// 4) `https://gh-proxy.com/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json`
+    public static func packURLs(
+        configuredBaseURL: String? = nil,
+        repo: String = defaultGitHubRepo,
+        branch: String = defaultBranch
+    ) -> [URL] {
+        var urls: [URL] = []
+        if let configured = configuredBaseURL,
+           let base = try? validatePackBaseURL(configured) {
+            urls.append(appendPath(packFileName, to: base))
+        }
+        let rawURL = officialGitHubRawURL(repo: repo, branch: branch)
+        urls.append(rawURL)
+        urls.append(contentsOf: mirrorURLs(wrapping: rawURL))
+        return deduplicated(urls)
+    }
+
+    private static func validatePackBaseURL(_ raw: String) throws -> URL? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasSuffix("/" + packFileName) {
+            trimmed.removeLast(("/" + packFileName).count)
+        }
+        return try UpdateSourceResolver.validateBaseURL(trimmed)
+    }
+
+    private static func appendPath(_ component: String, to base: URL) -> URL {
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            return base.appendingPathComponent(component)
+        }
+        let cleanComponent = component.hasPrefix("/") ? String(component.dropFirst()) : component
+        if components.path.isEmpty || components.path == "/" {
+            components.path = "/" + cleanComponent
+        } else if components.path.hasSuffix("/") {
+            components.path += cleanComponent
+        } else {
+            components.path += "/" + cleanComponent
+        }
+        return components.url ?? base.appendingPathComponent(component)
+    }
+
+    private static func deduplicated(_ urls: [URL]) -> [URL] {
+        var seen = Set<String>()
+        var result: [URL] = []
+        for url in urls where seen.insert(url.absoluteString).inserted {
+            result.append(url)
+        }
+        return result
+    }
+}

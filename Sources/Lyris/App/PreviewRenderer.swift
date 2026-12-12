@@ -25,6 +25,9 @@ enum PreviewRenderer {
         case "events":
             SystemProbes.checkAppleEvents()
             return
+        case "showcase":
+            renderShowcase(to: folder)
+            return
         default:
             break
         }
@@ -964,6 +967,591 @@ enum PreviewRenderer {
     }
 
     /// A cover with distinct corners, so the backdrop's color mesh shows.
+    /// High-DPI `@2x` Retina product showcase compositions rendered completely
+    /// off-screen from the real SwiftUI views (`IslandView`, `DesktopLyricsView`,
+    /// `CardView`, `MenuBarGlyph`, `SettingsView`) without disturbing the desktop.
+    private static func renderShowcase(to folder: URL) {
+        let model = AppModel.shared
+        let savedTab = UserDefaults.standard.string(forKey: "v2.settings.selectedTab")
+        let savedHeart = model.preferences.islandCompactHeart
+        let savedBackdrop = model.preferences.islandBackdrop
+        let savedNotchMode = model.preferences.islandNotchMode
+        let savedAppearance = model.preferences.appearance
+        let savedCard = model.preferences.cardAppearance
+        let savedSettingsStyle = model.preferences.settingsStyle
+        let savedWidth = model.preferences.desktopLyricsWidth
+        let savedLocked = model.preferences.desktopLyricsLocked
+
+        let cover = showcaseArtwork()
+        let track = Track(
+            id: "appleMusic:showcase",
+            title: "Morning Light",
+            artist: "Aurora & The Echoes",
+            album: "Midnight Horizon",
+            duration: 218
+        )
+        let document = LyricsDocument(kind: .synced, lines: [
+            LyricLine(id: 0, time: 1, text: "Every line arrives right on time", translation: "每一句都准时出现，恰如星光落入眼底"),
+            LyricLine(id: 1, time: 6, text: "And every word I never said is finally singing back to me", translation: "那些未曾说出口的心事，今夜终于化作歌声回响"),
+            LyricLine(id: 2, time: 14, text: "Hold on through the amber night", translation: "在琥珀色的夜风里紧紧相拥"),
+        ], source: "LRCLIB")
+
+        model.player.showPreview(
+            track: track,
+            position: 2.8,
+            artwork: cover,
+            volume: 72,
+            isFavorite: true,
+            source: .appleMusic
+        )
+        model.lyrics.showPreview(document, for: track)
+        model.previewUpEarlier = [
+            UpNextItem(id: "e1", title: "First Light over Harbor", artist: "Aurora & The Echoes", duration: 204, isEarlier: true, isLiked: true),
+        ]
+        model.previewUpNext = [
+            UpNextItem(id: "q1", title: "海风与晚星", artist: "夏夜乐团", duration: 236, isLiked: true),
+            UpNextItem(id: "q2", title: "Golden Hour Drive", artist: "The Midnight Wave", duration: 212),
+            UpNextItem(id: "q3", title: "Paper Satellites", artist: "Velvet Coast", duration: 249, isLiked: true),
+            UpNextItem(id: "q4", title: "夜航船", artist: "林间回声", duration: 228),
+        ]
+        model.sharedTranslations.showPreview(
+            summary: SharedTranslationController.formatSummary(total: 154, imported: 154)
+        )
+
+        defer {
+            model.previewUpNext = nil
+            model.previewUpEarlier = []
+            model.preferences.islandCompactHeart = savedHeart
+            model.preferences.islandBackdrop = savedBackdrop
+            model.preferences.islandNotchMode = savedNotchMode
+            model.preferences.appearance = savedAppearance
+            model.preferences.cardAppearance = savedCard
+            model.preferences.settingsStyle = savedSettingsStyle
+            model.preferences.desktopLyricsWidth = savedWidth
+            model.preferences.desktopLyricsLocked = savedLocked
+            if let savedTab {
+                UserDefaults.standard.set(savedTab, forKey: "v2.settings.selectedTab")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "v2.settings.selectedTab")
+            }
+        }
+
+        let notched = DisplayDescriptor(
+            id: 1, name: "Built-in Retina", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950), notch: CGSize(width: 180, height: 32),
+            isBuiltIn: true, hasMenuBar: true
+        )
+        let external = DisplayDescriptor(
+            id: 2, name: "Studio Display", frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1055), notch: nil,
+            isBuiltIn: false, hasMenuBar: false
+        )
+
+        // 1) Dynamic Island Showcase: 3 compact heart variants + expanded island with queue
+        model.preferences.islandBackdrop = .artwork
+        model.preferences.islandNotchMode = .automatic
+        model.preferences.islandSize = .standard
+
+        func compactIslandSnapshot(heart: IslandCompactHeartStyle, display: DisplayDescriptor) -> NSImage {
+            model.preferences.islandCompactHeart = heart
+            let state = IslandState()
+            state.display = display
+            state.isExpanded = false
+            let compactSize = IslandLayout.compactSize(on: display, metrics: .standard, lyricWidth: nil)
+            let renderSize = CGSize(width: compactSize.width + 24, height: compactSize.height + 16)
+            let view = IslandView(model: model, state: state)
+                .frame(width: renderSize.width, height: renderSize.height, alignment: .top)
+            return renderRetinaImage(view, size: renderSize)
+        }
+
+        let heartBeside = compactIslandSnapshot(heart: .besideBars, display: notched)
+        let heartBadge = compactIslandSnapshot(heart: .coverBadge, display: notched)
+        let heartDot = compactIslandSnapshot(heart: .titleDot, display: external)
+
+        model.preferences.islandCompactHeart = .besideBars
+        model.player.showPreview(track: track, position: 7.4, artwork: cover, volume: 72, isFavorite: true, source: .appleMusic)
+        let expandedState = IslandState()
+        expandedState.display = notched
+        expandedState.isExpanded = true
+        expandedState.showsQueue = true
+        let expandedSize = IslandLayout.expandedSize(on: notched, metrics: .standard, showsQueue: true)
+
+        let islandSceneSize = CGSize(width: 980, height: 640)
+        let islandScene = ZStack(alignment: .top) {
+            showcaseStageWallpaper
+            VStack(spacing: 18) {
+                // Top menu bar + 3 compact heart styles
+                HStack(alignment: .top, spacing: 14) {
+                    showcaseIslandBadgeCard(title: "收起红心 ① · 音柱旁", subtitle: "刘海屏与外接屏通用 · 可单点收藏", image: heartBeside)
+                    showcaseIslandBadgeCard(title: "收起红心 ② · 封面角标", subtitle: "左上小封面右下微角标 · 零额外宽度", image: heartBadge)
+                    showcaseIslandBadgeCard(title: "收起红心 ③ · 歌名标点", subtitle: "无刘海屏顶栏「歌名 ♥ 歌手」", image: heartDot)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+
+                // Expanded Dynamic Island with black-top blend, controls & Up Next queue
+                VStack(spacing: 0) {
+                    HStack {
+                        HStack(spacing: 12) {
+                            Text("").font(.system(size: 13, weight: .bold))
+                            Text("Lyris").font(.system(size: 12.5, weight: .semibold))
+                            Text("展开态 · 黑顶无缝溶入专辑色彩 + 播放控制与待播队列")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                        Spacer()
+                        Text("22:08").font(.system(size: 12, weight: .medium).monospacedDigit())
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 18)
+                    .frame(height: 30)
+                    .background(Color.black.opacity(0.72))
+
+                    IslandView(model: model, state: expandedState)
+                        .frame(width: expandedSize.width + 24, height: min(expandedSize.height + 24, 446), alignment: .top)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color.white.opacity(0.04))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                        )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 24)
+                Spacer(minLength: 0)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        snapshotRetina(islandScene, size: islandSceneSize, to: folder.appendingPathComponent("showcase-island.png"))
+
+        // 2) Liquid Glass & Hover Capsule Controls Desktop Lyrics Showcase
+        model.preferences.desktopLyricsLocked = false
+        var glassLook = LyricsAppearance()
+        glassLook.background = .frosted
+        glassLook.frost = 0.28
+        glassLook.showsArtwork = true
+        glassLook.showsTrackInfo = true
+        glassLook.fontSize = 27
+        model.preferences.appearance = glassLook
+        model.preferences.desktopLyricsWidth = 820
+        let glassBarHeight = glassLook.desktopHeight
+        let glassBarImg = renderRetinaImage(
+            DesktopLyricsView(model: model, hover: HoverState())
+                .environment(\.switchOverlayStyle, { _ in })
+                .frame(width: 820, height: glassBarHeight),
+            size: CGSize(width: 820, height: glassBarHeight)
+        )
+
+        var hoverLook = LyricsAppearance()
+        hoverLook.background = .artwork
+        hoverLook.showsArtwork = true
+        hoverLook.fontSize = 25
+        model.preferences.appearance = hoverLook
+        let activeHover = HoverState()
+        activeHover.isHovering = true
+
+        let glassSceneSize = CGSize(width: 980, height: 600)
+        let glassScene = ZStack {
+            // Split backdrop showing crisp legibility over both light docs & vibrant dark wallpaper
+            HStack(spacing: 0) {
+                showcaseStudioWallpaper
+                ZStack(alignment: .topLeading) {
+                    LinearGradient(
+                        colors: [Color(red: 0.96, green: 0.95, blue: 0.98), Color(red: 0.89, green: 0.91, blue: 0.96)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    VStack(alignment: .leading, spacing: 11) {
+                        HStack(spacing: 6) {
+                            Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 10, height: 10)
+                            Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 10, height: 10)
+                            Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.25)).frame(width: 10, height: 10)
+                            Text("浅色网页 / 文档窗口上依然通透清晰")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.black.opacity(0.48))
+                                .padding(.leading, 6)
+                        }
+                        ForEach(0..<16, id: \.self) { idx in
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.black.opacity(idx % 4 == 0 ? 0.13 : 0.07))
+                                .frame(width: CGFloat(180 + (idx * 73) % 210), height: 8)
+                        }
+                    }
+                    .padding(24)
+                }
+                .frame(width: 390)
+            }
+
+            VStack(spacing: 34) {
+                VStack(alignment: .leading, spacing: 8) {
+                    showcasePillTag("通透磨砂 / 液态玻璃材质 · 自动描边衬底防看不清 · 锁定后鼠标 100% 穿透")
+                    Image(nsImage: glassBarImg)
+                        .resizable()
+                        .frame(width: 820, height: glassBarHeight)
+                        .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    showcasePillTag("指针悬停即现胶囊控制栏 · 进度 / 音量 / 红心收藏 / 贴边磁吸 / 一键切形态")
+                    DesktopLyricsView(model: model, hover: activeHover)
+                        .environment(\.switchOverlayStyle, { _ in })
+                        .frame(width: 820, height: hoverLook.desktopHeight)
+                        .shadow(color: .black.opacity(0.45), radius: 26, y: 12)
+                }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        snapshotRetina(glassScene, size: glassSceneSize, to: folder.appendingPathComponent("showcase-glass.png"))
+
+        // 3) Four-Form Resizable Floating Cards + Top Menu Bar Live Bilingual Lyrics
+        model.player.showPreview(track: track, position: 2.8, artwork: cover, volume: 72, isFavorite: true, source: .appleMusic)
+        var cardLook = CardAppearance()
+        cardLook.background = .artwork
+        model.preferences.cardAppearance = cardLook
+
+        let stripHover = HoverState()
+        stripHover.cardSize = CGSize(width: 356, height: 76)
+
+        let compactCardHover = HoverState()
+        compactCardHover.cardSize = CGSize(width: 356, height: 132)
+
+        let controlsCardHover = HoverState()
+        controlsCardHover.cardSize = CGSize(width: 356, height: 198)
+        controlsCardHover.isHovering = true
+
+        let tallCoverHover = HoverState()
+        tallCoverHover.cardSize = CGSize(width: 348, height: 516)
+        tallCoverHover.showsQueue = true
+
+        let cardsSceneSize = CGSize(width: 980, height: 620)
+        let cardsScene = ZStack(alignment: .top) {
+            showcaseStageWallpaper
+            VStack(spacing: 0) {
+                // Authentic macOS Menu Bar with Live Bilingual Scrolling Lyrics
+                HStack(spacing: 14) {
+                    Text("").font(.system(size: 14, weight: .bold))
+                    Text("Finder").font(.system(size: 13, weight: .semibold))
+                    Text("File   Edit   View   Window").font(.system(size: 13)).foregroundStyle(.white.opacity(0.76))
+                    Spacer()
+                    HStack(spacing: 7) {
+                        Image(nsImage: MenuBarGlyph.image)
+                            .renderingMode(.template)
+                            .foregroundStyle(BrandBackdrop.coral)
+                        Text("Every line arrives right on time  ·  每一句都准时出现")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(BrandBackdrop.coral.opacity(0.22))
+                            .overlay(Capsule().strokeBorder(BrandBackdrop.coral.opacity(0.65), lineWidth: 1))
+                    )
+                    Image(systemName: "wifi").font(.system(size: 12.5))
+                    Text("周六 22:08").font(.system(size: 12.5, weight: .medium))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .frame(height: 32)
+                .background(Color.black.opacity(0.76))
+
+                HStack(alignment: .center, spacing: 36) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        showcasePillTag("拖边无级缩放 · 四种自适应排版 + 顶部菜单栏双语跟随歌词")
+                        CardView(model: model, hover: stripHover)
+                            .environment(\.switchOverlayStyle, { _ in })
+                            .frame(width: 356, height: 76)
+                            .shadow(color: .black.opacity(0.38), radius: 16, y: 8)
+
+                        CardView(model: model, hover: compactCardHover)
+                            .environment(\.switchOverlayStyle, { _ in })
+                            .frame(width: 356, height: 132)
+                            .shadow(color: .black.opacity(0.38), radius: 16, y: 8)
+
+                        CardView(model: model, hover: controlsCardHover)
+                            .environment(\.switchOverlayStyle, { _ in })
+                            .frame(width: 356, height: 198)
+                            .shadow(color: .black.opacity(0.44), radius: 20, y: 10)
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        showcasePillTag("拉高或展开即现大封面 · 历史回看 + 待播队列")
+                        CardView(model: model, hover: tallCoverHover)
+                            .environment(\.switchOverlayStyle, { _ in })
+                            .frame(width: 348, height: 516)
+                            .shadow(color: .black.opacity(0.48), radius: 24, y: 12)
+                    }
+                }
+                .padding(.horizontal, 36)
+                .padding(.vertical, 16)
+                Spacer(minLength: 0)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        snapshotRetina(cardsScene, size: cardsSceneSize, to: folder.appendingPathComponent("showcase-cards-menubar.png"))
+
+        // 4) Bilingual AI Translation + 150+ Shared Translation Pack + Signed China-Direct Auto-Update
+        model.preferences.settingsStyle = .brand
+        UserDefaults.standard.set("translation", forKey: "v2.settings.selectedTab")
+        let translationWindowImg = snapshotSettingsWindow(model: model, size: CGSize(width: 580, height: 620), scrollToFraction: 0.48)
+
+        UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
+        let aboutWindowImg = snapshotSettingsWindow(model: model, size: CGSize(width: 580, height: 620), scrollToFraction: nil)
+
+        // Also render Display Settings & General Settings for visual QA of 13pt SettingsAmberCallout!
+        UserDefaults.standard.set("display", forKey: "v2.settings.selectedTab")
+        let displayWindowImg = snapshotSettingsWindow(model: model, size: CGSize(width: 580, height: 640), scrollToFraction: 0.72)
+        savePNG(displayWindowImg, to: folder.appendingPathComponent("qa-settings-display-heart.png"))
+
+        UserDefaults.standard.set("general", forKey: "v2.settings.selectedTab")
+        let generalWindowImg = snapshotSettingsWindow(model: model, size: CGSize(width: 580, height: 640), scrollToFraction: 0.58)
+        savePNG(generalWindowImg, to: folder.appendingPathComponent("qa-settings-general-spotify.png"))
+
+        let settingsSceneSize = CGSize(width: 1228, height: 676)
+        let settingsScene = ZStack {
+            showcaseStageWallpaper
+            HStack(spacing: 24) {
+                showcaseMacWindowFrame(image: translationWindowImg, size: CGSize(width: 580, height: 620))
+                showcaseMacWindowFrame(image: aboutWindowImg, size: CGSize(width: 580, height: 620))
+            }
+            .padding(22)
+        }
+        .environment(\.colorScheme, .dark)
+        snapshotRetina(settingsScene, size: settingsSceneSize, to: folder.appendingPathComponent("showcase-translation-update.png"))
+    }
+
+    private static func snapshotSettingsWindow(
+        model: AppModel,
+        size: CGSize,
+        scrollToFraction: CGFloat?
+    ) -> NSImage {
+        let root = SettingsView(model: model)
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, .dark)
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hosting
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFront(nil)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+        if let fraction = scrollToFraction, let scrollView = firstScrollView(in: hosting),
+           let docView = scrollView.documentView {
+            let maxY = max(0, docView.bounds.height - scrollView.contentView.bounds.height)
+            let targetY = docView.isFlipped ? maxY * fraction : maxY * (1 - fraction)
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        defer { window.orderOut(nil) }
+        return captureHostingRetina(hosting, size: size)
+    }
+
+    private static func firstScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for subview in view.subviews {
+            if let found = firstScrollView(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private static func snapshotRetina<V: View>(_ view: V, size: CGSize, to url: URL) {
+        let image = renderHostedRetinaImage(view, size: size)
+        savePNG(image, to: url)
+        print("rendered \(url.lastPathComponent)")
+    }
+
+    private static func renderHostedRetinaImage<V: View>(_ view: V, size: CGSize) -> NSImage {
+        let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        hosting.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = hosting
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFront(nil)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.65))
+        defer { window.orderOut(nil) }
+        return captureHostingRetina(hosting, size: size)
+    }
+
+    private static func captureHostingRetina(_ hosting: NSView, size: CGSize) -> NSImage {
+        let pixelW = max(1, Int((size.width * 2).rounded()))
+        let pixelH = max(1, Int((size.height * 2).rounded()))
+        if let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) {
+            rep.size = size
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let image = NSImage(size: size)
+            image.addRepresentation(rep)
+            return image
+        }
+        return NSImage(size: size)
+    }
+
+    private static func renderRetinaImage<V: View>(_ view: V, size: CGSize) -> NSImage {
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height).environment(\.rendersStatically, true))
+        renderer.scale = 2
+        return renderer.nsImage ?? NSImage(size: size)
+    }
+
+    private static func savePNG(_ image: NSImage, to url: URL) {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: url)
+    }
+
+    private static var showcaseStageWallpaper: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.09, green: 0.07, blue: 0.13),
+                    Color(red: 0.05, green: 0.05, blue: 0.09),
+                    Color(red: 0.04, green: 0.04, blue: 0.06),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            RadialGradient(
+                colors: [Color(red: 1.0, green: 0.45, blue: 0.28).opacity(0.32), .clear],
+                center: .topLeading,
+                startRadius: 10,
+                endRadius: 540
+            )
+            RadialGradient(
+                colors: [Color(red: 0.65, green: 0.28, blue: 0.85).opacity(0.24), .clear],
+                center: .top,
+                startRadius: 20,
+                endRadius: 500
+            )
+            RadialGradient(
+                colors: [Color(red: 0.12, green: 0.72, blue: 0.68).opacity(0.20), .clear],
+                center: .bottomTrailing,
+                startRadius: 10,
+                endRadius: 520
+            )
+        }
+    }
+
+    private static var showcaseStudioWallpaper: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.16, green: 0.11, blue: 0.22),
+                    Color(red: 0.08, green: 0.10, blue: 0.18),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(Color(red: 1.0, green: 0.48, blue: 0.30).opacity(0.45))
+                .frame(width: 280, height: 280)
+                .blur(radius: 50)
+                .offset(x: -110, y: -90)
+            Circle()
+                .fill(Color(red: 0.15, green: 0.75, blue: 0.70).opacity(0.36))
+                .frame(width: 260, height: 260)
+                .blur(radius: 55)
+                .offset(x: 90, y: 110)
+        }
+    }
+
+    private static func showcasePillTag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.74))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(Color.black.opacity(0.46))
+                    .overlay(Capsule().strokeBorder(BrandBackdrop.coral.opacity(0.42), lineWidth: 0.8))
+            )
+    }
+
+    private static func showcaseIslandBadgeCard(title: String, subtitle: String, image: NSImage) -> some View {
+        VStack(spacing: 6) {
+            Image(nsImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxHeight: 82)
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.95))
+            Text(subtitle)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(1)
+        }
+        .padding(.bottom, 10)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private static func showcaseMacWindowFrame(image: NSImage, size: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size.width, height: size.height)
+            HStack(spacing: 7) {
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 11, height: 11)
+                Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 11, height: 11)
+                Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.25)).frame(width: 11, height: 11)
+            }
+            .padding(.leading, 14)
+            .padding(.top, 11)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.52), radius: 26, y: 12)
+    }
+
+    private static func showcaseArtwork() -> Artwork {
+        let image = NSImage(size: NSSize(width: 240, height: 240), flipped: false) { rect in
+            NSGradient(colors: [
+                NSColor(calibratedRed: 0.98, green: 0.42, blue: 0.28, alpha: 1),
+                NSColor(calibratedRed: 0.62, green: 0.22, blue: 0.76, alpha: 1),
+                NSColor(calibratedRed: 0.08, green: 0.12, blue: 0.26, alpha: 1),
+            ])?.draw(in: rect, angle: 132)
+            NSColor(calibratedRed: 1.0, green: 0.74, blue: 0.36, alpha: 0.82).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 116, y: 118, width: 130, height: 130)).fill()
+            NSColor(calibratedRed: 0.12, green: 0.78, blue: 0.74, alpha: 0.72).setFill()
+            NSBezierPath(ovalIn: NSRect(x: -24, y: -18, width: 128, height: 128)).fill()
+            return true
+        }
+        return Artwork(image: image, tint: NSColor(calibratedRed: 1.0, green: 0.48, blue: 0.32, alpha: 1))
+    }
+
     private static func sampleArtwork() -> Artwork {
         let image = NSImage(size: NSSize(width: 120, height: 120), flipped: false) { rect in
             NSGradient(colors: [.systemPink, .systemOrange])?.draw(in: rect, angle: 45)

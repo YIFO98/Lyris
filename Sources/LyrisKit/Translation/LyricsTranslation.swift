@@ -365,7 +365,8 @@ public struct TranslationArchive: Sendable {
         )
         let preferred = identities.lazy.compactMap { identity in candidates.first { $0.identity == identity } }.first
         let chosen = exactly ? preferred : preferred
-            ?? candidates.first { !TranslationIdentity.isSystem($0.identity) }
+            ?? candidates.first { !TranslationIdentity.isSystem($0.identity) && !TranslationIdentity.isSharedPack($0.identity) }
+            ?? candidates.first { TranslationIdentity.isSharedPack($0.identity) }
             ?? candidates.first
         guard let chosen else { return nil }
         return TranslationOutcome(
@@ -400,9 +401,26 @@ enum ExplanationPrompt {
 
 /// Reads an engine's `cacheIdentity` back into words for the user.
 public enum TranslationIdentity {
+    /// Identity prefix for the static open-source shared translation pack.
+    public static let sharedPack = "community:shared"
+
     /// macOS system translation, which costs nothing.
     public static func isSystem(_ identity: String) -> Bool {
         identity.hasPrefix("apple:")
+    }
+
+    /// Static community translation pack, matched offline at no cost.
+    public static func isSharedPack(_ identity: String) -> Bool {
+        withoutStyle(identity) == sharedPack
+    }
+
+    /// Canonical `cacheIdentity` for an entry from `SharedTranslationPack`.
+    public static func sharedPackIdentity(style: String? = nil) -> String {
+        guard let raw = style?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let parsed = TranslationStyle(rawValue: raw) else {
+            return sharedPack
+        }
+        return sharedPack + parsed.identitySuffix
     }
 
     /// The translation style named in `identity`.
@@ -430,10 +448,11 @@ public enum TranslationIdentity {
         return nil
     }
 
-    /// The service's name: Claude, DeepSeek, 通义千问, Gemini, 系统翻译 or
+    /// The service's name: Claude, DeepSeek, 通义千问, Gemini, 共享词库, 系统翻译 or
     /// the host of another compatible service.
     public static func serviceName(of identity: String) -> String {
         if isSystem(identity) { return "系统翻译" }
+        if isSharedPack(identity) { return "共享词库" }
         if identity.hasPrefix("anthropic:") { return "Claude" }
         guard identity.hasPrefix("openai:") else { return identity }
         var base = String(identity.dropFirst("openai:".count))
@@ -447,11 +466,13 @@ public enum TranslationIdentity {
     }
 
     /// "DeepSeek · deepseek-flash", "Claude · claude-haiku-5-5 · 诗意押韵",
-    /// or "系统翻译".
+    /// "共享词库", or "系统翻译".
     public static func displayName(of identity: String) -> String {
         let service = L10n.service(serviceName(of: identity))
-        guard let model = model(of: identity), !model.isEmpty else { return service }
         let style = style(of: identity)
+        guard let model = model(of: identity), !model.isEmpty else {
+            return style == .natural ? service : "\(service) · \(style.title)"
+        }
         return style == .natural ? "\(service) · \(model)" : "\(service) · \(model) · \(style.title)"
     }
 }

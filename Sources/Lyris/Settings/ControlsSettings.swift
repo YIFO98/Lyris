@@ -153,12 +153,12 @@ private struct HotkeyRecorder: View {
             }
             if let message {
                 Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SettingsAmberCallout.textGold)
             } else if failed {
                 Text(tr("被别的应用占用了，换一个组合", "In use by another app. Try another combination"))
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SettingsAmberCallout.textGold)
             }
         }
         .onDisappear {

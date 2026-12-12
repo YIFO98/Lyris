@@ -54,3 +54,42 @@ struct InfoButton: View {
         }
     }
 }
+
+/// High-contrast 13pt warm-gold inline callout banner for important Settings
+/// usage notes, membership distinctions, and privacy guarantees.
+struct SettingsAmberCallout: View {
+    static let textGold = Color(red: 0.99, green: 0.82, blue: 0.42)
+    private static let fillGold = Color(red: 0.98, green: 0.76, blue: 0.30).opacity(0.13)
+    private static let borderGold = Color(red: 0.98, green: 0.78, blue: 0.35).opacity(0.32)
+
+    let icon: String
+    let text: String
+
+    init(icon: String = "info.circle.fill", text: String) {
+        self.icon = icon
+        self.text = text
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Self.textGold)
+            Text(text)
+                .font(.system(size: 13, weight: .medium))
+                .lineSpacing(3)
+                .foregroundStyle(Self.textGold)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            shape.fill(Self.fillGold)
+            shape.strokeBorder(Self.borderGold, lineWidth: 1)
+        }
+    }
+}

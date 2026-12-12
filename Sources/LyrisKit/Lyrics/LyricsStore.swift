@@ -331,6 +331,201 @@ public actor LyricsStore {
             .sorted { $0.storedAt > $1.storedAt }
     }
 
+    // MARK: Shared translation pack
+
+    /// Merges a static `SharedTranslationPack` into `translationDirectory` without
+    /// ever overwriting the user's own non-system (paid API) translations.
+    public func importSharedPack(
+        _ pack: SharedTranslationPack,
+        now: Date = Date()
+    ) -> (imported: Int, skippedExisting: Int) {
+        var imported = 0
+        var skippedExisting = 0
+
+        for entry in pack.entries {
+            let fingerprint = entry.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetLanguage = entry.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !fingerprint.isEmpty, !targetLanguage.isEmpty, !entry.translations.isEmpty else {
+                continue
+            }
+
+            let rawLyricsKey = entry.lyricsKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveLyricsKey = rawLyricsKey.isEmpty
+                ? Track(id: "shared", title: entry.title ?? "", artist: entry.artist ?? "", album: "", duration: 0).lyricsKey
+                : rawLyricsKey
+
+            let builtIndex = index()
+            var matchingURLs = builtIndex[Self.lyricsTextKey(fingerprint: fingerprint, targetLanguage: targetLanguage)] ?? []
+            if let songURLs = builtIndex[Self.songKey(effectiveLyricsKey, targetLanguage)] {
+                matchingURLs.formUnion(songURLs)
+            }
+            if let loose = Self.looseSongKey(lyricsKey: effectiveLyricsKey, targetLanguage: targetLanguage),
+               let looseURLs = builtIndex[loose] {
+                matchingURLs.formUnion(looseURLs)
+            }
+
+            let existingRecords = matchingURLs.compactMap { url -> (url: URL, record: TranslationRecord, parts: TranslationRecord.Parts)? in
+                guard let record = readTranslationRecord(at: url),
+                      let parts = record.parts,
+                      record.fingerprint == fingerprint,
+                      parts.targetLanguage == targetLanguage else { return nil }
+                return (url, record, parts)
+            }
+
+            let hasPersonalTranslation = existingRecords.contains { item in
+                !item.parts.identity.lowercased().hasPrefix("apple")
+                    && !TranslationIdentity.isSharedPack(item.parts.identity)
+            }
+            if hasPersonalTranslation {
+                skippedExisting += 1
+                continue
+            }
+
+            let targetIdentity = TranslationIdentity.sharedPackIdentity(style: entry.style)
+            let hasIdenticalShared = existingRecords.contains { item in
+                TranslationIdentity.isSharedPack(item.parts.identity)
+                    && item.parts.identity == targetIdentity
+                    && item.record.translations == entry.translations
+            }
+            if hasIdenticalShared {
+                skippedExisting += 1
+                continue
+            }
+
+            let newKey = Self.translationKey(
+                lyricsKey: effectiveLyricsKey,
+                identity: targetIdentity,
+                targetLanguage: targetLanguage
+            )
+            for item in existingRecords where TranslationIdentity.isSharedPack(item.parts.identity) && item.record.key != newKey {
+                removeIndexedTranslation(at: item.url, record: item.record)
+            }
+
+            storeTranslations(
+                entry.translations,
+                lyricsKey: effectiveLyricsKey,
+                identity: targetIdentity,
+                targetLanguage: targetLanguage,
+                fingerprint: fingerprint,
+                title: entry.title,
+                artist: entry.artist,
+                source: nil,
+                now: now
+            )
+            imported += 1
+        }
+
+        return (imported: imported, skippedExisting: skippedExisting)
+    }
+
+    /// Exports all non-system (`!apple`) translations as a sanitized static pack
+    /// with zero timestamps (`storedAt`), zero player `source`, and deterministic
+    /// `artist` / `title` ordering.
+    public func exportSanitizedPack(generatedOn: String) -> SharedTranslationPack {
+        struct Candidate {
+            var storedAt: Date
+            var isPersonal: Bool
+            var identity: String
+            var entry: SharedTranslationPack.Entry
+        }
+
+        var bestByPair: [String: Candidate] = [:]
+        for file in translationFiles(in: translationDirectory) {
+            guard let record = readTranslationRecord(at: file),
+                  let parts = record.parts else { continue }
+            let identity = parts.identity.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !identity.lowercased().hasPrefix("apple") else { continue }
+
+            let fingerprint = record.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetLanguage = parts.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanedTranslations = record.translations.reduce(into: [String: String]()) { acc, pair in
+                let key = pair.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = pair.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !key.isEmpty, !value.isEmpty {
+                    acc[pair.key] = value
+                }
+            }
+            guard !fingerprint.isEmpty, !targetLanguage.isEmpty, !cleanedTranslations.isEmpty else {
+                continue
+            }
+
+            let keyPieces = parts.lyricsKey.components(separatedBy: "|")
+            let cleanTitle = Self.nonEmptyTrimmed(record.title)
+                ?? (keyPieces.count >= 1 ? Self.nonEmptyTrimmed(keyPieces[0]) : nil)
+            let cleanArtist = Self.nonEmptyTrimmed(record.artist)
+                ?? (keyPieces.count >= 2 ? Self.nonEmptyTrimmed(keyPieces[1]) : nil)
+            let style = TranslationIdentity.style(of: identity).rawValue
+
+            let entry = SharedTranslationPack.Entry(
+                lyricsKey: parts.lyricsKey,
+                targetLanguage: targetLanguage,
+                fingerprint: fingerprint,
+                title: cleanTitle,
+                artist: cleanArtist,
+                style: style,
+                translations: cleanedTranslations
+            )
+            let candidate = Candidate(
+                storedAt: record.storedAt,
+                isPersonal: !TranslationIdentity.isSharedPack(identity),
+                identity: identity,
+                entry: entry
+            )
+            let dedupKey = "\(fingerprint)\u{1F}\(targetLanguage)"
+            if let existing = bestByPair[dedupKey] {
+                let isNewer = candidate.storedAt > existing.storedAt
+                let sameTimeBetterTier = candidate.storedAt == existing.storedAt
+                    && ((candidate.isPersonal && !existing.isPersonal)
+                        || (candidate.isPersonal == existing.isPersonal && candidate.identity > existing.identity))
+                if isNewer || sameTimeBetterTier {
+                    bestByPair[dedupKey] = candidate
+                }
+            } else {
+                bestByPair[dedupKey] = candidate
+            }
+        }
+
+        let sortedEntries = bestByPair.values.map(\.entry).sorted { lhs, rhs in
+            let leftArtist = (lhs.artist ?? "").lowercased()
+            let rightArtist = (rhs.artist ?? "").lowercased()
+            if leftArtist != rightArtist { return leftArtist < rightArtist }
+
+            let leftTitle = (lhs.title ?? "").lowercased()
+            let rightTitle = (rhs.title ?? "").lowercased()
+            if leftTitle != rightTitle { return leftTitle < rightTitle }
+
+            if lhs.lyricsKey != rhs.lyricsKey { return lhs.lyricsKey < rhs.lyricsKey }
+            if lhs.targetLanguage != rhs.targetLanguage { return lhs.targetLanguage < rhs.targetLanguage }
+            return lhs.fingerprint < rhs.fingerprint
+        }
+
+        return SharedTranslationPack(
+            formatVersion: SharedTranslationPack.currentFormatVersion,
+            generatedOn: generatedOn,
+            count: sortedEntries.count,
+            entries: sortedEntries
+        )
+    }
+
+    private func removeIndexedTranslation(at url: URL, record: TranslationRecord) {
+        let standardized = url.standardizedFileURL
+        remove(standardized, in: translationDirectory)
+        if let parts = record.parts {
+            archiveIndex?[Self.songKey(parts.lyricsKey, parts.targetLanguage)]?.remove(standardized)
+            if let loose = Self.looseSongKey(lyricsKey: parts.lyricsKey, targetLanguage: parts.targetLanguage) {
+                archiveIndex?[loose]?.remove(standardized)
+            }
+            archiveIndex?[Self.lyricsTextKey(fingerprint: record.fingerprint, targetLanguage: parts.targetLanguage)]?.remove(standardized)
+        }
+    }
+
+    private static func nonEmptyTrimmed(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     // MARK: Explanations
 
     /// A stored explanation of one line. Kept next to the translations, so

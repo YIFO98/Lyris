@@ -27,6 +27,7 @@ final class AppModel {
     let player = PlayerController()
     let displays = DisplayMonitor()
     let lyrics: LyricsController
+    let sharedTranslations: SharedTranslationController
     let spotify: SpotifyAccount
     let usage: UsageTracker
     let autoHide = AutoHideMonitor()
@@ -73,12 +74,16 @@ final class AppModel {
         let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
         self.usage = usage
         let userAgent = "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)"
-        lyrics = LyricsController(
+        let lyricsController = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
             userAgent: userAgent,
             preferences: preferences,
             usage: usage
         )
+        lyrics = lyricsController
+        sharedTranslations = SharedTranslationController(store: lyricsController.store) { [weak lyricsController] in
+            lyricsController?.translationSettingsChanged()
+        }
         spotify = SpotifyAccount(preferences: preferences)
         let covers = ITunesAliasResolver(userAgent: userAgent)
         player.artworkFallback = { track in
@@ -159,6 +164,7 @@ final class AppModel {
             if turnedOn { self.lyrics.retryIfNotFound() }
         }
         updater.scheduleLaunchCheckIfNeeded()
+        sharedTranslations.scheduleLaunchSyncIfNeeded()
     }
 
     private func updateMenuBarLyricMonitor() {
