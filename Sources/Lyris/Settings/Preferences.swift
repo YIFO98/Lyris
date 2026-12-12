@@ -203,6 +203,17 @@ enum IslandNotchMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+extension IslandCompactHeartStyle {
+    var title: String {
+        switch self {
+        case .besideBars: tr("音柱旁", "Beside bars")
+        case .coverBadge: tr("封面角标", "Cover badge")
+        case .titleDot: tr("歌名标点", "Title separator")
+        case .off: tr("不显示", "Off")
+        }
+    }
+}
+
 extension Preferences {
     /// Whether the island's top is black, fading down into its skin, as
     /// if it grew out of a camera housing. The same on every display.
@@ -319,6 +330,11 @@ final class Preferences {
     /// How the Dynamic Island blends with the top camera notch (auto-detect or manual override).
     var islandNotchMode: IslandNotchMode {
         didSet { defaults.set(islandNotchMode.rawValue, forKey: Keys.islandNotchMode) }
+    }
+
+    /// Where the favorite heart appears on the collapsed Dynamic Island.
+    var islandCompactHeart: IslandCompactHeartStyle {
+        didSet { defaults.set(islandCompactHeart.rawValue, forKey: Keys.islandCompactHeart) }
     }
 
     /// Show the current lyric line directly in the macOS top menu bar alongside the Lyris icon.
@@ -671,6 +687,8 @@ final class Preferences {
             .flatMap(IslandBackdropStyle.init(rawValue:)) ?? .artwork
         islandNotchMode = defaults.string(forKey: Keys.islandNotchMode)
             .flatMap(IslandNotchMode.init(stored:)) ?? .automatic
+        islandCompactHeart = defaults.string(forKey: Keys.islandCompactHeart)
+            .flatMap(IslandCompactHeartStyle.init(rawValue:)) ?? .besideBars
         showsMenuBarLyrics = defaults.object(forKey: Keys.showsMenuBarLyrics) as? Bool ?? false
         let storedMenuWidth = defaults.double(forKey: Keys.menuBarLyricsWidth)
         menuBarLyricsWidth = storedMenuWidth > 0 ? min(max(storedMenuWidth, 100), 340) : 190
@@ -757,6 +775,7 @@ final class Preferences {
         static let snapsToEdges = "v2.overlay.snap"
         static let islandBackdrop = "v2.island.backdrop"
         static let islandNotchMode = "v2.island.notchMode"
+        static let islandCompactHeart = "v2.island.compactHeart"
         static let showsMenuBarLyrics = "v2.menubar.showsLyrics"
         static let menuBarLyricsWidth = "v2.menubar.lyricsWidth"
         static let menuBarLyricsContent = "v2.menubar.lyricsContent"

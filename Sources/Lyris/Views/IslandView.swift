@@ -140,25 +140,138 @@ struct IslandView: View {
         return track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)"
     }
 
+    private var resolvedCompactHeartStyle: IslandCompactHeartStyle {
+        model.preferences.islandCompactHeart.resolved(namesSongInTopBar: namesSongInTopBar)
+    }
+
+    private var isCurrentTrackLiked: Bool {
+        model.isCurrentTrackLiked == true
+    }
+
+    private var showsInteractiveCompactHeart: Bool {
+        model.preferences.islandTrigger == .click && model.canLikeCurrentTrack
+    }
+
+    private var compactLikeHelp: String {
+        let saved = isCurrentTrackLiked
+        let music = model.player.source == .appleMusic
+        let title = music
+            ? (saved ? tr("取消喜爱", "Remove from Favorites") : tr("喜爱这首歌", "Add to Favorites"))
+            : (saved ? tr("从喜欢的歌曲中移除", "Remove from Liked Songs") : tr("加入喜欢的歌曲", "Add to Liked Songs"))
+        return (music ? nil : model.spotify.libraryMessage) ?? title
+    }
+
+    @ViewBuilder
+    private func compactHeartGlyph(size: CGFloat, interactive: Bool) -> some View {
+        let saved = isCurrentTrackLiked
+        if interactive {
+            Button {
+                guard model.isCurrentTrackLiked != nil, !model.isUpdatingLike else { return }
+                model.toggleLike()
+            } label: {
+                Image(systemName: saved ? "heart.fill" : "heart")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(saved ? BrandBackdrop.coral : .white.opacity(0.38))
+                    .contentTransition(.symbolEffect(.replace))
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .noKeyboardFocus()
+            .help(compactLikeHelp)
+            .accessibilityLabel(compactLikeHelp)
+        } else if saved {
+            Image(systemName: "heart.fill")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(BrandBackdrop.coral)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func compactTopBarTitle(
+        heartStyle: IslandCompactHeartStyle,
+        interactiveHeart: Bool,
+        liked: Bool
+    ) -> some View {
+        if heartStyle == .titleDot, (interactiveHeart || liked), let track = model.player.track {
+            HStack(spacing: interactiveHeart ? 2 : 5) {
+                Text(track.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                compactHeartGlyph(size: 10, interactive: interactiveHeart)
+                    .fixedSize()
+                    .layoutPriority(1)
+                if !track.artist.isEmpty {
+                    Text(track.artist)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.82))
+        } else {
+            Text(songName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.82))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+
+    @ViewBuilder
+    private func compactRightWing(
+        wing: CGFloat,
+        heartStyle: IslandCompactHeartStyle,
+        interactiveHeart: Bool,
+        liked: Bool
+    ) -> some View {
+        let bars = EqualizerBars(isPlaying: model.player.isPlaying, color: model.artworkColor ?? .white)
+        if heartStyle == .besideBars && (interactiveHeart || liked) {
+            HStack(spacing: IslandLayout.compactBesideBarsSpacing(wingWidth: wing, interactive: interactiveHeart)) {
+                compactHeartGlyph(size: 10.5, interactive: interactiveHeart)
+                    .fixedSize()
+                bars
+            }
+        } else {
+            bars
+        }
+    }
+
     private func compactContent(metrics: IslandMetrics, width: CGFloat) -> some View {
         // The wings shrink with a narrowed island; the cover and the bars
         // stay inside them instead of sliding under the camera housing.
         let wing = display.map { min(metrics.wingWidth, IslandLayout.wingWidth(on: $0, compactWidth: width)) } ?? metrics.wingWidth
+        let heartStyle = resolvedCompactHeartStyle
+        let liked = isCurrentTrackLiked
+        let interactiveHeart = showsInteractiveCompactHeart
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ArtworkView(artwork: model.player.artwork, size: max(16, min(24, notchHeight - 8)), cornerRadius: 5)
+                    .overlay(alignment: .bottomTrailing) {
+                        if heartStyle == .coverBadge && liked {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.black.opacity(0.88))
+                                    .frame(width: 13, height: 13)
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(BrandBackdrop.coral)
+                            }
+                            .offset(x: 3, y: 3)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
                     .frame(width: wing)
                 if namesSongInTopBar {
-                    Text(songName)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    compactTopBarTitle(heartStyle: heartStyle, interactiveHeart: interactiveHeart, liked: liked)
                         .frame(maxWidth: .infinity)
                 } else {
                     Spacer(minLength: 0)
                 }
-                EqualizerBars(isPlaying: model.player.isPlaying, color: model.artworkColor ?? .white)
+                compactRightWing(wing: wing, heartStyle: heartStyle, interactiveHeart: interactiveHeart, liked: liked)
                     .frame(width: wing)
             }
             .frame(height: notchHeight)

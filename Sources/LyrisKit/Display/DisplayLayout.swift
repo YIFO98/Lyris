@@ -222,6 +222,30 @@ public struct IslandMetrics: Equatable, Sendable {
     public static let large = IslandMetrics(wingWidth: 110, shelfHeight: 56, primaryFontSize: 17, secondaryFontSize: 13.5)
 }
 
+/// Where the favorite heart appears on the collapsed Dynamic Island.
+public enum IslandCompactHeartStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    /// To the left of the equalizer bars in the right wing (`♥ ||||`).
+    case besideBars
+    /// Small badge at the bottom-right corner of the cover artwork when liked.
+    case coverBadge
+    /// Replaces the middle dot in `Title · Artist` on displays without a camera housing;
+    /// falls back to `.besideBars` on notched MacBook displays.
+    case titleDot
+    /// No favorite heart while collapsed.
+    case off
+
+    public var id: Self { self }
+
+    /// Effective style for a display: `.titleDot` falls back to `.besideBars`
+    /// when a camera housing occupies the middle of the top bar.
+    public func resolved(namesSongInTopBar: Bool) -> IslandCompactHeartStyle {
+        if self == .titleDot && !namesSongInTopBar {
+            return .besideBars
+        }
+        return self
+    }
+}
+
 /// Geometry of the island at the top of a display.
 ///
 /// The island panel is sized once for the expanded state and never resized
@@ -269,6 +293,14 @@ public enum IslandLayout {
 
     /// Narrowest wing: still room for the cover and the level bars.
     public static let minimumWingWidth: CGFloat = 36
+
+    /// Spacing between the compact favorite heart and `EqualizerBars` in the
+    /// right wing. Tightens when `wingWidth < 48` so heart + spacing + 16pt
+    /// bars always fit cleanly inside `minimumWingWidth` (36pt).
+    public static func compactBesideBarsSpacing(wingWidth: CGFloat, interactive: Bool = false) -> CGFloat {
+        let visualGap: CGFloat = wingWidth < 48 ? 3 : 6
+        return interactive ? max(0, visualGap - 3) : visualGap
+    }
 
     /// - Parameter lyricWidth: width the current lines need, padding
     ///   included. The island then follows the lines: down to the camera
