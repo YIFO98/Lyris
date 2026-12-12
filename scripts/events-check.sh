@@ -26,7 +26,10 @@ if ! pgrep -x Music >/dev/null 2>&1; then
   sleep 3
 fi
 
-LYRIS_PREVIEW_SET=events LYRIS_PROBE_MUSIC=1 LYRIS_RENDER_PREVIEWS="$OUT/previews" \
+target="$(pgrep -x "System Events" | head -1)"
+echo "EVENTS-CHECK System Events is process ${target:-none}"
+
+LYRIS_PREVIEW_SET=events LYRIS_PROBE_PID="$target" LYRIS_PROBE_MUSIC=1 LYRIS_RENDER_PREVIEWS="$OUT/previews" \
   "$APP_BUNDLE/Contents/MacOS/Lyris" > "$log" 2>&1 &
 app=$!
 ( sleep 90; kill -9 "$app" 2>/dev/null ) >/dev/null 2>&1 &
@@ -35,8 +38,11 @@ cat "$log"
 # Only the Music this script opened is closed again.
 [ -n "$started_music" ] && pkill -x Music >/dev/null 2>&1
 
+# Lyris killed it and went on asking for two seconds. Is it back?
+back="$(pgrep -x "System Events" | head -1)"
+echo "EVENTS-CHECK after the kill System Events is process ${back:-none}"
 # For comparison: the same question by bundle identifier does launch it.
-if ! pgrep -x "System Events" >/dev/null 2>&1; then
+if [ -z "$back" ]; then
   osascript -e 'tell application id "com.apple.systemevents" to get name' >/dev/null 2>&1
   sleep 1
   if pgrep -x "System Events" >/dev/null 2>&1; then
@@ -52,7 +58,8 @@ failed=""
 grep -q '^EVENTS-PROBE name=System Events$' "$log" || failed="$failed name"
 grep -Eq '^EVENTS-PROBE processes=[1-9][0-9]* first=named$' "$log" || failed="$failed elements"
 grep -Eq '^EVENTS-PROBE missing=-[0-9]+ endsTheReading=false$' "$log" || failed="$failed missing-property"
-grep -Eq '^EVENTS-PROBE afterKill sends=[1-9][0-9]* .* relaunched=no$' "$log" || failed="$failed relaunch"
+grep -Eq '^EVENTS-PROBE afterKill sends=[1-9][0-9]* ' "$log" || failed="$failed sends-after-kill"
+[ -z "$back" ] || failed="$failed relaunch"
 if grep -q '^MUSIC-PROBE afterKill .* relaunched=yes$' "$log"; then
   failed="$failed music-relaunch"
 fi

@@ -38,19 +38,39 @@ enum SystemProbes {
 
     /// `LYRIS_PREVIEW_SET=events`: sends Apple events the way `PlayerBridge`
     /// does, to an app every Mac has (System Events, which the script has
-    /// started), then kills that app and keeps sending. An event addressed
-    /// to a process ID must fail and must not bring the app back: that is
-    /// what stops Lyris from reopening a player the user has just quit.
+    /// started and whose process ID it passes in `LYRIS_PROBE_PID`), then
+    /// kills that app and keeps sending. An event addressed to a process
+    /// ID must fail and must not bring the app back: that is what stops
+    /// Lyris from reopening a player the user has just quit. The script
+    /// looks for the process afterwards.
     ///
     /// With `LYRIS_PROBE_MUSIC=1` the same is done with the Music app
     /// through `PlayerBridge` itself.
     static func checkAppleEvents() {
-        let bundleID = "com.apple.systemevents"
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+        checkSystemEvents()
+        if ProcessInfo.processInfo.environment["LYRIS_PROBE_MUSIC"] != nil {
+            let flag = Flag()
+            Task { @MainActor in
+                await checkMusic()
+                flag.isSet = true
+            }
+            let limit = Date().addingTimeInterval(40)
+            while !flag.isSet, Date() < limit {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            }
+            if !flag.isSet { say("MUSIC-PROBE did not finish") }
+        }
+    }
+
+    private static func checkSystemEvents() {
+        let listed = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemevents").first?.processIdentifier
+        let given = ProcessInfo.processInfo.environment["LYRIS_PROBE_PID"].flatMap { pid_t($0) }
+        guard let pid = given ?? listed else {
             say("EVENTS-PROBE skipped: System Events is not running")
             return
         }
-        let target = AppleEventTarget(processID: app.processIdentifier)
+        say("EVENTS-PROBE pid=\(pid) listedByAppKit=\(listed.map { "\($0)" } ?? "no")")
+        let target = AppleEventTarget(processID: pid)
         let name = AppleEventTarget.property(fourCharCode("pnam"))
         do {
             let answer = try target.get(name).scriptText
@@ -78,7 +98,7 @@ enum SystemProbes {
         }
 
         // Gone, and asked again and again, as the poll would.
-        kill(app.processIdentifier, SIGKILL)
+        kill(pid, SIGKILL)
         var codes: [Int] = []
         let until = Date().addingTimeInterval(2)
         while Date() < until {
@@ -93,21 +113,7 @@ enum SystemProbes {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         RunLoop.current.run(until: Date().addingTimeInterval(3))
-        let back = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { !$0.isTerminated }
-        say("EVENTS-PROBE afterKill sends=\(codes.count) codes=\(Set(codes).sorted()) relaunched=\(back ? "yes" : "no")")
-
-        if ProcessInfo.processInfo.environment["LYRIS_PROBE_MUSIC"] != nil {
-            let flag = Flag()
-            Task { @MainActor in
-                await checkMusic()
-                flag.isSet = true
-            }
-            let limit = Date().addingTimeInterval(40)
-            while !flag.isSet, Date() < limit {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-            }
-            if !flag.isSet { say("MUSIC-PROBE did not finish") }
-        }
+        say("EVENTS-PROBE afterKill sends=\(codes.count) codes=\(Set(codes).sorted())")
     }
 
     @MainActor

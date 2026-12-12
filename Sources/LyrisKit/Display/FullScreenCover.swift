@@ -5,7 +5,8 @@ import Foundation
 
 /// One window that is on screen now, as the window server lists it: in
 /// global display coordinates (origin at the top-left of the main display,
-/// y grows downward), not AppKit's.
+/// y grows downward), not AppKit's. The server lists windows front to
+/// back, and `FullScreenCover` reads an array of these in that order.
 public struct ScreenWindow: Equatable, Sendable {
     public var bounds: CGRect
     /// The window level; 0 for ordinary windows.
@@ -72,22 +73,26 @@ public enum FullScreenCover {
     ///
     /// On a display with a camera housing a full-screen window stops below
     /// the housing, exactly where a zoomed window ends when the Dock is out
-    /// of the way. The difference is the menu bar: gone in full screen.
-    /// So there the window must reach from below the housing to the bottom,
-    /// and the menu bar, seen on this display before, must not show now.
+    /// of the way. The difference is the menu bar: over a zoomed window it
+    /// is in front; in full screen it is gone, or still listed but behind
+    /// the window. So there the window must reach from below the housing
+    /// to the bottom, and no menu bar may be in front of it, on a display
+    /// whose menu bar has been seen before.
+    ///
+    /// `windows` are in the window server's order, front to back.
     public static func coveredDisplays(
         _ displays: [ScreenArea],
         windows: [ScreenWindow],
         menuBarSeen: Set<UInt32>
     ) -> Set<UInt32> {
-        let candidates = windows.filter { window in
+        func isCandidate(_ window: ScreenWindow) -> Bool {
             window.isRegularApp && window.alpha > 0.05 && (0..<overlayLayer).contains(window.layer)
         }
-        guard !candidates.isEmpty else { return [] }
+        guard windows.contains(where: isCandidate) else { return [] }
         var covered: Set<UInt32> = []
         for display in displays where display.bounds.width > 0 && display.bounds.height > 0 {
             let whole = display.bounds.insetBy(dx: tolerance, dy: tolerance)
-            if candidates.contains(where: { $0.bounds.contains(whole) }) {
+            if windows.contains(where: { isCandidate($0) && $0.bounds.contains(whole) }) {
                 covered.insert(display.id)
                 continue
             }
@@ -96,8 +101,10 @@ public enum FullScreenCover {
             below.origin.y += display.topInset
             below.size.height -= display.topInset
             let inner = below.insetBy(dx: tolerance, dy: tolerance)
-            guard inner.height > 0, candidates.contains(where: { $0.bounds.contains(inner) }) else { continue }
-            if !windows.contains(where: { isMenuBar($0, on: display) }) {
+            guard inner.height > 0,
+                  let front = windows.firstIndex(where: { isCandidate($0) && $0.bounds.contains(inner) })
+            else { continue }
+            if !windows[..<front].contains(where: { isMenuBar($0, on: display) }) {
                 covered.insert(display.id)
             }
         }

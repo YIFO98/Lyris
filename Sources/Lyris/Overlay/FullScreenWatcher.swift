@@ -25,8 +25,9 @@ final class FullScreenWatcher {
     @ObservationIgnored private var menuBarSeen: Set<UInt32> = []
     /// `LYRIS_FULLSCREEN_LOG=1`: every change, with the windows it was
     /// read from, goes to standard output. For finding out why a display
-    /// was or was not taken for full screen.
-    private let logs = ProcessInfo.processInfo.environment["LYRIS_FULLSCREEN_LOG"] != nil
+    /// was or was not taken for full screen. `LYRIS_FULLSCREEN_LOG=all`
+    /// prints every look, changed or not.
+    private let logs = ProcessInfo.processInfo.environment["LYRIS_FULLSCREEN_LOG"]
     @ObservationIgnored private var hasLogged = false
 
     /// A full-screen app is noticed at the latest this long after it
@@ -71,9 +72,12 @@ final class FullScreenWatcher {
         let menuBars = FullScreenCover.menuBars(on: areas, windows: windows.map(\.window))
         menuBarSeen.formUnion(menuBars)
         let covered = FullScreenCover.coveredDisplays(areas, windows: windows.map(\.window), menuBarSeen: menuBarSeen)
-        if logs, covered != coveredDisplays || !hasLogged {
-            hasLogged = true
-            log(covered: covered, areas: areas, menuBars: menuBars, windows: windows)
+        if let logs {
+            let changed = covered != coveredDisplays || !hasLogged
+            if changed || logs == "all" {
+                hasLogged = true
+                log(changed: changed, covered: covered, areas: areas, menuBars: menuBars, windows: windows)
+            }
         }
         if covered != coveredDisplays { coveredDisplays = covered }
     }
@@ -109,11 +113,11 @@ final class FullScreenWatcher {
         }
     }
 
-    private func log(covered: Set<UInt32>, areas: [ScreenArea], menuBars: Set<UInt32>, windows: [ListedWindow]) {
+    private func log(changed: Bool, covered: Set<UInt32>, areas: [ScreenArea], menuBars: Set<UInt32>, windows: [ListedWindow]) {
         func text(_ rect: CGRect) -> String {
             "\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height))"
         }
-        var lines = ["FULLSCREEN-CHANGE covered=\(covered.sorted()) menuBarsNow=\(menuBars.sorted()) menuBarsSeen=\(menuBarSeen.sorted())"]
+        var lines = ["FULLSCREEN-\(changed ? "CHANGE" : "SAME") covered=\(covered.sorted()) menuBarsNow=\(menuBars.sorted()) menuBarsSeen=\(menuBarSeen.sorted())"]
         for area in areas {
             lines.append("  display \(area.id) [\(text(area.bounds))] topInset=\(Int(area.topInset))")
         }

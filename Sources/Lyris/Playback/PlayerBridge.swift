@@ -242,7 +242,7 @@ struct PlayerBridge: Sendable {
         static let currentTrack = fourCharCode("pTrk") // Music sdef: property current track
         static let currentPlaylist = fourCharCode("pPla") // Music sdef: property current playlist
         static let soundVolume = fourCharCode("pVol") // Music sdef: property sound volume
-        static let shuffleEnabled = fourCharCode("pShf") // Music sdef: property shuffle enabled
+        static let shuffleEnabled = fourCharCode("pShE") // Music sdef: property shuffle enabled
         static let songRepeat = fourCharCode("pRpt") // Music sdef: property song repeat
         static let repeatOff = fourCharCode("kRpO") // Music sdef: enumerator off
         static let repeatOne = fourCharCode("kRp1") // Music sdef: enumerator one
@@ -255,7 +255,8 @@ struct PlayerBridge: Sendable {
         static let album = fourCharCode("pAlb") // Music sdef: property album
         static let duration = fourCharCode("pDur") // Music sdef: property duration
         static let persistentID = fourCharCode("pPIS") // Music sdef: property persistent ID
-        static let favorited = fourCharCode("pFav") // Music sdef: property favorited
+        /// The code is still the one of "loved", the term's old name.
+        static let favorited = fourCharCode("pLov") // Music sdef: property favorited
         static let index = fourCharCode("pidx") // Music sdef: property index
         static let rawData = fourCharCode("pRaw") // Music sdef: property raw data
     }

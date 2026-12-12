@@ -18,7 +18,7 @@ if ! swiftc -O "$HERE/fullscreen-window.swift" -o "$OUT/fullscreen-window" 2> "$
   exit 1
 fi
 
-LYRIS_PREVIEW_SET=fullscreen LYRIS_FULLSCREEN_LOG=1 LYRIS_PROBE_HOLD=50 LYRIS_RENDER_PREVIEWS="$OUT/previews" \
+LYRIS_PREVIEW_SET=fullscreen LYRIS_FULLSCREEN_LOG=all LYRIS_PROBE_HOLD=50 LYRIS_RENDER_PREVIEWS="$OUT/previews" \
   "$APP_BUNDLE/Contents/MacOS/Lyris" >> "$log" 2>&1 &
 app=$!
 sleep 4
@@ -30,8 +30,25 @@ sleep 1
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
 
-# What the window server listed at each change, and the phases.
-grep -v '^FULLSCREEN-STATE' "$log"
+# The phases, what the window server listed each time Lyris changed its
+# mind, and what it listed last before each phase ended, once settled.
+awk '
+  /^PHASE / {
+    if (settled != "") { print "(settled:)"; print settled }
+    settled = ""
+    mode = ""
+    print
+    next
+  }
+  /^FULLSCREEN-CHANGE / { mode = "change"; settled = ""; print; next }
+  /^FULLSCREEN-SAME / { mode = "same"; settled = $0; next }
+  /^  / {
+    if (mode == "change") print
+    else if (mode == "same") settled = settled "\n" $0
+    next
+  }
+  { mode = "" }
+' "$log"
 
 # What Lyris saw at the end of each phase.
 seen="$(awk '

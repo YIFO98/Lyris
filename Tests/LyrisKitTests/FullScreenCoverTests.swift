@@ -100,6 +100,31 @@ final class FullScreenCoverTests: XCTestCase {
         )
     }
 
+    func testMenuBarBehindTheWindowIsAsGoodAsGone() {
+        // Front to back: a full-screen window with the menu bar of the
+        // desktop still listed behind it.
+        let fullScreen = zoomed(on: builtIn)
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(displays, windows: [fullScreen, menuBar(on: builtIn)], menuBarSeen: [1]),
+            [1]
+        )
+        // A small window in front of everything changes nothing.
+        let palette = app(CGRect(x: -400, y: 300, width: 200, height: 300))
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(displays, windows: [palette, fullScreen, menuBar(on: builtIn)], menuBarSeen: [1]),
+            [1]
+        )
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(displays, windows: [palette, menuBar(on: builtIn), fullScreen], menuBarSeen: [1]),
+            []
+        )
+        // The other display's menu bar in front says nothing about this one.
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(displays, windows: [menuBar(on: external), fullScreen, menuBar(on: builtIn)], menuBarSeen: [1, 2]),
+            [1]
+        )
+    }
+
     func testNoMenuBarEverSeenMeansNoGuess() {
         // "Displays have separate Spaces" off, or a menu bar this macOS
         // lists differently: nothing says the menu bar was ever there.
