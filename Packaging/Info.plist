@@ -49,5 +49,9 @@
     </array>
     <key>NSAppleEventsUsageDescription</key>
     <string>Lyris 需要读取本机 Spotify 或「音乐」App 正在播放的歌曲和进度，才能同步显示歌词；也用它来暂停、切歌、调音量和跳到某一句。</string>
+    <key>LYRISUpdateBaseURL</key>
+    <string></string>
+    <key>LYRISUpdatePublicKey</key>
+    <string></string>
 </dict>
 </plist>

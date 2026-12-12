@@ -2,6 +2,8 @@ name: Release package
 
 # Builds Lyris.app (Apple Silicon) on GitHub's own macOS runner, checks it, and
 # publishes it on GitHub Releases with the notes in docs/release-notes/<tag>.md.
+# Also signs `latest.json` for the built-in Ed25519 + SHA-256 auto-updater and
+# optionally deploys the China-direct mirror & showcase page to Cloudflare Pages.
 # A tag with a hyphen (v2.0.0-beta.1) becomes a pre-release.
 #
 #   Push a v* tag, or run this workflow by hand with the tag name. Run by
@@ -30,6 +32,9 @@ jobs:
     runs-on: macos-26
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,6 +49,9 @@ jobs:
           test -f "docs/release-notes/$TAG.md" || { echo "Missing docs/release-notes/$TAG.md" >&2; exit 1; }
 
       - name: Build (Apple Silicon)
+        env:
+          LYRIS_UPDATE_BASE_URL: ${{ vars.LYRIS_UPDATE_BASE_URL }}
+          LYRIS_UPDATE_PUBLIC_KEY: ${{ vars.LYRIS_UPDATE_PUBLIC_KEY }}
         run: scripts/build-app.sh --zip
 
       - name: Check the package
@@ -66,22 +74,58 @@ jobs:
           echo "Files in the package:"
           zipinfo -1 .build/Lyris.zip
 
+      - name: Prepare archive and signed update manifest
+        env:
+          LYRIS_UPDATE_PRIVATE_KEY: ${{ secrets.LYRIS_UPDATE_PRIVATE_KEY }}
+          LYRIS_UPDATE_BASE_URL: ${{ vars.LYRIS_UPDATE_BASE_URL }}
+        run: |
+          NAME="Lyris-${TAG#v}.zip"
+          cp .build/Lyris.zip "$NAME"
+          shasum -a 256 "$NAME" | tee "$NAME.sha256"
+          EXISTING_ARGS=()
+          if [[ -n "${LYRIS_UPDATE_BASE_URL:-}" ]] && curl -fsSL "${LYRIS_UPDATE_BASE_URL%/}/latest.json" -o .build/prev-latest.json 2>/dev/null; then
+            EXISTING_ARGS=(--existing-manifest .build/prev-latest.json)
+          elif curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" -o .build/prev-latest.json 2>/dev/null; then
+            EXISTING_ARGS=(--existing-manifest .build/prev-latest.json)
+          fi
+          swift scripts/update-tool.swift manifest \
+            --version "${TAG#v}" \
+            --zip "$NAME" \
+            --notes-file "docs/release-notes/$TAG.md" \
+            --base-url "${LYRIS_UPDATE_BASE_URL:-}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --output latest.json \
+            "${EXISTING_ARGS[@]}"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NAME="Lyris-${TAG#v}.zip"
-          cp .build/Lyris.zip "$NAME"
-          shasum -a 256 "$NAME" | tee "$NAME.sha256"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$NAME" "$NAME.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "$NAME" "$NAME.sha256" latest.json --clobber --repo "$GITHUB_REPOSITORY"
           else
             PRE=()
             [[ "$TAG" == *-* ]] && PRE=(--prerelease)
-            gh release create "$TAG" "$NAME" "$NAME.sha256" \
+            gh release create "$TAG" "$NAME" "$NAME.sha256" latest.json \
               --repo "$GITHUB_REPOSITORY" \
               --target "$(git rev-parse HEAD)" \
               --title "Lyris ${TAG#v}" \
               --notes-file "docs/release-notes/$TAG.md" \
               "${PRE[@]}"
           fi
+
+      - name: Deploy China-direct mirror and showcase to Cloudflare Pages
+        if: ${{ env.CF_TOKEN != '' && env.CF_ACCOUNT != '' && env.CF_PROJECT != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          NAME="Lyris-${TAG#v}.zip"
+          rm -rf .build/pages-dist
+          mkdir -p .build/pages-dist
+          cp Packaging/site/index.html .build/pages-dist/index.html
+          cp latest.json .build/pages-dist/latest.json
+          cp "$NAME" ".build/pages-dist/$NAME"
+          cp "$NAME" .build/pages-dist/Lyris-latest.zip
+          npx --yes wrangler@latest pages deploy .build/pages-dist --project-name="$CF_PROJECT" --branch=main
