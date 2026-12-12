@@ -17,7 +17,7 @@ public enum RepeatMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// A music app on this Mac that Lyris reads through AppleScript.
+/// A music app on this Mac that Lyris reads through Apple events.
 public enum PlayerSource: String, CaseIterable, Codable, Sendable {
     case spotify
     case appleMusic
@@ -102,8 +102,8 @@ public enum PlayerSourceChooser {
     }
 }
 
-/// Parses the one-line reading of the Music app's AppleScript, separated
-/// by U+001F like Spotify's:
+/// Parses the one-line reading of the Music app, put together the same
+/// way and separated by U+001F like Spotify's:
 ///
 ///     state ␟ position ␟ title ␟ artist ␟ album ␟ duration ␟ persistent ID ␟ shuffle ␟ repeat ␟ volume ␟ favorited
 ///
@@ -158,6 +158,109 @@ public enum MusicScriptOutput {
         case "all": .all
         default: nil
         }
+    }
+}
+
+/// Outcome of setting `favorited` in the Music app after reading the value back.
+/// Online catalog streams (`URL track` not yet in the user's Library) accept
+/// `set favorited` without an error and leave `favorited` false.
+public enum MusicFavoriteResult: Equatable, Sendable {
+    case updated(Bool)
+    case requiresLibrary
+
+    public static var libraryRequiredMessage: String {
+        tr(
+            "「音乐」App 仅支持对已加入资料库的歌曲标记喜爱，请先在「音乐」点 + 加入资料库",
+            "The Music app only lets other apps favorite songs that are in your Library; click + in Music first."
+        )
+    }
+}
+
+/// A candidate track from `library playlist 1` in the Music app.
+public struct MusicLibraryCandidate: Equatable, Sendable {
+    public var index: Int
+    public var title: String
+    public var artist: String
+    public var duration: TimeInterval
+    /// True for `shared track` and `file track`; false for raw `URL track` streams.
+    public var isLibraryKind: Bool
+
+    public init(index: Int, title: String, artist: String, duration: TimeInterval, isLibraryKind: Bool) {
+        self.index = index
+        self.title = title
+        self.artist = artist
+        self.duration = duration
+        self.isLibraryKind = isLibraryKind
+    }
+}
+
+/// Matches an online Apple Music stream against tracks already in the user's
+/// Library (or Favorite Songs) and verifies `favorited` read-back.
+public enum MusicLibraryMatcher {
+    public static let durationTolerance: TimeInterval = 3
+
+    /// Verifies that the Music app actually persisted the requested `favorited` value.
+    public static func evaluateToggle(requested: Bool, readBack: Bool?) -> MusicFavoriteResult {
+        readBack == requested ? .updated(requested) : .requiresLibrary
+    }
+
+    /// Deduplicated search strings to try with Music's `search ... only names`.
+    public static func searchTerms(forTitle title: String) -> [String] {
+        var terms: [String] = []
+        let candidates = [title, TextNormalizer.primaryTitle(title)] + Array(TextNormalizer.titleVariants(title).prefix(1))
+        for raw in candidates {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !terms.contains(trimmed) {
+                terms.append(trimmed)
+            }
+        }
+        return terms
+    }
+
+    /// Returns the `index` of the best matching library track, or nil when none
+    /// of the candidates is the same song in the user's Library.
+    public static func bestMatchIndex(
+        title: String,
+        artist: String,
+        duration: TimeInterval,
+        among candidates: [MusicLibraryCandidate]
+    ) -> Int? {
+        let wantedTitles = keys(title, variants: TextNormalizer.titleVariants)
+        guard !wantedTitles.isEmpty else { return nil }
+        let wantedArtists = artistKeys(artist)
+
+        return candidates
+            .filter { candidate in
+                guard candidate.isLibraryKind else { return false }
+                let candidateTitles = keys(candidate.title, variants: TextNormalizer.titleVariants)
+                guard !wantedTitles.isDisjoint(with: candidateTitles) else { return false }
+                if !wantedArtists.isEmpty {
+                    let candidateArtists = artistKeys(candidate.artist)
+                    guard !candidateArtists.isEmpty, !wantedArtists.isDisjoint(with: candidateArtists) else {
+                        return false
+                    }
+                }
+                if duration > 0, candidate.duration > 0 {
+                    guard abs(candidate.duration - duration) <= durationTolerance else { return false }
+                }
+                return true
+            }
+            .min { left, right in
+                let leftGap = duration > 0 && left.duration > 0 ? abs(left.duration - duration) : 0
+                let rightGap = duration > 0 && right.duration > 0 ? abs(right.duration - duration) : 0
+                return leftGap < rightGap
+            }?
+            .index
+    }
+
+    private static func keys(_ text: String, variants: (String) -> [String]) -> Set<String> {
+        Set(([text] + variants(text)).map(TextNormalizer.comparisonKey).filter { !$0.isEmpty })
+    }
+
+    private static func artistKeys(_ artist: String) -> Set<String> {
+        let primary = TextNormalizer.primaryArtist(artist)
+        let raw = [artist, primary] + TextNormalizer.artistVariants(artist) + TextNormalizer.artistVariants(primary)
+        return Set(raw.map(TextNormalizer.comparisonKey).filter { !$0.isEmpty })
     }
 }
 

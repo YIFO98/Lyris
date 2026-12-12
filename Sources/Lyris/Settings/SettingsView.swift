@@ -88,7 +88,7 @@ struct SettingsView: View {
                 case .lyrics: LyricsSettings(model: model)
                 case .translation: TranslationSettings(model: model)
                 case .controls: ControlsSettings(model: model)
-                case .about: AboutSettings()
+                case .about: AboutSettings(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,7 +103,7 @@ struct SettingsView: View {
         [
             ("general", AnyView(GeneralSettings(model: model))),
             ("translation", AnyView(TranslationSettings(model: model))),
-            ("about", AnyView(AboutSettings())),
+            ("about", AnyView(AboutSettings(model: model))),
         ]
     }
 }
@@ -437,10 +437,7 @@ private struct SpotifyAccountSection: View {
                     .multilineTextAlignment(.trailing)
             }
             if let message = account.signInMessage {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                SettingsAmberCallout(icon: "exclamationmark.triangle.fill", text: message)
             }
             if masksClientID {
                 LabeledContent("Client ID") {
@@ -505,26 +502,20 @@ private struct SpotifyAccountSection: View {
                             .disabled(pastedAddress.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     if pasteRejected {
-                        Text(tr("这不是登录回传的地址，要 127.0.0.1:43821/callback 开头、带 code= 的那一段。", "That is not the sign-in callback address. It should start with 127.0.0.1:43821/callback and contain code=."))
-                            .font(.callout)
-                            .foregroundStyle(.orange)
+                        SettingsAmberCallout(
+                            icon: "exclamationmark.triangle.fill",
+                            text: tr("这不是登录回传的地址，要 127.0.0.1:43821/callback 开头、带 code= 的那一段。", "That is not the sign-in callback address. It should start with 127.0.0.1:43821/callback and contain code=.")
+                        )
                     }
                 }
             }
-            LabeledContent(tr("不登录", "Without signing in")) {
-                Text(tr("歌词、同步、翻译、播放控制都能用", "Lyrics, sync, translation and playback controls all work"))
-                    .foregroundStyle(.secondary)
-            }
-            LabeledContent(tr("登录后多出", "Signing in adds")) {
-                Text(tr("♡ 一键加进「喜欢的歌曲」，旁边的按钮能加到你的歌单", "♡ adds the song to Liked Songs in one click; the button beside it adds to your playlists"))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-            }
-            LabeledContent(tr("Premium 再多出", "Premium also adds")) {
-                Text(tr("单曲循环、换播放设备、看接下来播放、直接播你的歌单", "Repeat one, switching devices, up next, and playing your playlists"))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-            }
+            SettingsAmberCallout(
+                icon: "info.circle.fill",
+                text: tr(
+                    "Spotify 账号与会员权益划分：\n• 不登录：歌词同步、双语翻译与基础播放/音量控制开箱即用。\n• Spotify 免费账号（登录后）：解锁 ♥ 红心收藏、加入歌单、查看待播队列。\n• Spotify Premium 会员（额外解锁）：单曲循环、切换播放设备、队列点选切歌与直接点播歌单。",
+                    "Spotify sign-in & membership tiers:\n• Without signing in: Lyric sync, bilingual translation, and basic transport/volume work out of the box.\n• Spotify Free (signed in): Unlocks ♥ Liked Songs heart, adding to playlists, and viewing the Up Next queue.\n• Spotify Premium (also unlocks): Repeat One, switching Connect devices, clicking tracks in the queue to play, and playing playlists directly."
+                )
+            )
             if account.isSignedIn, account.playlistState == .needsSignIn || account.playbackAccess == .needsSignIn {
                 Label(tr("你是在这些功能之前登录的。重新登录一次、在浏览器里点同意，就能用加歌单和播放控制。", "You signed in before these features existed. Sign in once more and agree in the browser to use playlists and playback controls."), systemImage: "info.circle")
                     .font(.callout)
@@ -533,13 +524,10 @@ private struct SpotifyAccountSection: View {
             }
             DisclosureGroup(tr("第一次用：三步拿到 Client ID", "First time: get a Client ID in three steps"), isExpanded: $showsSteps) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label {
-                        Text(tr("创建应用的 Spotify 账号要有 Premium。这是 Spotify 2026 年 2 月起对开发模式应用的规定，免费账号建的应用登录不了。", "The Spotify account that creates the app needs Premium. Spotify has required this for development-mode apps since February 2026; an app created by a free account cannot sign in."))
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.circle")
-                    }
-                    .foregroundStyle(.orange)
+                    SettingsAmberCallout(
+                        icon: "exclamationmark.circle.fill",
+                        text: tr("创建应用的 Spotify 账号要有 Premium。这是 Spotify 2026 年 2 月起对开发模式应用的规定，免费账号建的应用登录不了。", "The Spotify account that creates the app needs Premium. Spotify has required this for development-mode apps since February 2026; an app created by a free account cannot sign in.")
+                    )
                     SetupStep(number: 1) {
                         Text(tr("打开开发者后台，用你的 Spotify 账号登录，点「Create app」。", "Open the developer dashboard, log in with your Spotify account and click “Create app”."))
                         Link(tr("打开开发者后台 ↗", "Open Developer Dashboard ↗"), destination: URL(string: "https://developer.spotify.com/dashboard")!).settingsLink()
@@ -676,7 +664,7 @@ private struct DisplaySettings: View {
             } footer: {
                 SettingsNote(
                     tr("每块显示器默认独立切换样式，拔掉再接上会自动恢复；皮肤和透明度请到「外观」页调节。", "Each display switches style on its own by default and is restored when unplugged and reconnected. Skins and opacity are under Appearance."),
-                    details: tr("支持三种桌面悬浮样式：顶部「灵动岛」、角落「小卡片」、大号悬浮「桌面歌词」，另外还可同时开启下方的「顶部菜单栏实时歌词」。", "There are three floating styles: the Island at the top, the Card in a corner and the large Desktop lyrics. “Live lyrics in the menu bar” below can be on at the same time.")
+                    details: tr("支持三种桌面悬浮样式：顶部「灵动岛」、角落「小卡片」、大号悬浮「桌面歌词」，另外还可同时开启下方的「顶部菜单栏实时歌词」。\n\n「在全屏应用上方也显示」关着时，哪块屏幕上有应用全屏，那块屏幕的歌词就让开，退出全屏后自己回来，其他屏幕照常显示。只在浏览器窗口里铺满的「网页全屏」不算全屏。", "There are three floating styles: the Island at the top, the Card in a corner and the large Desktop lyrics. “Live lyrics in the menu bar” below can be on at the same time.\n\nWith “Also show above full-screen apps” off, the lyrics step aside on a display while an app is full screen there and come back when it leaves; other displays keep theirs. A video that only fills its browser window is not full screen.")
                 )
             }
 
@@ -729,6 +717,7 @@ private struct DisplaySettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .help(tr("鼠标悬停：移上去展开，移开收起。点击：点一下展开，再点一下空白处收起，移开也会收起。", "Hover: opens under the pointer and closes when it leaves. Click: one click opens it; a click on an empty part, or moving away, closes it."))
                 Picker(tr("大小", "Size"), selection: $preferences.islandSize) {
                     ForEach(IslandSize.allCases) { size in
                         Text(size.title).tag(size)
@@ -741,6 +730,20 @@ private struct DisplaySettings: View {
                 }
                 .pickerStyle(.segmented)
                 .help(tr("固定：宽度不动，两侧一直是封面和音柱。跟着歌词变：短句收窄，长句加宽到接近展开宽度，再长就滚动。", "Fixed: the width never moves, with the cover and the level bars on either side. Follows the lyric: narrower for a short line, wider for a long one up to just under the expanded width, then the line scrolls."))
+                Picker(tr("收起时的红心", "Heart when collapsed"), selection: $preferences.islandCompactHeart) {
+                    ForEach(IslandCompactHeartStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .help(tr(
+                    "音柱旁：在右侧音柱左边显示红心。封面角标：已喜爱时在左上封面右下角叠一颗小红心。歌名标点：在无刘海屏幕上把顶栏「歌名 · 歌手」中间的圆点换成红心（有刘海的 MacBook 屏幕会自动显示在音柱旁）。当「展开方式」设为「点击」时，音柱旁和歌名标点可以直接点红心收藏或取消，不会展开灵动岛。",
+                    "Beside bars: shows the heart to the left of the level bars on the right. Cover badge: badges the bottom-right corner of the cover when liked. Title separator: replaces the dot in “Title · Artist” on displays without a notch (shows beside the bars on notched MacBook displays). When “Expand on” is set to “Click”, Beside bars and Title separator let you click the heart directly without expanding the island."
+                ))
+                SettingsAmberCallout(
+                    icon: "info.circle.fill",
+                    text: Self.compactHeartCallout(preferences.islandCompactHeart)
+                )
             } header: {
                 Text(tr("灵动岛", "Island"))
             } footer: {
@@ -784,6 +787,40 @@ private struct DisplaySettings: View {
             case .style(let style): model.setStyle(style, for: display)
             }
         }
+    }
+
+    private static func compactHeartNote(_ style: IslandCompactHeartStyle) -> String {
+        switch style {
+        case .besideBars:
+            tr(
+                "在所有屏幕的右侧音柱旁显示红心；展开方式设为「点击」时可直接单点收藏。",
+                "Shows the heart beside the right level bars on every display; clickable directly when Expand on is set to Click."
+            )
+        case .coverBadge:
+            tr(
+                "已收藏时在左上角小封面右下叠一颗微角标，不额外占宽度（仅作状态指示）。",
+                "Badges the bottom-right corner of the cover when liked, adding zero width (status indicator only)."
+            )
+        case .titleDot:
+            tr(
+                "无刘海屏把顶栏圆点换成「歌名 ♥ 歌手」；MacBook 刘海屏顶部中央为摄像头、不显示歌名，会自动保持在「音柱旁」显示。",
+                "Replaces the dot in “Title ♥ Artist” on notchless displays; on a notched MacBook display (where the camera occupies the center and no title is shown), the heart stays beside the right bars."
+            )
+        case .off:
+            tr(
+                "收起时不显示红心，展开灵动岛后仍可在控制栏点红心收藏。",
+                "Hides the heart while collapsed; you can still like songs from the expanded control bar."
+            )
+        }
+    }
+
+    private static func compactHeartCallout(_ style: IslandCompactHeartStyle) -> String {
+        let placement = compactHeartNote(style)
+        let membership = tr(
+            "• Spotify：需先在「通用 › Spotify 账号」登录才能显示和点亮红心收藏（Spotify 免费版与 Premium 会员均可收藏；单曲循环、切换设备、队列点歌与直接播放歌单需开通 Spotify Premium 会员）。\n• Apple Music：无需在 Lyris 登录即可直接显示和点亮红心「喜爱」（Apple Music 订阅在线歌曲需先在「音乐」App 点 + 加入资料库后才能标红心；本地导入曲目免费可用）。",
+            "• Spotify: Sign in under General › Spotify account to show and toggle the heart (works for both Spotify Free and Premium; Repeat One, switching devices, clicking queue tracks, and playing playlists directly require Spotify Premium).\n• Apple Music: Shows and toggles Favorites right away with no Lyris sign-in (streaming Apple Music catalog tracks must first be added to your Library with + in the Music app; local tracks work for free)."
+        )
+        return "\(placement)\n\n\(membership)"
     }
 }
 
@@ -1235,7 +1272,7 @@ private struct LyricsSettings: View {
         Form {
             Section {
                 LyricFontPicker(fontName: $preferences.lyricFontName)
-                Toggle(tr("显示翻译（歌词自带双语时）", "Show translation (when the lyrics come with one)"), isOn: $preferences.showsTranslation)
+                Toggle(tr("显示译文（双语歌词与翻译结果）", "Show translations"), isOn: $preferences.showsTranslation)
                 Toggle(tr("唱到哪亮到哪", "Highlight as it is sung"), isOn: $preferences.sweepLyrics)
             } header: {
                 Text(tr("显示", "Display"))
@@ -1395,6 +1432,7 @@ private struct TranslationSettings: View {
                 styleSection
             }
 
+            sharedLibrarySection
             archiveSection
             usageSection
         }
@@ -1449,17 +1487,22 @@ private struct TranslationSettings: View {
         Section {
             if engine.compatibleProvider != nil {
                 TextField(tr("接口地址", "API address"), text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
+                    // A song whose translation failed gets another go once
+                    // the address or the model is corrected.
+                    .onSubmit { model.lyrics.retryTranslationIfFailed() }
             }
             SecureField("API Key", text: $apiKey)
             LabeledContent(tr("模型", "Model")) {
                 HStack(spacing: 6) {
                     TextField(tr("模型", "Model"), text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? tr("必填", "Required") : engine.defaultModel))
                         .labelsHidden()
+                        .onSubmit { model.lyrics.retryTranslationIfFailed() }
                     let models = preferences.translationModelLists[engine.rawValue] ?? []
                     Menu {
                         ForEach(models, id: \.self) { name in
                             Button {
                                 modelBinding(for: engine).wrappedValue = name
+                                model.lyrics.retryTranslationIfFailed()
                             } label: {
                                 if name == preferences.model(for: engine) {
                                     Label(name, systemImage: "checkmark")
@@ -1724,6 +1767,104 @@ private struct TranslationSettings: View {
     private func refreshArchiveStats() async {
         storedBytes = await model.lyrics.store.translationsSize()
         storedCount = await model.lyrics.store.translationCount()
+    }
+
+    // MARK: Shared translation library
+
+    @ViewBuilder
+    private var sharedLibrarySection: some View {
+        @Bindable var shared = model.sharedTranslations
+        let privacyPledge = tr(
+            "单向只读拉取：一次性下载整包静态译文并在本机离线按歌词指纹匹配，不按单首歌联网查询，绝不收集或上传你的听歌记录、账号与本地文件。",
+            "One-way read-only pull: downloads the whole static translation pack once and matches songs offline on your Mac by lyric fingerprint—never queries online per song, and never collects or uploads your listening history, accounts, or local files."
+        )
+
+        Section {
+            HStack(spacing: 10) {
+                Button(tr("同步最新共享译文库", "Sync Latest Shared Translations")) {
+                    shared.syncNow {
+                        await refreshArchiveStats()
+                    }
+                }
+                .disabled(shared.isSyncing)
+
+                if shared.isSyncing {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(tr("正在下载并合并词包…", "Downloading and merging pack…"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            if !shared.lastSharedSyncSummary.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(shared.lastSharedSyncSummary)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let syncedAt = shared.lastSharedSyncAt {
+                        Text(tr("上次同步：\(Self.formatSyncDate(syncedAt))", "Last synced: \(Self.formatSyncDate(syncedAt))"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let syncError = shared.syncError {
+                SettingsAmberCallout(icon: "exclamationmark.triangle.fill", text: syncError)
+            }
+
+            Toggle(
+                tr("每周自动同步共享译文库（默认关闭）", "Sync shared translation pack weekly (off by default)"),
+                isOn: $shared.autoPullSharedPack
+            )
+
+            HStack(spacing: 12) {
+                Button(tr("导出我的脱敏译文贡献包…", "Export My Sanitized Translations…")) {
+                    shared.exportSanitizedTranslations()
+                }
+                .disabled(shared.isExporting)
+
+                Link(
+                    tr("前往开源词库提交贡献", "Contribute to Open-Source Pack ↗"),
+                    destination: SharedTranslationSourceResolver.repositoryWebURL
+                )
+                .settingsLink()
+
+                Spacer()
+            }
+
+            if let exportNote = shared.exportNote {
+                Text(exportNote)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            SettingsAmberCallout(icon: "lock.shield.fill", text: privacyPledge)
+        } header: {
+            Text(tr("共享译文库", "Shared translation library"))
+        } footer: {
+            SettingsNote(
+                privacyPledge,
+                details: tr(
+                    "本地已有的非系统译文永远保持优先，绝不会被共享词库覆盖；命中共享词库后直接按 0 消耗显示双语歌词，无需填写任何 API Key。点击「导出我的脱敏译文贡献包…」只会把非系统译文整理成静态 JSON，自动剔除所有翻译时间（storedAt）、播放器来源（source）与接口地址。",
+                    "Your own non-system local translations always take priority and are never overwritten. Songs matched from the shared pack display bilingual lyrics at zero API cost without needing an API key. “Export My Sanitized Translations…” outputs a clean static JSON containing only lyric fingerprints and translated lines, stripping all timestamps (storedAt), player sources (source), and custom API endpoints."
+                )
+            )
+        }
+    }
+
+    private static func formatSyncDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
     }
 
     // MARK: Usage
@@ -2113,6 +2254,8 @@ private struct TranslationDownloadButton: View {
 // MARK: - About
 
 private struct AboutSettings: View {
+    let model: AppModel
+
     var body: some View {
         // Centered while there is room; in a window dragged lower than
         // the page it scrolls instead of pushing into the title bar.
@@ -2137,8 +2280,9 @@ private struct AboutSettings: View {
                 .foregroundStyle(.secondary)
             Text(tr("常驻菜单栏的 Spotify 和 Apple Music 歌词", "Spotify and Apple Music lyrics that live in your menu bar"))
                 .font(.callout)
-            AuthorNote()
+            AboutUpdateCard(updater: model.updater)
                 .padding(.top, 4)
+            AuthorNote()
             VStack(spacing: 6) {
                 Link(tr("GitHub 项目主页（欢迎点个 Star）", "GitHub Project Page (stars welcome)"), destination: URL(string: "https://github.com/YIFO98/Lyris")!).settingsLink()
                 Link(tr("歌词来自 LRCLIB", "Lyrics from LRCLIB"), destination: URL(string: "https://lrclib.net")!).settingsLink()

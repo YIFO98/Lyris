@@ -107,6 +107,13 @@ final class LyricsController {
         load(refresh: true)
     }
 
+    /// Looks again for a song that had no lyrics, after a setting that
+    /// widens the search was turned on.
+    func retryIfNotFound() {
+        guard state == .notFound else { return }
+        retry()
+    }
+
     private func load(refresh: Bool) {
         task?.cancel()
         translationTask?.cancel()
@@ -209,6 +216,15 @@ final class LyricsController {
         translate(original, for: track, refresh: false)
     }
 
+    /// The model or the address of the chosen engine changed: a translation
+    /// that failed, or fell back to another engine, is tried again.
+    func retryTranslationIfFailed() {
+        switch translation {
+        case .failed, .translated(_, note: _?): translationSettingsChanged()
+        default: break
+        }
+    }
+
     /// The target language changed: show the stored translation for the new
     /// language, or translate again.
     func targetLanguageChanged() {
@@ -277,7 +293,7 @@ final class LyricsController {
             var shown: String?
 
             if !refresh {
-                let preferred = [plan.api?.translator.cacheIdentity, plan.system?.cacheIdentity].compactMap { $0 }
+                let preferred = [plan.api?.translator.cacheIdentity].compactMap { $0 }
                 let exact = exactEngine && plan.api != nil
                 if let hit = await TranslationArchive(store: store).lookup(
                     document,

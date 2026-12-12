@@ -27,10 +27,12 @@ final class AppModel {
     let player = PlayerController()
     let displays = DisplayMonitor()
     let lyrics: LyricsController
+    let sharedTranslations: SharedTranslationController
     let spotify: SpotifyAccount
     let usage: UsageTracker
     let autoHide = AutoHideMonitor()
     let hotkeys = HotkeyCenter()
+    let updater = UpdateController()
 
     /// Hidden from the menu bar, a shortcut or a `lyris://` link. Not kept
     /// across launches, so the lyrics never stay hidden by surprise.
@@ -53,6 +55,9 @@ final class AppModel {
     @ObservationIgnored private var immersiveWindow: ImmersiveWindowController?
     @ObservationIgnored private var settingsWindow: SettingsWindowController?
     @ObservationIgnored private var started = false
+    /// The two lookup switches as last seen, to tell "just turned on".
+    @ObservationIgnored private var foundCoversOnline = false
+    @ObservationIgnored private var foundLyricsByOtherName = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
@@ -69,12 +74,16 @@ final class AppModel {
         let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
         self.usage = usage
         let userAgent = "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)"
-        lyrics = LyricsController(
+        let lyricsController = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
             userAgent: userAgent,
             preferences: preferences,
             usage: usage
         )
+        lyrics = lyricsController
+        sharedTranslations = SharedTranslationController(store: lyricsController.store) { [weak lyricsController] in
+            lyricsController?.translationSettingsChanged()
+        }
         spotify = SpotifyAccount(preferences: preferences)
         let covers = ITunesAliasResolver(userAgent: userAgent)
         player.artworkFallback = { track in
@@ -136,6 +145,26 @@ final class AppModel {
             _ = self.preferences.menuBarLyricsWidth
             self.updateMenuBarLyricMonitor()
         }
+        // A lookup switched on applies to the playing song at once, not
+        // from the next one: otherwise the switch looks broken.
+        foundCoversOnline = preferences.findsMusicArtworkOnline
+        trackChanges { [weak self] in
+            guard let self else { return }
+            let on = self.preferences.findsMusicArtworkOnline
+            let turnedOn = on && !self.foundCoversOnline
+            self.foundCoversOnline = on
+            if turnedOn { self.player.artworkFallbackTurnedOn() }
+        }
+        foundLyricsByOtherName = preferences.findsLyricsByOtherName
+        trackChanges { [weak self] in
+            guard let self else { return }
+            let on = self.preferences.findsLyricsByOtherName
+            let turnedOn = on && !self.foundLyricsByOtherName
+            self.foundLyricsByOtherName = on
+            if turnedOn { self.lyrics.retryIfNotFound() }
+        }
+        updater.scheduleLaunchCheckIfNeeded()
+        sharedTranslations.scheduleLaunchSyncIfNeeded()
     }
 
     private func updateMenuBarLyricMonitor() {
@@ -286,7 +315,17 @@ final class AppModel {
     }
 
     var isUpdatingLike: Bool {
-        player.source == .spotify && spotify.isUpdatingSaved
+        player.source == .appleMusic ? player.isUpdatingFavorite : spotify.isUpdatingSaved
+    }
+
+    /// Why the last favorite / like attempt could not be saved, shown in tooltips and notices.
+    var likeMessage: String? {
+        player.source == .appleMusic ? player.musicLibraryMessage : spotify.libraryMessage
+    }
+
+    /// Incremented when Apple Music rejects favoriting an unadded streaming track.
+    var likeNoticeTrigger: Int {
+        player.musicLibraryNoticeCount
     }
 
     func toggleLike() {
@@ -591,6 +630,11 @@ final class AppModel {
             settingsWindow = SettingsWindowController(model: self)
         }
         settingsWindow?.show()
+    }
+
+    func openAboutSettings() {
+        UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
+        openSettings()
     }
 
     // MARK: Lyrics timing

@@ -22,6 +22,10 @@ struct ConfigurationBackup: Codable {
         var desktopFitsLyrics: Bool
         var islandSize: String
         var islandFitsLyrics: Bool
+        /// Width and height of the card's panel. Backups made by 2.0.0
+        /// do not have it, so optional, like the two lookups below.
+        var cardSize: [Double]?
+        var islandCompactHeart: String?
     }
 
     struct DisplayAndControlsSection: Codable {
@@ -45,6 +49,8 @@ struct ConfigurationBackup: Codable {
         var showsTranslation: Bool
         var sweepLyrics: Bool
         var lyricOffset: Double
+        var findsLyricsByOtherName: Bool?
+        var findsMusicArtworkOnline: Bool?
     }
 
     struct TranslationSection: Codable {
@@ -123,7 +129,9 @@ struct ConfigurationBackup: Codable {
                 desktopLyricsWidth: prefs.desktopLyricsWidth,
                 desktopFitsLyrics: prefs.desktopFitsLyrics,
                 islandSize: prefs.islandSize.rawValue,
-                islandFitsLyrics: prefs.islandFitsLyrics
+                islandFitsLyrics: prefs.islandFitsLyrics,
+                cardSize: [Double(prefs.cardSize.width), Double(prefs.cardSize.height)],
+                islandCompactHeart: prefs.islandCompactHeart.rawValue
             )
         }
 
@@ -148,7 +156,9 @@ struct ConfigurationBackup: Codable {
                 playerSource: prefs.playerSource.rawValue,
                 showsTranslation: prefs.showsTranslation,
                 sweepLyrics: prefs.sweepLyrics,
-                lyricOffset: prefs.lyricOffset
+                lyricOffset: prefs.lyricOffset,
+                findsLyricsByOtherName: prefs.findsLyricsByOtherName,
+                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline
             )
         }
 
@@ -216,6 +226,12 @@ struct ConfigurationBackup: Codable {
                 prefs.islandSize = value
             }
             prefs.islandFitsLyrics = section.islandFitsLyrics
+            if let size = section.cardSize, size.count == 2, size.allSatisfy(\.isFinite) {
+                prefs.cardSize = CardGeometry.clampedPanelSize(CGSize(width: size[0], height: size[1]))
+            }
+            if let raw = section.islandCompactHeart, let value = IslandCompactHeartStyle(rawValue: raw) {
+                prefs.islandCompactHeart = value
+            }
             applied.append(tr("外观与皮肤", "Appearance and skins"))
         }
 
@@ -248,6 +264,12 @@ struct ConfigurationBackup: Codable {
             prefs.showsTranslation = section.showsTranslation
             prefs.sweepLyrics = section.sweepLyrics
             prefs.lyricOffset = min(max(section.lyricOffset, -5), 5)
+            if let value = section.findsLyricsByOtherName {
+                prefs.findsLyricsByOtherName = value
+            }
+            if let value = section.findsMusicArtworkOnline {
+                prefs.findsMusicArtworkOnline = value
+            }
             model.relayoutOverlays()
             applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))
         }
@@ -356,13 +378,10 @@ struct ConfigurationExportSheet: View {
             .font(.callout)
 
             if selection.credentials {
-                Label(
-                    tr("导出的 JSON 会明文包含钥匙串里的翻译 API Key 与 Spotify Client ID，仅限你本人迁移设备使用，请勿发给他人或上传公开仓库（Spotify 登录令牌不会导出）。", "The exported JSON will contain your translation API keys from the Keychain and your Spotify Client ID in plain text. Use it only to move to another Mac of your own; do not send it to others or upload it to a public repository. (The Spotify sign-in token is never exported.)"),
-                    systemImage: "exclamationmark.triangle.fill"
+                SettingsAmberCallout(
+                    icon: "exclamationmark.triangle.fill",
+                    text: tr("导出的 JSON 会明文包含钥匙串里的翻译 API Key 与 Spotify Client ID，仅限你本人迁移设备使用，请勿发给他人或上传公开仓库（Spotify 登录令牌不会导出）。", "The exported JSON will contain your translation API keys from the Keychain and your Spotify Client ID in plain text. Use it only to move to another Mac of your own; do not send it to others or upload it to a public repository. (The Spotify sign-in token is never exported.)")
                 )
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {
@@ -452,13 +471,10 @@ struct ConfigurationImportSheet: View, Identifiable {
                 if !changedEndpoints.isEmpty, selection.translation {
                     Toggle(tr("同时改用备份里的翻译接口地址", "Also switch to the translation API addresses in the backup"), isOn: $selection.endpoints)
                         .padding(.leading, 18)
-                    Label(
-                        tr("备份会把接口改到：\(changedEndpoints.joined(separator: "，"))。之后这些服务的 API Key 会发到新地址，只在确认备份是你自己的时勾选。", "The backup would change these addresses: \(changedEndpoints.joined(separator: ", ")). The API keys for those services would then be sent to the new addresses. Tick this only if the backup is your own."),
-                        systemImage: "exclamationmark.triangle.fill"
+                    SettingsAmberCallout(
+                        icon: "exclamationmark.triangle.fill",
+                        text: tr("备份会把接口改到：\(changedEndpoints.joined(separator: "，"))。之后这些服务的 API Key 会发到新地址，只在确认备份是你自己的时勾选。", "The backup would change these addresses: \(changedEndpoints.joined(separator: ", ")). The API keys for those services would then be sent to the new addresses. Tick this only if the backup is your own.")
                     )
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 18)
                 }
                 Divider()
@@ -468,12 +484,10 @@ struct ConfigurationImportSheet: View, Identifiable {
             .font(.callout)
 
             if selection.credentials, backup.credentials != nil {
-                Label(
-                    tr("将用备份中的非空 API Key 与 Client ID 更新本机钥匙串与设置。", "Non-empty API keys and the Client ID from the backup will replace those in this Mac’s Keychain and settings."),
-                    systemImage: "key.fill"
+                SettingsAmberCallout(
+                    icon: "key.fill",
+                    text: tr("将用备份中的非空 API Key 与 Client ID 更新本机钥匙串与设置。", "Non-empty API keys and the Client ID from the backup will replace those in this Mac’s Keychain and settings.")
                 )
-                .font(.caption)
-                .foregroundStyle(.orange)
             }
 
             HStack {

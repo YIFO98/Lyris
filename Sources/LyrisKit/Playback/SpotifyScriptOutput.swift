@@ -1,8 +1,8 @@
 import Foundation
 
-/// Parses the one-line reading produced by the Spotify AppleScript in the
-/// app target. Fields are separated by U+001F so titles may contain any
-/// visible character:
+/// Parses the one-line reading the app target puts together from what
+/// Spotify answers over its scripting interface. Fields are separated by
+/// U+001F so titles may contain any visible character:
 ///
 ///     state ␟ position ␟ title ␟ artist ␟ album ␟ duration ␟ uri ␟ artwork ␟ shuffling ␟ repeating ␟ volume
 ///

@@ -39,6 +39,12 @@ BIN_DIR="$(swift build -c release --show-bin-path)"
 cp "$BIN_DIR/Lyris" "$APP/Contents/MacOS/Lyris"
 echo "› 架构：$(lipo -archs "$APP/Contents/MacOS/Lyris")"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
+if [[ -n "${LYRIS_UPDATE_BASE_URL:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :LYRISUpdateBaseURL \"${LYRIS_UPDATE_BASE_URL}\"" "$APP/Contents/Info.plist"
+fi
+if [[ -n "${LYRIS_UPDATE_PUBLIC_KEY:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :LYRISUpdatePublicKey \"${LYRIS_UPDATE_PUBLIC_KEY}\"" "$APP/Contents/Info.plist"
+fi
 cp Packaging/Lyris.icns "$APP/Contents/Resources/Lyris.icns"
 # The interface strings live in the code (see L10n.swift). These folders hold
 # only the permission prompt, and tell macOS which languages the app speaks so

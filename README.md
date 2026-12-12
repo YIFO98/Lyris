@@ -6,7 +6,7 @@
 
 > **English**: Lyris is a native macOS menu bar app that shows time-synced lyrics for Spotify and Apple Music, with automatic translation, an Island for notched displays, a card, desktop lyrics and an immersive full-screen view. The interface is available in English and Simplified Chinese (Settings › General › Language). Requires an Apple Silicon Mac with macOS 14 or later.
 
-**[下载 2.0](https://github.com/YIFO98/Lyris/releases/tag/v2.0.0)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
+**[下载 2.1.0](https://github.com/YIFO98/Lyris/releases/tag/v2.1.0)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
 
 <p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
 
@@ -86,7 +86,7 @@ scripts/build-app.sh --install
 
 ## 工作方式
 
-- 播放信息：通过 macOS 自动化（AppleScript）读取本机 Spotify 或「音乐」App，不需要登录，也不调用网页 API，只在 App 已经开着时才读，不会替你打开它。
+- 播放信息：通过 macOS 自动化（Apple 事件）读取本机 Spotify 或「音乐」App，不需要登录，也不调用网页 API。只问已经开着的那个 App，不会替你打开它；你退出播放器后，Lyris 也不会把它再拉起来。
 - Spotify 网页 API：登录后才用。收藏和歌单用 `/me/library`、`/me/playlists`；单曲循环、换设备、接下来播放、放歌单用 `/me/player` 那一组（要 Premium，2026 年 2 月的开发模式调整没有动这些接口）。
 - 歌词：先用你导入的 LRC，再查本地缓存，最后查 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
 - 换名再找：日文、韩文、中文歌名在 LRCLIB 找不到时，Lyris 会向 Apple 公开的 [iTunes Search API](https://performance-partners.apple.com/search-api) 问这首歌在美区的名字（比如「ヴァンパイア」是 Vampire），再查一次 LRCLIB。发给 Apple 的只有歌名和歌手，不用登录、不带账号信息；要同歌手且时长相差 2 秒以内才采用；每分钟最多 12 次请求。可以在「设置 › 歌词 › 找歌词」关掉。

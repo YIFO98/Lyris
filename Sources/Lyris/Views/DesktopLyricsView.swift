@@ -114,6 +114,11 @@ struct DesktopLyricsView: View {
                 VolumeFlash(model: model)
                     .padding(.bottom, 2)
             }
+            .overlay(alignment: .bottom) {
+                LikeNoticeFlash(model: model)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 8)
+            }
             .background { grabArea(appearance) }
             .overlay(alignment: .bottom) {
                 // No line plays, so the room under the status is free.

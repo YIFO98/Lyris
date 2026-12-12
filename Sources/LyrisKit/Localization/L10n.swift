@@ -38,6 +38,7 @@ public enum L10n {
         switch stored {
         case "通义千问": return "Qwen"
         case "系统翻译": return "System translation"
+        case "共享词库": return "Shared Pack"
         case "本地导入": return "Imported"
         default: return stored
         }

@@ -35,6 +35,8 @@ jobs:
         run: swift test
       - name: Build Lyris.app
         run: scripts/build-app.sh --zip
+      - name: Music scripting codes
+        run: scripts/sdef-check.sh
       - name: Check Translation is weak-linked (macOS 14 support)
         run: |
           otool -l .build/Lyris.app/Contents/MacOS/Lyris | grep -B3 "Translation.framework"
@@ -70,6 +72,14 @@ jobs:
       - name: Accessibility walk
         timeout-minutes: 4
         run: scripts/ax-check.sh
+      - name: Apple events never relaunch a player
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: scripts/events-check.sh
+      - name: Full-screen detection
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: scripts/fullscreen-check.sh
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -93,8 +103,18 @@ jobs:
           swift --version
       - name: Build Lyris.app
         run: scripts/build-app.sh
+      - name: Music scripting codes
+        run: scripts/sdef-check.sh
       - name: Accessibility walk
         timeout-minutes: 15
         env:
           AX_SCENARIOS: card popup desktop island window sheet sheet+late sheet+loaded about all
         run: scripts/ax-check.sh
+      - name: Apple events never relaunch a player
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: scripts/events-check.sh
+      - name: Full-screen detection
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: scripts/fullscreen-check.sh

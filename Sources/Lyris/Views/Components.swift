@@ -122,13 +122,13 @@ struct LikeButton: View {
                 Label(title, systemImage: saved ? "heart.fill" : "heart")
                     .labelStyle(.iconOnly)
                     .font(.system(size: size, weight: .semibold))
-                    .foregroundStyle(saved ? AnyShapeStyle(Color.pink) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(saved ? AnyShapeStyle(BrandBackdrop.coral) : AnyShapeStyle(.secondary))
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
             .noKeyboardFocus()
             .disabled(model.isCurrentTrackLiked == nil || model.isUpdatingLike)
-            .help((music ? nil : model.spotify.libraryMessage) ?? title)
+            .help(model.likeMessage ?? title)
         }
     }
 }
@@ -249,8 +249,16 @@ struct PlaybackMenu: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .noKeyboardFocus()
-            .help(tr("随机、循环、播放设备、接下来播放、播放歌单", "Shuffle, repeat, playback device, up next, play a playlist"))
-            .onAppear { model.spotify.refreshPlaybackExtras() }
+            .help(
+                model.player.source == .appleMusic
+                    ? tr("随机播放与循环模式", "Shuffle and repeat")
+                    : tr("随机、循环、播放设备、接下来播放、播放歌单", "Shuffle, repeat, playback device, up next, play a playlist")
+            )
+            .onAppear {
+                if model.player.source == .spotify {
+                    model.spotify.refreshPlaybackExtras()
+                }
+            }
         }
     }
 
@@ -378,6 +386,63 @@ struct VolumeFlash: View {
             hideTask = Task {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 guard !Task.isCancelled else { return }
+                visible = false
+            }
+        }
+    }
+}
+
+/// Brief toast shown when a favorite / like toggle cannot be persisted (for
+/// example, an Apple Music online streaming song not yet added to Library).
+struct LikeNoticeFlash: View {
+    let model: AppModel
+    var compact = false
+    @State private var visible = false
+    @State private var hideTask: Task<Void, Never>?
+
+    var body: some View {
+        Group {
+            if visible, let message = model.likeMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "heart.slash.fill")
+                        .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                        .foregroundStyle(BrandBackdrop.coral)
+                    Text(message)
+                        .font(.system(size: compact ? 10.5 : 11.5, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.horizontal, compact ? 9 : 11)
+                .padding(.vertical, compact ? 5 : 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.black.opacity(0.84))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                        )
+                )
+                .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: visible)
+        .onChange(of: model.likeNoticeTrigger) { _, _ in
+            guard model.likeMessage != nil else { return }
+            visible = true
+            hideTask?.cancel()
+            hideTask = Task {
+                try? await Task.sleep(nanoseconds: 4_200_000_000)
+                guard !Task.isCancelled else { return }
+                visible = false
+            }
+        }
+        .onChange(of: model.likeMessage) { _, next in
+            if next == nil {
+                hideTask?.cancel()
                 visible = false
             }
         }

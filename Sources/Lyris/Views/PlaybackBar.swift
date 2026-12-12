@@ -245,7 +245,7 @@ private struct UpNextRow: View {
             if item.isLiked == true {
                 Image(systemName: "heart.fill")
                     .font(.system(size: max(7, fontSize - 4)))
-                    .foregroundStyle(Color.pink)
+                    .foregroundStyle(BrandBackdrop.coral)
                     .opacity(item.isEarlier && !hovering ? 0.6 : 0.95)
                     .accessibilityLabel(tr("已点赞", "Liked"))
             }

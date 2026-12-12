@@ -32,6 +32,11 @@ final class PlayerController {
     private(set) var repeatMode: RepeatMode?
     /// Apple Music's favorite flag for the playing song.
     private(set) var isFavorite: Bool?
+    private(set) var isUpdatingFavorite = false
+    /// Shown when Music ignores favoriting an unadded online streaming track.
+    private(set) var musicLibraryMessage: String?
+    /// Bumped whenever Music rejects a favorite toggle on an unadded stream, so surfaces flash a notice.
+    private(set) var musicLibraryNoticeCount = 0
     /// Apple Music: the songs after this one in the playing playlist, read
     /// when a queue list asks for them.
     private(set) var upNext: [UpNextItem] = []
@@ -76,6 +81,11 @@ final class PlayerController {
     /// a song again does not ask again.
     @ObservationIgnored private var fallbackCovers: [String: URL?] = [:]
     @ObservationIgnored private var upNextTask: Task<Void, Never>?
+    /// When each app last quit. It is left alone for a moment afterwards:
+    /// notifications it posted on the way out and a poll already due say
+    /// nothing new.
+    @ObservationIgnored private var quitAt: [PlayerSource: TimeInterval] = [:]
+    private static let quitCooldown: TimeInterval = 2
 
     private var bridge: PlayerBridge { PlayerBridge(source: source) }
 
@@ -108,12 +118,20 @@ final class PlayerController {
         let workspace = NSWorkspace.shared.notificationCenter
         let bundleIDs = Set(PlayerSource.allCases.map(\.bundleIdentifier))
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            let quit = name == NSWorkspace.didTerminateApplicationNotification
             let observer = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard let id = app?.bundleIdentifier, bundleIDs.contains(id) else { return }
+                guard let id = app?.bundleIdentifier, bundleIDs.contains(id),
+                      let source = PlayerSource.allCases.first(where: { $0.bundleIdentifier == id }) else { return }
                 MainActor.assumeIsolated {
-                    self?.readAllNext = true
-                    self?.wake()
+                    guard let self else { return }
+                    if quit {
+                        self.playerDidQuit(source)
+                    } else {
+                        self.quitAt[source] = nil
+                    }
+                    self.readAllNext = true
+                    self.wake()
                 }
             }
             observers.append((workspace, observer))
@@ -205,10 +223,38 @@ final class PlayerController {
     }
 
     func setFavorite(_ on: Bool) {
-        guard source == .appleMusic, isFavorite != nil else { return }
+        guard source == .appleMusic, let previous = isFavorite, !isUpdatingFavorite else { return }
+        let targetTrackID = track?.id
+        isUpdatingFavorite = true
         isFavorite = on
         holdFavoriteUntil = ProcessInfo.processInfo.systemUptime + 2
-        send(.setFavorite(on))
+        let bridge = self.bridge
+        Task {
+            defer { isUpdatingFavorite = false }
+            do {
+                let outcome = try await bridge.setMusicFavorite(on)
+                guard track?.id == targetTrackID else { return }
+                switch outcome {
+                case .updated(let confirmed):
+                    isFavorite = confirmed
+                    musicLibraryMessage = nil
+                case .requiresLibrary:
+                    holdFavoriteUntil = 0
+                    isFavorite = previous
+                    musicLibraryMessage = MusicFavoriteResult.libraryRequiredMessage
+                    musicLibraryNoticeCount += 1
+                }
+            } catch PlayerBridgeError.notAuthorized {
+                sourceStatus[bridge.source] = .needsPermission
+                holdFavoriteUntil = 0
+                if track?.id == targetTrackID { isFavorite = previous }
+            } catch {
+                holdFavoriteUntil = 0
+                if track?.id == targetTrackID { isFavorite = previous }
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            wake()
+        }
     }
 
     /// Spotify only: plays a playlist or album in the local app.
@@ -300,6 +346,19 @@ final class PlayerController {
         var time: TimeInterval
     }
 
+    /// The app is gone: shown at once, without asking it anything.
+    private func playerDidQuit(_ quitSource: PlayerSource) {
+        // Another copy of the app may still run.
+        guard !PlayerBridge.isRunning(quitSource) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        quitAt[quitSource] = now
+        sourceStatus[quitSource] = .notRunning
+        lastStates[quitSource] = nil
+        if quitSource == source {
+            update(snapshot: .stopped, at: now)
+        }
+    }
+
     private func poll() async {
         guard !isPolling else { return }
         isPolling = true
@@ -319,7 +378,13 @@ final class PlayerController {
 
         var readings: [PlayerSource: Reading] = [:]
         for candidate in toRead {
-            let reading = await read(candidate)
+            // No answer in time says nothing new about the app: what was
+            // known stays.
+            guard var reading = await read(candidate) else { continue }
+            // It quit while it was being read: the answer is from before.
+            if quitAt[candidate] != nil, reading.status != .notInstalled {
+                reading = Reading(status: .notRunning, snapshot: .stopped, time: ProcessInfo.processInfo.systemUptime)
+            }
             readings[candidate] = reading
             sourceStatus[candidate] = reading.status
             switch reading.status {
@@ -341,15 +406,23 @@ final class PlayerController {
         if chosen != source {
             source = chosen
             volumeBeforeMute = nil
+            holdFavoriteUntil = 0
+            musicLibraryMessage = nil
         }
         guard let reading = readings[source] else { return }
         update(snapshot: reading.snapshot, at: reading.time)
     }
 
-    private func read(_ candidate: PlayerSource) async -> Reading {
+    private func read(_ candidate: PlayerSource) async -> Reading? {
         let now = ProcessInfo.processInfo.systemUptime
         guard PlayerBridge.isInstalled(candidate) else {
             return Reading(status: .notInstalled, snapshot: .stopped, time: now)
+        }
+        if let quit = quitAt[candidate] {
+            if now - quit < Self.quitCooldown {
+                return Reading(status: .notRunning, snapshot: .stopped, time: now)
+            }
+            quitAt[candidate] = nil
         }
         guard PlayerBridge.isRunning(candidate) else {
             return Reading(status: .notRunning, snapshot: .stopped, time: now)
@@ -372,6 +445,8 @@ final class PlayerController {
             return Reading(status: .needsPermission, snapshot: .stopped, time: now)
         } catch PlayerBridgeError.notRunning {
             return Reading(status: .notRunning, snapshot: .stopped, time: now)
+        } catch PlayerBridgeError.timedOut {
+            return nil
         } catch PlayerBridgeError.scriptFailed(let message) {
             return Reading(status: .failed(message), snapshot: nil, time: now)
         } catch {
@@ -386,6 +461,17 @@ final class PlayerController {
         newClock.apply(snapshot, at: time)
         if newClock != clock { clock = newClock }
 
+        let trackChanged = snapshot.track?.id != track?.id
+        if trackChanged {
+            holdFavoriteUntil = 0
+            musicLibraryMessage = nil
+            if snapshot.track == nil {
+                upNext = []
+                upEarlier = []
+                upNextUnavailable = false
+            }
+        }
+
         let now = ProcessInfo.processInfo.systemUptime
         if now >= holdVolumeUntil, volume != snapshot.volume { volume = snapshot.volume }
         if now >= holdModesUntil {
@@ -393,6 +479,7 @@ final class PlayerController {
             if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
         }
         if now >= holdFavoriteUntil, isFavorite != snapshot.isFavorite { isFavorite = snapshot.isFavorite }
+        if isFavorite == true, musicLibraryMessage != nil { musicLibraryMessage = nil }
 
         if snapshot.track != track {
             let previous = track
@@ -406,11 +493,36 @@ final class PlayerController {
     }
 
     /// Fixed playing state for rendering previews without a player.
-    func showPreview(track: Track, position: TimeInterval, artwork: Artwork?, volume: Int? = 64) {
+    func showPreview(
+        track: Track,
+        position: TimeInterval,
+        artwork: Artwork?,
+        volume: Int? = 64,
+        isFavorite: Bool? = nil,
+        source previewSource: PlayerSource? = nil
+    ) {
+        if let previewSource {
+            source = previewSource
+        }
         sourceStatus[source] = .ready
-        update(snapshot: PlayerSnapshot(track: track, state: .playing, position: position, volume: volume, isShuffling: false, repeatMode: .off), at: ProcessInfo.processInfo.systemUptime)
+        update(
+            snapshot: PlayerSnapshot(
+                track: track,
+                state: .playing,
+                position: position,
+                volume: volume,
+                isShuffling: false,
+                repeatMode: .off,
+                isFavorite: isFavorite
+            ),
+            at: ProcessInfo.processInfo.systemUptime
+        )
+        artworkTask?.cancel()
         self.volume = volume
         self.artwork = artwork
+        if let isFavorite {
+            self.isFavorite = isFavorite
+        }
     }
 
     private func loadArtwork(_ url: URL?) {
@@ -426,25 +538,46 @@ final class PlayerController {
         }
     }
 
+    /// Looking covers up in Apple's catalogue was just turned on. "No cover"
+    /// answers from while it was off do not count, and a playing song
+    /// without a cover gets one now instead of at the next song.
+    func artworkFallbackTurnedOn() {
+        fallbackCovers.removeAll()
+        guard source == .appleMusic, track != nil, artwork == nil else { return }
+        loadMusicArtwork(waits: [0])
+    }
+
     /// Music hands over the cover as data: written to a file in Caches and
     /// read from there. Only the playing song's file is kept.
-    private func loadMusicArtwork() {
+    private func loadMusicArtwork(waits: [Int] = [0, 1, 2]) {
         artworkTask?.cancel()
         artwork = nil
         guard let trackID = track?.id else { return }
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lyris/MusicArtwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = trackID.replacingOccurrences(of: MusicScriptOutput.idPrefix, with: "")
+        let rawName = trackID.replacingOccurrences(of: MusicScriptOutput.idPrefix, with: "")
             .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "cover"
-        let file = folder.appendingPathComponent(String(name.prefix(80)) + ".img")
+        let baseName: String
+        if rawName.isEmpty || rawName.count > 64 {
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            for byte in trackID.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+            let suffix = String(hash, radix: 16)
+            baseName = rawName.isEmpty ? suffix : "\(rawName.prefix(48))-\(suffix)"
+        } else {
+            baseName = rawName
+        }
+        let file = folder.appendingPathComponent(baseName + ".img")
         let previous = exportedArtworkPath
         let bridge = PlayerBridge(source: .appleMusic)
         artworkTask = Task {
             // A song from Music's online pages often has no cover yet when
             // it starts: asked again one and three seconds in.
             var written = false
-            for wait in [0, 1, 2] {
+            for wait in waits {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard !Task.isCancelled, track?.id == trackID else { return }
                 written = await bridge.exportArtwork(to: file.path)
