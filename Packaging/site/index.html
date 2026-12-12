@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lyris — 给 Mac 上的 Spotify 与 Apple Music 补一块原生双语桌面歌词</title>
-  <meta name="description" content="Lyris v2.1.0：专为 Mac 端 Spotify 与 Apple Music 打造的开源原生双语桌面歌词。贴合刘海的灵动岛、液态玻璃、磁吸小卡片与 155+ 首开源精翻词库，免费零隐私。" />
+  <meta name="description" content="Lyris v2.1.0：专为 Mac 端 Spotify 与 Apple Music 打造的开源原生双语桌面歌词。贴合刘海的灵动岛、四形态磁吸小卡片、通透悬浮桌面歌词与 155+ 首开源精翻词库，免费开源，零隐私。" />
   <meta name="color-scheme" content="dark" />
   <link rel="icon" type="image/png" href="./assets/app-icon.png" />
   <script>
@@ -1106,7 +1106,7 @@
       opacity: 1;
     }
 
-    /* 1. Draggable & Live-Editable Liquid Glass Desktop Lyrics */
+    /* 1. Draggable & Live-Editable Translucent Frosted Desktop Lyrics */
     .floating-dl-shell {
       position: fixed;
       left: 0;
@@ -2588,8 +2588,8 @@
   <div class="snap-guide-v" id="snap-guide-v" aria-hidden="true"></div>
   <div class="snap-guide-h" id="snap-guide-h" aria-hidden="true"></div>
 
-  <!-- Floating Interactive Surface 2: Draggable & Live-Editable Liquid Glass Desktop Lyrics -->
-  <div class="floating-dl-shell" id="floating-desktop-lyrics" role="region" aria-label="Draggable Liquid Glass Desktop Lyrics">
+  <!-- Floating Interactive Surface 2: Draggable & Live-Editable Translucent Desktop Lyrics -->
+  <div class="floating-dl-shell" id="floating-desktop-lyrics" role="region" aria-label="Draggable Translucent Desktop Lyrics">
     <div class="dl-drag-hint">
       <span class="zh-only">✥ 按住任意处自由拖拽 · 贴边居中自动磁吸 · 点 ✎ 调节玻璃与歌词</span>
       <span class="en-only">✥ Drag anywhere · Magnetic edge &amp; center snap · Click ✎ to edit glass &amp; text</span>
@@ -2646,12 +2646,12 @@
         </span>
         <div class="ed-seg-group" role="group">
           <button type="button" class="ed-seg-btn active" data-dl-mat="liquid">
-            <span class="zh-only">液态玻璃</span>
-            <span class="en-only">Liquid Glass</span>
+            <span class="zh-only">通透毛玻璃</span>
+            <span class="en-only">Translucent</span>
           </button>
           <button type="button" class="ed-seg-btn" data-dl-mat="frosted">
-            <span class="zh-only">磨砂毛玻璃</span>
-            <span class="en-only">Frosted Light</span>
+            <span class="zh-only">柔光磨砂</span>
+            <span class="en-only">Frosted Matte</span>
           </button>
           <button type="button" class="ed-seg-btn" data-dl-mat="dark">
             <span class="zh-only">深色暗底</span>
@@ -3025,8 +3025,8 @@
           </h1>
 
           <p class="hero-subtitle">
-            <span class="zh-only">贴合刘海的灵动岛、通透液态玻璃与 <span class="js-pack-num">155+</span> 首开源精翻词库，免费开源，零隐私上传。</span>
-            <span class="en-only">Notch-blended Dynamic Island, crisp Liquid Glass, and <span class="js-pack-num">155+</span> open-source poetic translations — free and zero telemetry.</span>
+            <span class="zh-only">贴合刘海的灵动岛、四形态磁吸小卡片、通透悬浮桌面歌词与 <span class="js-pack-num">155+</span> 首开源精翻词库，免费开源，零隐私上传。</span>
+            <span class="en-only">Notch-blended Dynamic Island, 4-layout magnetic mini card, translucent floating lyrics, and <span class="js-pack-num">155+</span> open-source poetic translations — free and zero telemetry.</span>
           </p>
 
           <div class="hero-cta-row">
@@ -3064,8 +3064,8 @@
                   <span class="en-only">Dynamic Island</span>
                 </button>
                 <button type="button" class="hud-tab" data-shot="1" role="tab" aria-selected="false">
-                  <span class="zh-only">液态玻璃桌面歌词</span>
-                  <span class="en-only">Liquid Glass</span>
+                  <span class="zh-only">通透悬浮桌面歌词</span>
+                  <span class="en-only">Floating Lyrics</span>
                 </button>
                 <button type="button" class="hud-tab" data-shot="2" role="tab" aria-selected="false">
                   <span class="zh-only">四形态磁吸小卡片</span>
@@ -3115,8 +3115,8 @@
               <span class="en-only">Five Surfaces, Per Display</span>
             </h2>
             <p class="card-prose">
-              <span class="zh-only">贴合刘海黑顶溶彩的灵动岛、通透不发灰的液态玻璃、自由缩放小卡片与菜单栏歌词。每块屏幕各选各的，全屏看视频一秒自动让开。</span>
-              <span class="en-only">Notch-blended Dynamic Island, crisp Liquid Glass, resizable magnetic card, and menu-bar scroll — independent per display and auto-hiding over fullscreen video.</span>
+              <span class="zh-only">贴合刘海黑顶溶彩的灵动岛、可调浓淡的悬浮桌面歌词、四形态自由缩放小卡片与菜单栏歌词。每块屏幕各选各的，全屏看视频一秒自动让开。</span>
+              <span class="en-only">Notch-blended Dynamic Island, density-tunable floating lyrics, 4-layout resizable magnetic card, and menu-bar scroll — independent per display and auto-hiding over fullscreen video.</span>
             </p>
             <div class="card-quiet-foot">
               <button type="button" class="card-quiet-action" id="card-summon-both-btn">
@@ -4421,8 +4421,8 @@
           src: './assets/showcase-glass.webp',
           w: 1960,
           h: 1200,
-          zh: 'macOS 原生液态玻璃，盖在纯白网页与文档上依然通透清晰，锁定后鼠标 100% 无感穿透。',
-          en: 'Native macOS Liquid Glass stays crisp over bright white documents, with 100% click-through lock.',
+          zh: '一根滑块无级调节背景浓淡，盖在浅色网页与文档上依然清晰可读，锁定后鼠标 100% 无感穿透。',
+          en: 'One slider tunes backdrop density — stays legible over bright white documents with 100% click-through lock.',
           tryZh: '在屏幕上试拖桌面歌词 ↗',
           tryEn: 'Try Draggable Lyrics ↗'
         },
