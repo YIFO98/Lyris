@@ -59,6 +59,23 @@
       --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+      /* Active song dynamic artwork & backdrop tokens */
+      --song-cover-bg:
+        radial-gradient(circle at 76% 32%, #f9b267 0%, #f9b267 30%, transparent 32%),
+        radial-gradient(circle at 24% 80%, #56b4c2 0%, #56b4c2 31%, transparent 33%),
+        linear-gradient(135deg, #5c3c92 0%, #c95896 56%, #ee785c 100%);
+      --song-island-bg:
+        linear-gradient(180deg, #040406 0%, #050508 32%, rgba(8, 7, 12, 0.46) 54%, rgba(8, 7, 12, 0) 74%),
+        radial-gradient(120% 95% at 15% 100%, rgba(28, 114, 120, 0.70) 0%, transparent 64%),
+        radial-gradient(120% 95% at 88% 90%, rgba(168, 46, 78, 0.82) 0%, transparent 70%),
+        linear-gradient(135deg, #2b1d47 0%, #5b233f 52%, #6b2b24 100%);
+      --song-card-tint:
+        radial-gradient(125% 100% at 10% 100%, rgba(26, 116, 124, 0.44) 0%, transparent 62%),
+        radial-gradient(120% 95% at 92% 18%, rgba(188, 74, 62, 0.42) 0%, transparent 64%),
+        linear-gradient(135deg, rgba(34, 24, 56, 0.86) 0%, rgba(72, 28, 48, 0.84) 55%, rgba(76, 32, 28, 0.86) 100%);
+
+      --k-clip-right: 38%;
     }
 
     * {
@@ -147,7 +164,7 @@
       padding: 0 32px;
     }
 
-    /* Translucent Frosted Glass Surface with Subtle @2x Grain */
+    /* Translucent Frosted Glass Surface for Static Cards & HUD */
     .frosted-card,
     .hud-window {
       position: relative;
@@ -175,8 +192,7 @@
       background-repeat: repeat;
       background-size: 128px 128px;
       image-rendering: pixelated;
-      mix-blend-mode: overlay;
-      opacity: 0.075;
+      opacity: 0.045;
     }
 
     .frosted-card > *,
@@ -186,27 +202,82 @@
     }
 
     /* ==========================================================================
-       2. MINIMAL TOP BAR + FLUSH-TOP LIVE INTERACTIVE DYNAMIC ISLAND (top: 0)
+       SHARED COMPOSITING-SAFE KARAOKE HIGHLIGHT (SOLID GLYPHS, ZERO BLEND/MASK)
+       ========================================================================== */
+    .karaoke-wrap {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+      vertical-align: top;
+      transform: translateZ(0);
+    }
+
+    .karaoke-dim {
+      display: block;
+      color: rgba(255, 255, 255, 0.40);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .karaoke-lit {
+      position: absolute;
+      inset: 0;
+      display: block;
+      color: #ffffff;
+      pointer-events: none;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      clip-path: inset(0 var(--k-clip-right, 38%) 0 0);
+      -webkit-clip-path: inset(0 var(--k-clip-right, 38%) 0 0);
+      transform: translateZ(0);
+    }
+
+    /* ==========================================================================
+       2. MINIMAL TOP BAR + COMPOSITING-SAFE FLUSH-TOP DYNAMIC ISLAND (top: 0)
+          (Zero negative margin-top, zero mix-blend-mode, zero mask-image)
        ========================================================================== */
     .macos-top-stage {
       position: relative;
-      z-index: 60;
+      z-index: 70;
       width: 100%;
     }
 
     .macos-menubar {
       position: relative;
+      z-index: 10;
+      height: 44px;
       min-height: 44px;
-      background: rgba(10, 9, 14, 0.42);
+      background: rgba(10, 9, 14, 0.46);
       backdrop-filter: blur(22px) saturate(150%);
       -webkit-backdrop-filter: blur(22px) saturate(150%);
-      border-bottom: 0.5px solid rgba(255, 255, 255, 0.075);
+    }
+
+    /* Split bottom hairline so NO border ever cuts behind the center Dynamic Island */
+    .macos-menubar::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1px;
+      pointer-events: none;
+      background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.075) 0%,
+        rgba(255, 255, 255, 0.075) calc(50% - 196px),
+        transparent calc(50% - 178px),
+        transparent calc(50% + 178px),
+        rgba(255, 255, 255, 0.075) calc(50% + 196px),
+        rgba(255, 255, 255, 0.075) 100%
+      );
     }
 
     .menubar-inner {
       width: 100%;
-      padding: 0 22px;
-      min-height: 44px;
+      height: 44px;
+      padding: 0 20px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -219,18 +290,20 @@
       align-items: center;
       gap: 8px;
       z-index: 5;
+      min-width: 0;
     }
 
     .menubar-brand {
       display: inline-flex;
       align-items: center;
-      gap: 9px;
+      gap: 8px;
       font-size: 14px;
       font-weight: 680;
       letter-spacing: -0.01em;
       color: var(--text-primary);
-      padding: 4px 8px 4px 4px;
+      padding: 4px 7px 4px 4px;
       border-radius: 8px;
+      flex-shrink: 0;
     }
 
     .menubar-brand:hover {
@@ -254,6 +327,80 @@
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.06);
       border: 0.5px solid rgba(255, 255, 255, 0.10);
+    }
+
+    /* Top-Left Live Menu Bar Lyrics Capsule (Beside Lyris Brand) */
+    .menubar-lyrics-pill {
+      display: none;
+      align-items: center;
+      gap: 7px;
+      height: 28px;
+      padding: 0 5px 0 9px;
+      max-width: clamp(150px, calc(50vw - 304px), 336px);
+      border-radius: 999px;
+      background: rgba(16, 13, 21, 0.84);
+      border: 1px solid rgba(255, 136, 98, 0.34);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 4px 14px rgba(0, 0, 0, 0.28);
+      transform: translateZ(0);
+      overflow: hidden;
+      transition: max-width 0.36s var(--spring);
+    }
+
+    .macos-top-stage:has(.live-island.is-expanded) .menubar-lyrics-pill {
+      max-width: clamp(136px, calc(50vw - 452px), 256px);
+    }
+
+    .menubar-lyrics-pill.is-open {
+      display: inline-flex;
+    }
+
+    .mb-lnote-icon {
+      width: 13px;
+      height: 13px;
+      color: var(--coral-warm);
+      flex-shrink: 0;
+    }
+
+    .mb-lyric-scroll {
+      min-width: 0;
+      flex: 1;
+      font-size: 11.8px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #f7f4f0;
+    }
+
+    .mb-lyric-scroll .mb-sep {
+      color: rgba(255, 148, 112, 0.72);
+      margin: 0 4px;
+    }
+
+    .mb-lyric-scroll .mb-sub {
+      color: rgba(247, 244, 240, 0.78);
+      font-weight: 510;
+    }
+
+    .mb-mode-toggle {
+      appearance: none;
+      border: 0;
+      background: rgba(255, 107, 66, 0.20);
+      color: #ffc2ad;
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 620;
+      padding: 2px 7px;
+      border-radius: 999px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .mb-mode-toggle:hover {
+      background: rgba(255, 107, 66, 0.34);
+      color: #fff;
     }
 
     /* Top-Right Flowing Palette Pill Switcher */
@@ -350,60 +497,65 @@
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
     }
 
-    /* Flush-Top Live Interactive Dynamic Island (top: 0) */
-    .island-stage-wrap {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      margin-top: -44px;
-      pointer-events: none;
-      z-index: 65;
-    }
-
+    /* Flush-Top Live Interactive Dynamic Island — Mounted cleanly at top: 0 (NO negative margin!) */
     .live-island {
-      pointer-events: auto;
-      position: relative;
-      isolation: isolate;
-      width: 340px;
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translate3d(-50%, 0, 0);
+      -webkit-backface-visibility: hidden;
+      backface-visibility: hidden;
+      z-index: 80;
+      width: 344px;
       border-radius: 0 0 19px 19px;
-      background: #000;
+      background-color: #09080d;
+      border: 1px solid rgba(255, 170, 142, 0.24);
+      border-top: 0;
       color: #fff;
       cursor: pointer;
       user-select: none;
       overflow: hidden;
       transition:
-        width 0.44s var(--spring),
-        border-radius 0.44s var(--spring),
-        box-shadow 0.44s var(--spring);
+        width 0.42s var(--spring),
+        border-radius 0.42s var(--spring),
+        box-shadow 0.42s var(--spring),
+        opacity 0.22s ease;
       box-shadow:
-        0 14px 34px rgba(0, 0, 0, 0.48),
-        0 2px 8px rgba(0, 0, 0, 0.32);
+        inset 0 -1px 0 rgba(255, 184, 158, 0.16),
+        0 16px 36px rgba(0, 0, 0, 0.54),
+        0 3px 10px rgba(0, 0, 0, 0.36);
+    }
+
+    .live-island.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(-50%, -12px, 0);
     }
 
     .live-island[data-heart-mode="title"]:not(.is-expanded) {
-      width: 364px;
+      width: 372px;
     }
 
     .live-island.is-expanded {
-      width: min(544px, calc(100vw - 24px));
+      z-index: 95;
+      width: min(548px, calc(100vw - 24px));
       border-radius: 0 0 26px 26px;
       box-shadow:
-        0 30px 72px rgba(0, 0, 0, 0.68),
-        0 6px 18px rgba(0, 0, 0, 0.42);
+        inset 0 -1px 0 rgba(255, 184, 158, 0.22),
+        0 32px 76px rgba(0, 0, 0, 0.72),
+        0 8px 22px rgba(0, 0, 0, 0.46);
     }
 
     .live-island-backdrop {
       position: absolute;
       inset: 0;
       z-index: 0;
-      background:
-        linear-gradient(180deg, #000000 0%, #000000 33%, rgba(0, 0, 0, 0.44) 52%, rgba(0, 0, 0, 0) 70%),
-        radial-gradient(120% 95% at 15% 100%, rgba(28, 114, 120, 0.66) 0%, transparent 62%),
-        radial-gradient(120% 95% at 88% 90%, rgba(164, 46, 74, 0.80) 0%, transparent 68%),
-        linear-gradient(135deg, #2d1f49 0%, #5c2440 52%, #682a24 100%);
+      background-color: #09080d;
+      background-image: var(--song-island-bg);
+      transform: translateZ(0);
     }
 
+    /* Clean normal-alpha grain (NO mix-blend-mode) */
     .live-island-backdrop::after {
       content: "";
       position: absolute;
@@ -412,28 +564,15 @@
       background-repeat: repeat;
       background-size: 128px 128px;
       image-rendering: pixelated;
-      mix-blend-mode: overlay;
-      opacity: 0.17;
-    }
-
-    .live-island-rim {
-      position: absolute;
-      inset: 0;
-      z-index: 3;
-      border-radius: inherit;
+      opacity: 0.055;
       pointer-events: none;
-      box-shadow:
-        inset 0 -1px 0 rgba(255, 166, 138, 0.34),
-        inset 1px 0 0 rgba(255, 255, 255, 0.06),
-        inset -1px 0 0 rgba(255, 255, 255, 0.06);
-      mask-image: linear-gradient(180deg, transparent 0%, transparent 28%, #000 66%);
-      -webkit-mask-image: linear-gradient(180deg, transparent 0%, transparent 28%, #000 66%);
     }
 
     .island-compact-view,
     .island-expanded-view {
       position: relative;
       z-index: 2;
+      transform: translateZ(0);
     }
 
     .live-island.is-expanded .island-compact-view { display: none; }
@@ -454,11 +593,8 @@
       height: 20px;
       border-radius: 5px;
       flex-shrink: 0;
-      background:
-        radial-gradient(circle at 76% 32%, #f9b267 0%, #f9b267 30%, transparent 32%),
-        radial-gradient(circle at 24% 80%, #56b4c2 0%, #56b4c2 31%, transparent 33%),
-        linear-gradient(135deg, #5c3c92 0%, #c95896 56%, #ee785c 100%);
-      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.24);
+      background: var(--song-cover-bg);
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.26);
     }
 
     .cover-heart-badge {
@@ -468,13 +604,13 @@
       width: 12px;
       height: 12px;
       border-radius: 50%;
-      background: rgba(0, 0, 0, 0.90);
+      background: rgba(6, 5, 9, 0.92);
       display: none;
       place-items: center;
       color: var(--coral);
       font-size: 8px;
       line-height: 1;
-      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.18);
     }
 
     .live-island[data-heart-mode="badge"][data-liked="true"] .cover-heart-badge {
@@ -503,8 +639,8 @@
       justify-content: center;
       gap: 4px;
       font-size: 11px;
-      font-weight: 540;
-      color: rgba(255, 255, 255, 0.85);
+      font-weight: 550;
+      color: rgba(255, 255, 255, 0.88);
       white-space: nowrap;
       overflow: hidden;
     }
@@ -572,51 +708,32 @@
       text-align: center;
     }
 
-    .karaoke-line {
+    .island-karaoke-line {
       font-size: 12.5px;
       font-weight: 680;
       letter-spacing: -0.01em;
       line-height: 1.35;
-      background-image: linear-gradient(
-        90deg,
-        #ffffff 0%,
-        #ffffff 45%,
-        rgba(255, 255, 255, 0.40) 53%,
-        rgba(255, 255, 255, 0.40) 100%
-      );
-      background-size: 230% 100%;
-      background-position: 36% 0;
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      animation: karaokeSweep 5.2s ease-in-out infinite alternate;
-    }
-
-    .live-island[data-playing="false"] .karaoke-line {
-      animation-play-state: paused;
-    }
-
-    @keyframes karaokeSweep {
-      0% { background-position: 86% 0; }
-      100% { background-position: 6% 0; }
     }
 
     .karaoke-sub {
       font-size: 11.2px;
-      font-weight: 500;
-      color: rgba(247, 244, 240, 0.78);
+      font-weight: 510;
+      color: rgba(247, 244, 240, 0.80);
       margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .island-expanded-view {
-      padding: 18px 20px 16px;
+      padding: 18px 20px 15px;
     }
 
     .exp-top-bar {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 13px;
+      margin-bottom: 12px;
     }
 
     .exp-cover {
@@ -624,11 +741,8 @@
       height: 44px;
       border-radius: 10px;
       flex-shrink: 0;
-      background:
-        radial-gradient(circle at 76% 32%, #f9b267 0%, #f9b267 30%, transparent 32%),
-        radial-gradient(circle at 24% 80%, #56b4c2 0%, #56b4c2 31%, transparent 33%),
-        linear-gradient(135deg, #5c3c92 0%, #c95896 56%, #ee785c 100%);
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.22);
+      background: var(--song-cover-bg);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.24);
     }
 
     .exp-track-meta {
@@ -647,20 +761,20 @@
 
     .exp-track-artist {
       font-size: 12px;
-      color: rgba(255, 255, 255, 0.64);
+      color: rgba(255, 255, 255, 0.66);
     }
 
     .exp-controls {
       display: flex;
       align-items: center;
-      gap: 9px;
+      gap: 7px;
     }
 
     .exp-icon-btn {
       appearance: none;
       border: 0;
-      background: rgba(255, 255, 255, 0.08);
-      color: rgba(255, 255, 255, 0.88);
+      background: rgba(255, 255, 255, 0.09);
+      color: rgba(255, 255, 255, 0.90);
       width: 27px;
       height: 27px;
       border-radius: 7px;
@@ -672,13 +786,13 @@
     }
 
     .exp-icon-btn:hover {
-      background: rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.17);
       transform: translateY(-0.5px);
     }
 
     .live-island[data-liked="true"] .exp-like-btn {
       color: var(--coral);
-      background: rgba(255, 107, 66, 0.16);
+      background: rgba(255, 107, 66, 0.18);
     }
 
     .exp-divider {
@@ -688,67 +802,116 @@
     }
 
     .exp-lyric-main {
-      font-size: 16.5px;
+      font-size: 16px;
       font-weight: 700;
       letter-spacing: -0.015em;
       margin-bottom: 3px;
-      background: linear-gradient(90deg, #ffffff 0%, #ffffff 56%, rgba(255, 255, 255, 0.40) 62%, rgba(255, 255, 255, 0.40) 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
+      display: block;
     }
 
     .exp-lyric-zh {
-      font-size: 13.5px;
-      color: rgba(247, 244, 240, 0.80);
+      font-size: 13.4px;
+      color: rgba(247, 244, 240, 0.82);
       margin-bottom: 12px;
     }
 
     .exp-progress-wrap {
       display: grid;
       gap: 6px;
-      margin-bottom: 11px;
+      margin-bottom: 10px;
     }
 
     .exp-bar-track {
-      height: 3px;
+      height: 3.5px;
       border-radius: 99px;
       background: rgba(255, 255, 255, 0.18);
       overflow: hidden;
+      cursor: pointer;
     }
 
     .exp-bar-fill {
-      width: 34%;
+      width: 38%;
       height: 100%;
       border-radius: 99px;
       background: #fff;
+      transition: width 0.15s linear;
     }
 
     .exp-time-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
       font-family: var(--font-mono);
       font-size: 10.5px;
-      color: rgba(255, 255, 255, 0.56);
+      color: rgba(255, 255, 255, 0.58);
+    }
+
+    .exp-vol-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-sans);
+      color: rgba(255, 255, 255, 0.72);
+    }
+
+    .lyris-range {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 3.5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.24);
+      outline: none;
+      cursor: pointer;
+    }
+
+    .lyris-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
     }
 
     .exp-queue {
-      border-top: 0.5px solid rgba(255, 255, 255, 0.12);
-      padding-top: 9px;
+      border-top: 1px solid rgba(255, 255, 255, 0.11);
+      padding-top: 8px;
       display: grid;
-      gap: 5px;
+      gap: 3px;
     }
 
     .exp-queue-row {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      width: 100%;
+      text-align: left;
+      font-family: inherit;
+      padding: 4.5px 7px;
+      border-radius: 7px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-size: 11.8px;
-      color: rgba(255, 255, 255, 0.76);
+      color: rgba(255, 255, 255, 0.80);
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
     }
 
-    .exp-queue-row span.artist { color: rgba(255, 255, 255, 0.46); }
+    .exp-queue-row:hover {
+      background: rgba(255, 255, 255, 0.10);
+      color: #fff;
+    }
+
+    .exp-queue-row.is-current {
+      background: rgba(255, 107, 66, 0.16);
+      color: #ffd0bf;
+    }
+
+    .exp-queue-row span.artist { color: rgba(255, 255, 255, 0.48); }
 
     .exp-queue-meta {
       display: inline-flex;
@@ -756,7 +919,7 @@
       gap: 7px;
       font-family: var(--font-mono);
       font-size: 11px;
-      color: rgba(255, 255, 255, 0.48);
+      color: rgba(255, 255, 255, 0.50);
     }
 
     .exp-queue-meta .q-heart {
@@ -764,36 +927,116 @@
       font-family: var(--font-sans);
     }
 
-    /* 3 Clean Heart-Style Pills Right Underneath the Dynamic Island */
-    .island-micro-dock {
-      pointer-events: auto;
-      margin-top: 11px;
+    /* ==========================================================================
+       LIVE SURFACE PLAYGROUND DOCK (NORMAL FLOW BELOW MENUBAR — ZERO OVERLAP BUG)
+       ========================================================================== */
+    .playground-dock-stage {
+      position: relative;
+      z-index: 55;
+      padding-top: 34px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .surface-dock-bar {
       display: inline-flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: center;
-      gap: 3px;
-      padding: 4px 5px;
+      gap: 4px;
+      padding: 4.5px 6px;
       border-radius: 999px;
-      background: rgba(16, 14, 21, 0.56);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 0.5px solid rgba(255, 255, 255, 0.13);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 22px rgba(0, 0, 0, 0.24);
+      background: rgba(16, 14, 22, 0.66);
+      backdrop-filter: blur(22px) saturate(155%);
+      -webkit-backdrop-filter: blur(22px) saturate(155%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.09),
+        0 10px 28px rgba(0, 0, 0, 0.28);
+    }
+
+    .dock-eyebrow {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      padding: 0 7px 0 8px;
+      letter-spacing: 0.02em;
+      user-select: none;
+    }
+
+    .surface-pill-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 580;
+      padding: 5px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: all 0.18s ease;
+    }
+
+    .surface-pill-btn:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .surface-pill-btn.is-active {
+      background: rgba(255, 107, 66, 0.22);
+      color: #ffc1ab;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 210, 192, 0.16),
+        inset 0 0 0 0.5px rgba(255, 138, 97, 0.44);
+    }
+
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.28);
+      transition: background 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .surface-pill-btn.is-active .pill-dot {
+      background: var(--coral-warm);
+      box-shadow: 0 0 7px rgba(255, 118, 74, 0.85);
+    }
+
+    /* Slim Context Sub-Controls Row right below main Surface Dock */
+    .island-micro-dock {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 3px 5px;
+      border-radius: 999px;
+      background: rgba(15, 13, 20, 0.48);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 0.5px solid rgba(255, 255, 255, 0.10);
     }
 
     .heart-mode-btn {
       appearance: none;
       border: 0;
       background: transparent;
-      color: var(--text-secondary);
+      color: var(--text-tertiary);
       font-family: inherit;
-      font-size: 11.5px;
+      font-size: 11.2px;
       font-weight: 560;
-      padding: 3.5px 11px;
+      padding: 3px 9.5px;
       border-radius: 999px;
       cursor: pointer;
-      transition: all 0.18s ease;
+      transition: all 0.16s ease;
     }
 
     .heart-mode-btn:hover {
@@ -802,14 +1045,13 @@
     }
 
     .heart-mode-btn.active {
-      background: rgba(255, 107, 66, 0.22);
-      color: #ffb89e;
-      box-shadow: inset 0 0 0 0.5px rgba(255, 138, 97, 0.42);
+      background: rgba(255, 255, 255, 0.11);
+      color: var(--text-primary);
     }
 
     .micro-sep {
       width: 1px;
-      height: 12px;
+      height: 11px;
       background: rgba(255, 255, 255, 0.12);
       margin: 0 3px;
     }
@@ -818,11 +1060,11 @@
       appearance: none;
       border: 0;
       background: transparent;
-      color: var(--text-tertiary);
+      color: var(--coral-champagne);
       font-family: inherit;
-      font-size: 11.5px;
-      font-weight: 560;
-      padding: 3.5px 10px;
+      font-size: 11.2px;
+      font-weight: 580;
+      padding: 3px 9.5px;
       border-radius: 999px;
       cursor: pointer;
       transition: all 0.16s ease;
@@ -830,14 +1072,841 @@
 
     .island-expand-pill:hover {
       color: #fff;
+      background: rgba(255, 107, 66, 0.18);
+    }
+
+    /* ==========================================================================
+       FLOATING INTERACTIVE SURFACES: SNAP GUIDES, DESKTOP LYRICS & 4-FORM CARD
+       ========================================================================== */
+    .snap-guide-v,
+    .snap-guide-h {
+      position: fixed;
+      pointer-events: none;
+      z-index: 125;
+      opacity: 0;
+      transition: opacity 0.14s ease;
+      background: rgba(255, 122, 82, 0.78);
+      box-shadow: 0 0 10px rgba(255, 107, 66, 0.65);
+    }
+
+    .snap-guide-v {
+      top: 0;
+      bottom: 0;
+      width: 1px;
+    }
+
+    .snap-guide-h {
+      left: 0;
+      right: 0;
+      height: 1px;
+    }
+
+    .snap-guide-v.is-visible,
+    .snap-guide-h.is-visible {
+      opacity: 1;
+    }
+
+    /* 1. Draggable & Live-Editable Liquid Glass Desktop Lyrics */
+    .floating-dl-shell {
+      position: fixed;
+      left: 0;
+      top: 0;
+      z-index: 110;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      width: min(736px, calc(100vw - 28px));
+      transform: translate3d(120px, 152px, 0);
+      -webkit-backface-visibility: hidden;
+      backface-visibility: hidden;
+      user-select: none;
+    }
+
+    .floating-dl-shell.is-open {
+      display: flex;
+    }
+
+    .dl-drag-hint {
+      margin-bottom: 7px;
+      padding: 3.5px 12px;
+      border-radius: 999px;
+      background: rgba(14, 12, 19, 0.78);
+      border: 1px solid rgba(255, 148, 112, 0.34);
+      color: var(--coral-champagne);
+      font-size: 11.2px;
+      font-weight: 560;
+      letter-spacing: 0.01em;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+      pointer-events: none;
+      transition: opacity 0.28s ease, transform 0.28s ease;
+    }
+
+    .floating-dl-shell.has-interacted .dl-drag-hint {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+
+    .dl-bar-surface {
+      --dl-blur: 28px;
+      --dl-sat: 175%;
+      --dl-bg: rgba(255, 255, 255, 0.14);
+      --dl-border: rgba(255, 255, 255, 0.30);
+      --dl-rim: rgba(255, 255, 255, 0.42);
+      --dl-font-size: 25px;
+      --dl-sub-size: 14.5px;
+
+      position: relative;
+      width: 100%;
+      padding: 17px 24px 16px;
+      border-radius: 22px;
+      background: var(--dl-bg);
+      backdrop-filter: blur(var(--dl-blur)) saturate(var(--dl-sat));
+      -webkit-backdrop-filter: blur(var(--dl-blur)) saturate(var(--dl-sat));
+      border: 1px solid var(--dl-border);
+      box-shadow:
+        inset 0 1px 0 var(--dl-rim),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.14),
+        0 26px 64px rgba(0, 0, 0, 0.46),
+        0 6px 18px rgba(0, 0, 0, 0.24);
+      cursor: grab;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      transition: box-shadow 0.2s ease, background 0.18s ease, border-color 0.18s ease;
+    }
+
+    .dl-bar-surface:active {
+      cursor: grabbing;
+    }
+
+    /* Frosted Light Material (like showcase-glass.webp top pearl bar) */
+    .dl-bar-surface[data-material="frosted"] .karaoke-dim {
+      color: rgba(24, 21, 32, 0.36);
+    }
+    .dl-bar-surface[data-material="frosted"] .karaoke-lit {
+      color: #16141e;
+    }
+    .dl-bar-surface[data-material="frosted"] .dl-track-meta {
+      color: rgba(28, 25, 36, 0.64);
+    }
+    .dl-bar-surface[data-material="frosted"] .dl-lyric-sub {
+      color: rgba(26, 23, 35, 0.78);
+    }
+    .dl-bar-surface[data-material="frosted"] .dl-lyric-main {
+      text-shadow: none;
+    }
+
+    /* Dark Obsidian Album-Tinted Material */
+    .dl-bar-surface[data-material="dark"] {
+      background-image: var(--song-card-tint);
+    }
+
+    .dl-cover-art {
+      width: 54px;
+      height: 54px;
+      border-radius: 13px;
+      flex-shrink: 0;
+      background: var(--song-cover-bg);
+      box-shadow:
+        0 8px 20px rgba(0, 0, 0, 0.34),
+        0 0 0 1px rgba(255, 255, 255, 0.26);
+    }
+
+    .dl-lyrics-col {
+      flex: 1;
+      min-width: 0;
+      text-align: left;
+    }
+
+    .dl-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 5px;
+    }
+
+    .dl-track-meta {
+      font-size: 11.8px;
+      font-weight: 590;
+      color: rgba(247, 244, 240, 0.72);
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .dl-lyric-main {
+      font-size: var(--dl-font-size);
+      font-weight: 740;
+      line-height: 1.26;
+      letter-spacing: -0.018em;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.22);
+    }
+
+    .dl-lyric-main .karaoke-dim,
+    .dl-lyric-main .karaoke-lit {
+      white-space: normal;
+    }
+
+    .dl-lyric-sub {
+      margin-top: 4px;
+      font-size: var(--dl-sub-size);
+      font-weight: 560;
+      color: rgba(247, 244, 240, 0.88);
+      line-height: 1.38;
+    }
+
+    .dl-bar-surface[data-bilingual="false"] .dl-lyric-sub {
+      display: none;
+    }
+
+    /* Authentic Top-Right Hover Capsule Toolbar (Cleanly Seated in Header Row — Zero Text Overlap!) */
+    .dl-hover-capsule {
+      position: relative;
+      z-index: 5;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 3.5px;
+      padding: 3px 6px;
+      border-radius: 999px;
+      background: rgba(15, 13, 21, 0.74);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+      opacity: 0.88;
+      transition: opacity 0.18s ease, background 0.18s ease;
+      cursor: default;
+    }
+
+    .dl-bar-surface:hover .dl-hover-capsule,
+    .floating-dl-shell.editor-open .dl-hover-capsule {
+      opacity: 1;
+      background: rgba(15, 13, 21, 0.88);
+    }
+
+    .cap-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.86);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      min-width: 24px;
+      height: 23px;
+      padding: 0 5px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .cap-btn:hover {
+      background: rgba(255, 255, 255, 0.15);
+      color: #fff;
+    }
+
+    .cap-btn.is-liked {
+      color: var(--coral);
+    }
+
+    .cap-btn.is-active {
+      background: rgba(255, 107, 66, 0.28);
+      color: #ffc5b0;
+    }
+
+    .cap-sep {
+      width: 1px;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.16);
+      margin: 0 2px;
+    }
+
+    .cap-vol-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 3px;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.72);
+    }
+
+    .cap-vol-wrap .lyris-range {
+      width: 54px;
+    }
+
+    /* Live Frosted Glass Mini-Inspector Popover (Sibling for True Backdrop Blur!) */
+    .dl-editor-popover {
+      margin-top: 10px;
+      width: min(520px, 100%);
+      align-self: flex-end;
+      padding: 15px 17px;
+      border-radius: 18px;
+      background: rgba(17, 15, 23, 0.84);
+      backdrop-filter: blur(30px) saturate(165%);
+      -webkit-backdrop-filter: blur(30px) saturate(165%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 24px 60px rgba(0, 0, 0, 0.56);
+      display: none;
+      gap: 11px;
+      cursor: default;
+    }
+
+    .floating-dl-shell.editor-open .dl-editor-popover {
+      display: grid;
+    }
+
+    .floating-dl-shell.flip-above .dl-editor-popover {
+      order: -1;
+      margin-top: 0;
+      margin-bottom: 10px;
+    }
+
+    .ed-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .ed-label {
+      font-weight: 590;
+      color: var(--text-primary);
+      white-space: nowrap;
+      min-width: 72px;
+    }
+
+    .ed-seg-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2.5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 0.5px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .ed-seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 570;
+      padding: 3.5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .ed-seg-btn.active {
+      background: rgba(255, 107, 66, 0.26);
+      color: #ffc5b0;
+      box-shadow: inset 0 0 0 0.5px rgba(255, 138, 97, 0.45);
+    }
+
+    .ed-slider-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .ed-slider-wrap .lyris-range {
+      flex: 1;
+    }
+
+    .ed-val-mono {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--coral-champagne);
+      min-width: 38px;
+      text-align: right;
+    }
+
+    .ed-inputs-block {
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+      padding-top: 10px;
+      display: grid;
+      gap: 7px;
+    }
+
+    .ed-inputs-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 590;
+      color: var(--text-secondary);
+    }
+
+    .ed-reset-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--coral-warm);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 560;
+      cursor: pointer;
+    }
+
+    .ed-reset-btn:hover {
+      color: #fff;
+    }
+
+    .ed-text-input {
+      width: 100%;
+      padding: 6.5px 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(0, 0, 0, 0.30);
+      color: #fff;
+      font-family: inherit;
+      font-size: 12.2px;
+      outline: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .ed-text-input:focus {
+      border-color: rgba(255, 130, 90, 0.65);
+      background: rgba(0, 0, 0, 0.45);
+    }
+
+    /* 2. Draggable & 4-Layout Resizable Floating Mini Card */
+    .floating-card-shell {
+      --mc-blur: 28px;
+      --mc-bg-alpha: 0.72;
+
+      position: fixed;
+      left: 0;
+      top: 0;
+      z-index: 109;
+      display: none;
+      width: 382px;
+      height: 192px;
+      transform: translate3d(960px, 148px, 0);
+      -webkit-backface-visibility: hidden;
+      backface-visibility: hidden;
+      user-select: none;
+    }
+
+    .floating-card-shell.is-open {
+      display: block;
+    }
+
+    .mc-surface {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 22px;
+      background-color: rgba(17, 14, 23, var(--mc-bg-alpha));
+      background-image: var(--song-card-tint);
+      backdrop-filter: blur(var(--mc-blur)) saturate(170%);
+      -webkit-backdrop-filter: blur(var(--mc-blur)) saturate(170%);
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        0 28px 68px rgba(0, 0, 0, 0.52),
+        0 6px 18px rgba(0, 0, 0, 0.28);
+      overflow: hidden;
+      cursor: grab;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .mc-surface:active {
+      cursor: grabbing;
+    }
+
+    .floating-card-shell.is-edge-hot .mc-surface,
+    .floating-card-shell.is-resizing .mc-surface {
+      border-color: rgba(255, 138, 97, 0.78);
+      box-shadow:
+        inset 0 0 0 1px rgba(255, 160, 126, 0.42),
+        0 30px 72px rgba(0, 0, 0, 0.58);
+    }
+
+    /* Quick 1-Click Morph & Glass Mini Header Bar (Shows on hover or touch) */
+    .mc-quick-toolbar {
+      position: absolute;
+      top: 7px;
+      right: 8px;
+      z-index: 12;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2.5px 4px;
+      border-radius: 999px;
+      background: rgba(12, 10, 17, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      opacity: 0.86;
+      transition: opacity 0.16s ease;
+      cursor: default;
+    }
+
+    .floating-card-shell:hover .mc-quick-toolbar {
+      opacity: 1;
+    }
+
+    .mc-form-pill {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.68);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 590;
+      padding: 2px 6.5px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .mc-form-pill:hover {
+      color: #fff;
+    }
+
+    .mc-form-pill.active {
+      background: rgba(255, 107, 66, 0.28);
+      color: #ffc5b0;
+    }
+
+    .mc-tool-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.76);
+      font-size: 11px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .mc-tool-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff;
+    }
+
+    .mc-glass-popover {
+      position: absolute;
+      top: 36px;
+      right: 10px;
+      z-index: 15;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: rgba(14, 12, 20, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
+      display: none;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      cursor: default;
+    }
+
+    .mc-glass-popover.is-open {
+      display: inline-flex;
+    }
+
+    /* Card Content Body Morphing Across 4 Forms: strip | compact | stacked | cover */
+    .mc-body {
+      flex: 1;
+      min-height: 0;
+      padding: 14px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mc-top-stage {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      min-width: 0;
+    }
+
+    .mc-cover {
+      width: 56px;
+      height: 56px;
+      border-radius: 13px;
+      flex-shrink: 0;
+      background: var(--song-cover-bg);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.26);
+      transition: width 0.22s var(--spring), height 0.22s var(--spring), border-radius 0.22s ease;
+    }
+
+    .mc-text-col {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .mc-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 3px;
+      padding-right: 136px; /* room for quick morph bar on compact/stacked */
+    }
+
+    .mc-song-meta {
+      font-size: 11.5px;
+      font-weight: 580;
+      color: rgba(255, 255, 255, 0.72);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mc-lyric-en {
+      font-size: 15px;
+      font-weight: 720;
+      letter-spacing: -0.015em;
+      line-height: 1.28;
+    }
+
+    .mc-lyric-zh {
+      font-size: 12.4px;
+      font-weight: 510;
+      color: rgba(247, 244, 240, 0.82);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mc-strip-actions {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .mc-transport-stage {
+      display: grid;
+      gap: 6px;
+    }
+
+    .mc-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mc-btns-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mc-icon-btn {
+      appearance: none;
+      border: 0;
       background: rgba(255, 255, 255, 0.09);
+      color: rgba(255, 255, 255, 0.90);
+      width: 25px;
+      height: 25px;
+      border-radius: 7px;
+      display: inline-grid;
+      place-items: center;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .mc-icon-btn:hover {
+      background: rgba(255, 255, 255, 0.18);
+      color: #fff;
+    }
+
+    .mc-icon-btn.is-liked {
+      color: var(--coral);
+      background: rgba(255, 107, 66, 0.18);
+    }
+
+    .mc-prog-line {
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.20);
+      overflow: hidden;
+    }
+
+    .mc-prog-fill {
+      height: 100%;
+      width: 38%;
+      border-radius: 99px;
+      background: #fff;
+    }
+
+    .mc-bottom-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.2px;
+      color: rgba(255, 255, 255, 0.56);
+    }
+
+    .mc-vol-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-sans);
+    }
+
+    .mc-vol-group .lyris-range {
+      width: 72px;
+    }
+
+    .mc-queue-section {
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+      border-top: 1px solid rgba(255, 255, 255, 0.11);
+      padding-top: 8px;
+      min-height: 0;
+      overflow-y: auto;
+    }
+
+    .mc-queue-title {
+      font-size: 10.5px;
+      font-weight: 620;
+      color: rgba(255, 255, 255, 0.46);
+      text-align: center;
+      letter-spacing: 0.06em;
+      margin-bottom: 2px;
+    }
+
+    /* Form 1: Strip (height < 76px) */
+    .floating-card-shell[data-card-form="strip"] .mc-quick-toolbar {
+      top: 3px;
+      right: 6px;
+      transform: scale(0.88);
+      transform-origin: top right;
+      opacity: 0;
+    }
+    .floating-card-shell[data-card-form="strip"]:hover .mc-quick-toolbar {
+      opacity: 0.96;
+    }
+    .floating-card-shell[data-card-form="strip"] .mc-body {
+      padding: 8px 12px 6px;
+      justify-content: center;
+      gap: 4px;
+    }
+    .floating-card-shell[data-card-form="strip"] .mc-cover {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+    }
+    .floating-card-shell[data-card-form="strip"] .mc-meta-row,
+    .floating-card-shell[data-card-form="strip"] .mc-lyric-zh,
+    .floating-card-shell[data-card-form="strip"] .mc-controls-row,
+    .floating-card-shell[data-card-form="strip"] .mc-bottom-row {
+      display: none;
+    }
+    .floating-card-shell[data-card-form="strip"] .mc-lyric-en {
+      font-size: 13.5px;
+    }
+    .floating-card-shell[data-card-form="strip"] .mc-strip-actions {
+      display: inline-flex;
+    }
+
+    /* Form 2: Compact (76px - 135px) */
+    .floating-card-shell[data-card-form="compact"] .mc-body {
+      padding: 12px 14px 10px;
+      gap: 6px;
+    }
+    .floating-card-shell[data-card-form="compact"] .mc-cover {
+      width: 48px;
+      height: 48px;
+      border-radius: 11px;
+    }
+    .floating-card-shell[data-card-form="compact"] .mc-controls-row,
+    .floating-card-shell[data-card-form="compact"] .mc-vol-group {
+      display: none;
+    }
+    .floating-card-shell[data-card-form="compact"] .mc-lyric-en {
+      font-size: 14px;
+    }
+
+    /* Form 4: Cover + Queue (>= 236px) */
+    .floating-card-shell[data-card-form="cover"] .mc-body {
+      padding: 34px 16px 13px;
+      justify-content: flex-start;
+      gap: 9px;
+    }
+    .floating-card-shell[data-card-form="cover"] .mc-top-stage {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .floating-card-shell[data-card-form="cover"] .mc-cover {
+      width: min(144px, 38vh);
+      height: min(144px, 38vh);
+      border-radius: 18px;
+      align-self: center;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.24);
+    }
+    .floating-card-shell[data-card-form="cover"] .mc-meta-row {
+      padding-right: 0;
+    }
+    .floating-card-shell[data-card-form="cover"] .mc-queue-section {
+      display: flex;
+      flex: 1;
+    }
+
+    /* 8-Way Resize Handles Mounted on Outer Card Shell (Never Clipped by overflow:hidden!) */
+    .mc-resize-edge {
+      position: absolute;
+      z-index: 25;
+    }
+    .mc-rz-n  { top: -5px; left: 14px; right: 14px; height: 11px; cursor: ns-resize; }
+    .mc-rz-s  { bottom: -5px; left: 14px; right: 14px; height: 11px; cursor: ns-resize; }
+    .mc-rz-w  { left: -5px; top: 14px; bottom: 14px; width: 11px; cursor: ew-resize; }
+    .mc-rz-e  { right: -5px; top: 14px; bottom: 14px; width: 11px; cursor: ew-resize; }
+    .mc-rz-nw { top: -6px; left: -6px; width: 18px; height: 18px; cursor: nwse-resize; }
+    .mc-rz-ne { top: -6px; right: -6px; width: 18px; height: 18px; cursor: nesw-resize; }
+    .mc-rz-sw { bottom: -6px; left: -6px; width: 18px; height: 18px; cursor: nesw-resize; }
+    .mc-rz-se { bottom: -6px; right: -6px; width: 24px; height: 24px; cursor: nwse-resize; }
+
+    .mc-corner-grip {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      width: 11px;
+      height: 11px;
+      pointer-events: none;
+      z-index: 11;
+      border-right: 2px solid rgba(255, 180, 152, 0.55);
+      border-bottom: 2px solid rgba(255, 180, 152, 0.55);
+      border-radius: 0 0 4px 0;
     }
 
     /* ==========================================================================
        3. SECTION 1 — SPACIOUS HERO + SINGLE FLOATING MACOS HUD STAGE
        ========================================================================== */
     .hero-section {
-      padding: 86px 0 0;
+      padding: 68px 0 0;
     }
 
     .hero-header {
@@ -950,7 +2019,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 12px;
     }
 
     .traffic-lights {
@@ -1008,6 +2077,33 @@
       box-shadow:
         inset 0 1px 0 rgba(255, 200, 180, 0.16),
         inset 0 0 0 0.5px rgba(255, 138, 97, 0.38);
+    }
+
+    .hud-right-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .hud-live-try-btn {
+      appearance: none;
+      border: 0.5px solid rgba(255, 138, 97, 0.42);
+      background: rgba(255, 107, 66, 0.16);
+      color: #ffc2ad;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4.5px 11.5px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+
+    .hud-live-try-btn:hover {
+      background: rgba(255, 107, 66, 0.30);
+      color: #fff;
     }
 
     .retina-zoom-btn {
@@ -1124,12 +2220,22 @@
       color: var(--text-tertiary);
     }
 
-    .card-quiet-foot a {
+    .card-quiet-foot a,
+    .card-quiet-action {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      font-family: inherit;
+      font-size: 13px;
       font-weight: 560;
       color: var(--coral-champagne);
+      cursor: pointer;
+      transition: color 0.16s ease;
     }
 
-    .card-quiet-foot a:hover {
+    .card-quiet-foot a:hover,
+    .card-quiet-action:hover {
       color: #fff;
     }
 
@@ -1391,13 +2497,30 @@
     /* ==========================================================================
        7. RESPONSIVE BREAKPOINTS
        ========================================================================== */
-    @media (max-width: 980px) {
-      .island-stage-wrap {
-        margin-top: 0;
-        padding-top: 2px;
+    @media (max-width: 1020px) {
+      .live-island {
+        position: relative;
+        left: auto;
+        transform: translate3d(0, 0, 0);
+        margin: 0 auto;
+      }
+      .live-island.is-hidden {
+        display: none;
+      }
+      .macos-menubar {
+        height: auto;
+      }
+      .menubar-inner {
+        height: auto;
+        min-height: 44px;
+        flex-wrap: wrap;
+        padding: 6px 16px;
+      }
+      .playground-dock-stage {
+        padding-top: 12px;
       }
       .hero-section {
-        padding-top: 64px;
+        padding-top: 52px;
       }
       .highlights-grid {
         grid-template-columns: 1fr;
@@ -1420,11 +2543,8 @@
       .container {
         padding: 0 20px;
       }
-      .menubar-inner {
-        flex-wrap: wrap;
-        padding: 8px 14px;
-      }
-      .skin-label {
+      .skin-label,
+      .dock-eyebrow {
         display: none;
       }
       .skin-pill-group {
@@ -1433,6 +2553,9 @@
       .skin-btn {
         padding: 3px 7.5px;
         font-size: 11px;
+      }
+      .surface-dock-bar {
+        border-radius: 18px;
       }
       .frosted-card {
         padding: 32px 26px;
@@ -1448,6 +2571,9 @@
       .live-island[data-heart-mode="title"]:not(.is-expanded) {
         width: min(344px, calc(100vw - 24px));
       }
+      .dl-bar-surface {
+        padding: 38px 16px 14px;
+      }
     }
   </style>
 </head>
@@ -1458,8 +2584,232 @@
     <div class="backdrop-grain"></div>
   </div>
 
+  <!-- Magnetic Edge & Center Hairline Snap Guides -->
+  <div class="snap-guide-v" id="snap-guide-v" aria-hidden="true"></div>
+  <div class="snap-guide-h" id="snap-guide-h" aria-hidden="true"></div>
+
+  <!-- Floating Interactive Surface 2: Draggable & Live-Editable Liquid Glass Desktop Lyrics -->
+  <div class="floating-dl-shell" id="floating-desktop-lyrics" role="region" aria-label="Draggable Liquid Glass Desktop Lyrics">
+    <div class="dl-drag-hint">
+      <span class="zh-only">✥ 按住任意处自由拖拽 · 贴边居中自动磁吸 · 点 ✎ 调节玻璃与歌词</span>
+      <span class="en-only">✥ Drag anywhere · Magnetic edge &amp; center snap · Click ✎ to edit glass &amp; text</span>
+    </div>
+
+    <div class="dl-bar-surface" id="dl-bar-surface" data-material="liquid" data-bilingual="true">
+      <div class="dl-cover-art" aria-hidden="true"></div>
+
+      <div class="dl-lyrics-col">
+        <div class="dl-header-row">
+          <div class="dl-track-meta" id="dl-track-meta">Morning Light · Aurora &amp; The Echoes</div>
+
+          <div class="dl-hover-capsule" id="dl-hover-capsule">
+            <button type="button" class="cap-btn js-prev-line" title="上一句 / Previous" aria-label="Previous line">⏮</button>
+            <button type="button" class="cap-btn js-play-toggle" title="播放或暂停 / Play or Pause" aria-label="Play or pause">⏸</button>
+            <button type="button" class="cap-btn js-next-line" title="下一句 / Next" aria-label="Next line">⏭</button>
+            <span class="cap-sep"></span>
+            <span class="cap-vol-wrap">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 6.2h2.4l3.2-2.7v9l-3.2-2.7H2.5V6.2z" fill="currentColor"/>
+                <path d="M10.6 5.4a3.6 3.6 0 0 1 0 5.2M12.5 3.6a6.1 6.1 0 0 1 0 8.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+              <input type="range" class="lyris-range js-vol-slider" min="0" max="100" value="76" aria-label="Volume" />
+            </span>
+            <span class="cap-sep"></span>
+            <button type="button" class="cap-btn js-like-toggle is-liked" title="喜爱同步 / Favorite" aria-label="Toggle favorite">♥</button>
+            <button type="button" class="cap-btn" id="dl-edit-toggle" title="调节玻璃与自定义歌词 / Edit glass &amp; lyrics">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M11.6 2.2a1.5 1.5 0 0 1 2.1 2.1L5.3 12.7 2.2 13.5l.8-3.1 8.6-8.2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              </svg>
+              <span class="zh-only">调节</span>
+              <span class="en-only">Edit</span>
+            </button>
+            <button type="button" class="cap-btn" id="dl-close-btn" title="关闭桌面歌词 / Close" aria-label="Close Desktop Lyrics">✕</button>
+          </div>
+        </div>
+
+        <div class="dl-lyric-main">
+          <span class="karaoke-wrap">
+            <span class="karaoke-dim js-live-main">And every word I never said is finally singing back to me</span>
+            <span class="karaoke-lit js-live-main" aria-hidden="true">And every word I never said is finally singing back to me</span>
+          </span>
+        </div>
+        <div class="dl-lyric-sub js-live-sub" id="dl-lyric-sub">那些未曾说出口的心事，今夜终于化作歌声回响</div>
+      </div>
+    </div>
+
+    <!-- Live Glass & Custom Lyric Mini-Inspector -->
+    <div class="dl-editor-popover" id="dl-editor-popover" role="dialog" aria-label="Desktop Lyrics Live Inspector">
+      <div class="ed-row">
+        <span class="ed-label">
+          <span class="zh-only">背景材质</span>
+          <span class="en-only">Material</span>
+        </span>
+        <div class="ed-seg-group" role="group">
+          <button type="button" class="ed-seg-btn active" data-dl-mat="liquid">
+            <span class="zh-only">液态玻璃</span>
+            <span class="en-only">Liquid Glass</span>
+          </button>
+          <button type="button" class="ed-seg-btn" data-dl-mat="frosted">
+            <span class="zh-only">磨砂毛玻璃</span>
+            <span class="en-only">Frosted Light</span>
+          </button>
+          <button type="button" class="ed-seg-btn" data-dl-mat="dark">
+            <span class="zh-only">深色暗底</span>
+            <span class="en-only">Dark Tint</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ed-row">
+        <span class="ed-label">
+          <span class="zh-only">玻璃浓淡</span>
+          <span class="en-only">Frost Density</span>
+        </span>
+        <div class="ed-slider-wrap">
+          <input type="range" class="lyris-range" id="dl-density-slider" min="0" max="100" value="62" aria-label="Glass translucency" />
+          <span class="ed-val-mono" id="dl-density-val">62%</span>
+        </div>
+      </div>
+
+      <div class="ed-row">
+        <span class="ed-label">
+          <span class="zh-only">字号与译文</span>
+          <span class="en-only">Size &amp; Sub</span>
+        </span>
+        <div class="ed-slider-wrap">
+          <input type="range" class="lyris-range" id="dl-size-slider" min="20" max="38" value="25" aria-label="Lyric font size" />
+          <span class="ed-val-mono" id="dl-size-val">25px</span>
+          <div class="ed-seg-group">
+            <button type="button" class="ed-seg-btn active" data-dl-bi="true">
+              <span class="zh-only">双语</span>
+              <span class="en-only">Bilingual</span>
+            </button>
+            <button type="button" class="ed-seg-btn" data-dl-bi="false">
+              <span class="zh-only">仅原文</span>
+              <span class="en-only">Original</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ed-inputs-block">
+        <div class="ed-inputs-head">
+          <span>
+            <span class="zh-only">自定义试唱歌词（输入即实时卡拉 OK 走字）</span>
+            <span class="en-only">Custom Live Lyrics (Type to animate karaoke sweep)</span>
+          </span>
+          <button type="button" class="ed-reset-btn" id="dl-custom-reset">
+            <span class="zh-only">恢复示例曲目</span>
+            <span class="en-only">Reset Demo</span>
+          </button>
+        </div>
+        <input type="text" class="ed-text-input" id="dl-input-main" maxlength="90" placeholder="输入任意原文歌词 / Type any original lyric line…" />
+        <input type="text" class="ed-text-input" id="dl-input-sub" maxlength="90" placeholder="输入自定义双语译文 / Type custom bilingual translation…" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Interactive Surface 3: Draggable & 4-Layout Resizable Mini Card -->
+  <div class="floating-card-shell" id="floating-mini-card" data-card-form="stacked" role="region" aria-label="Draggable and Resizable 4-Form Mini Card">
+    <div class="mc-surface" id="mc-surface">
+      <!-- 1-Click Morph Pills + Glass Density Toggle + Close -->
+      <div class="mc-quick-toolbar" id="mc-quick-toolbar">
+        <button type="button" class="mc-form-pill" data-mc-form="strip">
+          <span class="zh-only">横条</span><span class="en-only">Strip</span>
+        </button>
+        <button type="button" class="mc-form-pill" data-mc-form="compact">
+          <span class="zh-only">紧凑</span><span class="en-only">Compact</span>
+        </button>
+        <button type="button" class="mc-form-pill active" data-mc-form="stacked">
+          <span class="zh-only">双排</span><span class="en-only">Stacked</span>
+        </button>
+        <button type="button" class="mc-form-pill" data-mc-form="cover">
+          <span class="zh-only">大封面</span><span class="en-only">Cover</span>
+        </button>
+        <button type="button" class="mc-tool-btn" id="mc-glass-btn" title="调节浓淡 / Glass density" aria-label="Glass density">◐</button>
+        <button type="button" class="mc-tool-btn" id="mc-close-btn" title="关闭小卡片 / Close card" aria-label="Close Mini Card">✕</button>
+      </div>
+
+      <div class="mc-glass-popover" id="mc-glass-popover">
+        <span class="zh-only">玻璃浓淡</span>
+        <span class="en-only">Glass</span>
+        <input type="range" class="lyris-range" id="mc-density-slider" min="0" max="100" value="72" style="width:84px;" aria-label="Mini Card glass translucency" />
+        <span class="ed-val-mono" id="mc-density-val" style="min-width:30px;">72%</span>
+      </div>
+
+      <div class="mc-body">
+        <div class="mc-top-stage">
+          <div class="mc-cover" aria-hidden="true"></div>
+          <div class="mc-text-col">
+            <div class="mc-meta-row">
+              <span class="mc-song-meta js-song-meta">Morning Light · Aurora &amp; The Echoes</span>
+            </div>
+            <div class="mc-lyric-en">
+              <span class="karaoke-wrap">
+                <span class="karaoke-dim js-live-compact-main">Every line arrives right on time</span>
+                <span class="karaoke-lit js-live-compact-main" aria-hidden="true">Every line arrives right on time</span>
+              </span>
+            </div>
+            <div class="mc-lyric-zh js-live-compact-sub">每一句都准时出现，恰如星光落入眼底</div>
+          </div>
+
+          <div class="mc-strip-actions">
+            <button type="button" class="mc-icon-btn js-like-toggle is-liked" aria-label="Favorite">♥</button>
+            <button type="button" class="mc-icon-btn js-play-toggle" aria-label="Play or pause">⏸</button>
+            <button type="button" class="mc-icon-btn js-next-line" aria-label="Next line">⏭</button>
+          </div>
+        </div>
+
+        <div class="mc-transport-stage">
+          <div class="mc-controls-row">
+            <div class="mc-btns-left">
+              <button type="button" class="mc-icon-btn js-prev-line" title="上一句 / Prev" aria-label="Previous">⏮</button>
+              <button type="button" class="mc-icon-btn js-play-toggle" title="播放或暂停 / Play or Pause" aria-label="Play or pause">⏸</button>
+              <button type="button" class="mc-icon-btn js-next-line" title="下一句 / Next" aria-label="Next">⏭</button>
+            </div>
+            <button type="button" class="mc-icon-btn js-like-toggle is-liked" title="喜爱同步 / Favorite" aria-label="Toggle favorite">♥</button>
+          </div>
+
+          <div class="mc-prog-line"><div class="mc-prog-fill js-prog-fill"></div></div>
+
+          <div class="mc-bottom-row">
+            <span class="js-time-cur">0:07</span>
+            <span class="mc-vol-group">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 6.2h2.4l3.2-2.7v9l-3.2-2.7H2.5V6.2z" fill="currentColor"/>
+                <path d="M10.6 5.4a3.6 3.6 0 0 1 0 5.2M12.5 3.6a6.1 6.1 0 0 1 0 8.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+              <input type="range" class="lyris-range js-vol-slider" min="0" max="100" value="76" aria-label="Card volume" />
+            </span>
+            <span class="js-time-rem">-3:30</span>
+          </div>
+        </div>
+
+        <div class="mc-queue-section">
+          <div class="mc-queue-title">
+            <span class="zh-only">待播队列 · 点击切歌体验</span>
+            <span class="en-only">UP NEXT · CLICK TO SWITCH TRACK</span>
+          </div>
+          <div class="js-queue-container" style="display:grid;gap:3px;"></div>
+        </div>
+      </div>
+
+      <span class="mc-corner-grip" aria-hidden="true"></span>
+    </div>
+
+    <!-- 4 Edges + 4 Corners Real Drag-Resize Handles (Outside overflow:hidden surface) -->
+    <div class="mc-resize-edge mc-rz-n" data-rz="n"></div>
+    <div class="mc-resize-edge mc-rz-s" data-rz="s"></div>
+    <div class="mc-resize-edge mc-rz-w" data-rz="w"></div>
+    <div class="mc-resize-edge mc-rz-e" data-rz="e"></div>
+    <div class="mc-resize-edge mc-rz-nw" data-rz="nw"></div>
+    <div class="mc-resize-edge mc-rz-ne" data-rz="ne"></div>
+    <div class="mc-resize-edge mc-rz-sw" data-rz="sw"></div>
+    <div class="mc-resize-edge mc-rz-se" data-rz="se"></div>
+  </div>
+
   <div class="page-shell">
-    <!-- Minimal Top Bar + Flush-Top Live Interactive Dynamic Island -->
+    <!-- Minimal Top Bar + Compositing-Safe Flush-Top Live Dynamic Island -->
     <header class="macos-top-stage">
       <div class="macos-menubar">
         <div class="menubar-inner">
@@ -1469,6 +2819,22 @@
               <span>Lyris</span>
               <span class="brand-ver-tag" id="nav-version-tag">v2.1.0</span>
             </a>
+
+            <!-- Surface 4: Real Live Menu Bar Scrolling Bilingual Lyrics -->
+            <div class="menubar-lyrics-pill" id="menubar-live-lyrics" role="status" aria-label="Menu bar live lyrics">
+              <svg class="mb-lnote-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.2 2.4v8.7a2.1 2.1 0 1 0 1.6 2.04V5.6l5.4-1.35v5.15a2.1 2.1 0 1 0 1.6 2.04V2.1L4.2 4.1V2.4z" fill="currentColor"/>
+              </svg>
+              <div class="mb-lyric-scroll" id="mb-lyric-content">
+                <span class="mb-orig">Every line arrives right on time</span>
+                <span class="mb-sep">·</span>
+                <span class="mb-sub">每一句都准时出现</span>
+              </div>
+              <button type="button" class="mb-mode-toggle" id="mb-mode-toggle" title="切换双语跟随 / 仅译文">
+                <span class="zh-only" id="mb-mode-zh">双语</span>
+                <span class="en-only" id="mb-mode-en">Bi</span>
+              </button>
+            </div>
           </div>
 
           <div class="menubar-right">
@@ -1502,98 +2868,130 @@
         </div>
       </div>
 
-      <!-- Flush-Top Live Interactive Dynamic Island (top: 0) -->
-      <div class="island-stage-wrap">
-        <div
-          class="live-island"
-          id="live-island"
-          data-heart-mode="beside"
-          data-liked="true"
-          data-playing="true"
-          role="region"
-          aria-label="Interactive Lyris Dynamic Island live preview"
-        >
-          <div class="live-island-backdrop"></div>
-          <div class="live-island-rim"></div>
+      <!-- Surface 1: Flush-Top Live Interactive Dynamic Island (Mounted at top: 0, zero negative margin!) -->
+      <div
+        class="live-island"
+        id="live-island"
+        data-heart-mode="beside"
+        data-liked="true"
+        data-playing="true"
+        role="region"
+        aria-label="Interactive Lyris Dynamic Island live preview"
+      >
+        <div class="live-island-backdrop"></div>
 
-          <!-- Compact State -->
-          <div class="island-compact-view">
-            <div class="island-top-row">
-              <div class="island-cover-mini" aria-hidden="true">
-                <span class="cover-heart-badge">♥</span>
-              </div>
+        <!-- Compact State -->
+        <div class="island-compact-view">
+          <div class="island-top-row">
+            <div class="island-cover-mini" aria-hidden="true">
+              <span class="cover-heart-badge">♥</span>
+            </div>
 
-              <div class="island-center-slot">
-                <span class="camera-housing-dot" aria-hidden="true"></span>
-                <div class="island-title-sep">
-                  <span>Morning Light</span>
-                  <button type="button" class="island-heart-btn js-island-like" title="喜爱 / Favorite" aria-label="Toggle favorite">♥</button>
-                  <span>Aurora &amp; The…</span>
-                </div>
-              </div>
-
-              <div class="island-right-wing">
-                <button type="button" class="island-heart-btn beside-heart js-island-like" title="单点收藏 / Click to favorite" aria-label="Toggle favorite">♥</button>
-                <div class="eq-bars" aria-hidden="true">
-                  <span></span><span></span><span></span><span></span>
-                </div>
+            <div class="island-center-slot">
+              <span class="camera-housing-dot" aria-hidden="true"></span>
+              <div class="island-title-sep">
+                <span class="js-song-title">Morning Light</span>
+                <button type="button" class="island-heart-btn js-like-toggle" title="喜爱 / Favorite" aria-label="Toggle favorite">♥</button>
+                <span class="js-song-artist-short">Aurora &amp; The…</span>
               </div>
             </div>
 
-            <div class="island-lyric-shelf">
-              <div class="karaoke-line" id="island-compact-en">Every line arrives right on time</div>
-              <div class="karaoke-sub" id="island-compact-zh">每一句都准时出现，恰如星光落入眼底</div>
+            <div class="island-right-wing">
+              <button type="button" class="island-heart-btn beside-heart js-like-toggle" title="单点收藏 / Click to favorite" aria-label="Toggle favorite">♥</button>
+              <div class="eq-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+              </div>
             </div>
           </div>
 
-          <!-- Expanded State -->
-          <div class="island-expanded-view">
-            <div class="exp-top-bar">
-              <div class="exp-cover" aria-hidden="true"></div>
-              <div class="exp-track-meta">
-                <div class="exp-track-title">Morning Light</div>
-                <div class="exp-track-artist">Aurora &amp; The Echoes</div>
-              </div>
-              <div class="exp-controls">
-                <button type="button" class="exp-icon-btn" id="island-prev-line" title="上一句 / Previous line" aria-label="Previous lyric line">⏮</button>
-                <button type="button" class="exp-icon-btn" id="island-play-toggle" title="播放/暂停 / Play or pause" aria-label="Play or pause">⏸</button>
-                <button type="button" class="exp-icon-btn" id="island-next-line" title="下一句 / Next line" aria-label="Next lyric line">⏭</button>
-                <span class="exp-divider"></span>
-                <button type="button" class="exp-icon-btn exp-like-btn js-island-like" title="喜爱同步 / Toggle Like" aria-label="Toggle favorite">♥</button>
-                <button type="button" class="exp-icon-btn" id="island-collapse-btn" title="收起灵动岛 / Collapse" aria-label="Collapse Dynamic Island">▴</button>
-              </div>
+          <div class="island-lyric-shelf">
+            <div class="island-karaoke-line">
+              <span class="karaoke-wrap">
+                <span class="karaoke-dim js-live-compact-main" id="island-compact-en">Every line arrives right on time</span>
+                <span class="karaoke-lit js-live-compact-main" aria-hidden="true">Every line arrives right on time</span>
+              </span>
             </div>
-
-            <div class="exp-lyric-main" id="island-exp-en">And every word I never said is finally singing back to me</div>
-            <div class="exp-lyric-zh" id="island-exp-zh">那些未曾说出口的心事，今夜终于化作歌声回响</div>
-
-            <div class="exp-progress-wrap">
-              <div class="exp-bar-track"><div class="exp-bar-fill"></div></div>
-              <div class="exp-time-row">
-                <span>0:07</span>
-                <span class="zh-only">悬停或点击灵动岛实时体验</span>
-                <span class="en-only">Hover or click Dynamic Island to preview</span>
-                <span>-3:30</span>
-              </div>
-            </div>
-
-            <div class="exp-queue">
-              <div class="exp-queue-row">
-                <div>First Light over Harbor <span class="artist">· Aurora &amp; The Echoes</span></div>
-                <div class="exp-queue-meta"><span class="q-heart">♥</span><span>3:24</span></div>
-              </div>
-              <div class="exp-queue-row">
-                <div>海风与晚星 <span class="artist">· 夏夜乐团</span></div>
-                <div class="exp-queue-meta"><span class="q-heart">♥</span><span>3:56</span></div>
-              </div>
-            </div>
+            <div class="karaoke-sub js-live-compact-sub" id="island-compact-zh">每一句都准时出现，恰如星光落入眼底</div>
           </div>
         </div>
 
-        <!-- 3 Clean Heart-Style Pills Right Underneath -->
+        <!-- Expanded State -->
+        <div class="island-expanded-view">
+          <div class="exp-top-bar">
+            <div class="exp-cover" aria-hidden="true"></div>
+            <div class="exp-track-meta">
+              <div class="exp-track-title js-song-title">Morning Light</div>
+              <div class="exp-track-artist js-song-artist">Aurora &amp; The Echoes</div>
+            </div>
+            <div class="exp-controls">
+              <button type="button" class="exp-icon-btn js-prev-line" id="island-prev-line" title="上一句 / Previous line" aria-label="Previous lyric line">⏮</button>
+              <button type="button" class="exp-icon-btn js-play-toggle" id="island-play-toggle" title="播放/暂停 / Play or pause" aria-label="Play or pause">⏸</button>
+              <button type="button" class="exp-icon-btn js-next-line" id="island-next-line" title="下一句 / Next line" aria-label="Next lyric line">⏭</button>
+              <span class="exp-divider"></span>
+              <button type="button" class="exp-icon-btn exp-like-btn js-like-toggle" title="喜爱同步 / Toggle Like" aria-label="Toggle favorite">♥</button>
+              <button type="button" class="exp-icon-btn" id="island-collapse-btn" title="收起灵动岛 / Collapse" aria-label="Collapse Dynamic Island">▴</button>
+            </div>
+          </div>
+
+          <div class="exp-lyric-main">
+            <span class="karaoke-wrap">
+              <span class="karaoke-dim js-live-main" id="island-exp-en">And every word I never said is finally singing back to me</span>
+              <span class="karaoke-lit js-live-main" aria-hidden="true">And every word I never said is finally singing back to me</span>
+            </span>
+          </div>
+          <div class="exp-lyric-zh js-live-sub" id="island-exp-zh">那些未曾说出口的心事，今夜终于化作歌声回响</div>
+
+          <div class="exp-progress-wrap">
+            <div class="exp-bar-track" id="island-seek-track"><div class="exp-bar-fill js-prog-fill"></div></div>
+            <div class="exp-time-row">
+              <span class="js-time-cur">0:07</span>
+              <span class="exp-vol-inline">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.5 6.2h2.4l3.2-2.7v9l-3.2-2.7H2.5V6.2z" fill="currentColor"/>
+                  <path d="M10.6 5.4a3.6 3.6 0 0 1 0 5.2M12.5 3.6a6.1 6.1 0 0 1 0 8.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                </svg>
+                <input type="range" class="lyris-range js-vol-slider" min="0" max="100" value="76" style="width:74px;" aria-label="Island volume" />
+              </span>
+              <span class="js-time-rem">-3:30</span>
+            </div>
+          </div>
+
+          <div class="exp-queue js-queue-container"></div>
+        </div>
+      </div>
+
+      <!-- Apple-Grade Live Surface Dock (实时体验形态) + Slim Sub-Controls -->
+      <div class="playground-dock-stage">
+        <div class="surface-dock-bar" role="toolbar" aria-label="实时体验形态 / Live Interactive Surfaces">
+          <span class="dock-eyebrow">
+            <span class="zh-only">实时试玩</span>
+            <span class="en-only">Live Try</span>
+          </span>
+          <button type="button" class="surface-pill-btn is-active" id="dock-btn-island">
+            <span class="pill-dot"></span>
+            <span class="zh-only">灵动岛</span>
+            <span class="en-only">Dynamic Island</span>
+          </button>
+          <button type="button" class="surface-pill-btn" id="dock-btn-lyrics">
+            <span class="pill-dot"></span>
+            <span class="zh-only">桌面歌词 · 可拖拽</span>
+            <span class="en-only">Desktop Lyrics · Drag</span>
+          </button>
+          <button type="button" class="surface-pill-btn" id="dock-btn-card">
+            <span class="pill-dot"></span>
+            <span class="zh-only">磁吸小卡片 · 可缩放</span>
+            <span class="en-only">Mini Card · Resize</span>
+          </button>
+          <button type="button" class="surface-pill-btn" id="dock-btn-menubar">
+            <span class="pill-dot"></span>
+            <span class="zh-only">菜单栏歌词</span>
+            <span class="en-only">Menu Bar Lyrics</span>
+          </button>
+        </div>
+
         <div class="island-micro-dock" role="group" aria-label="Compact Dynamic Island heart style">
           <button type="button" class="heart-mode-btn active" data-heart-pick="beside">
-            <span class="zh-only">音柱旁 ♥ ||||</span>
+            <span class="zh-only">音柱旁 ♥</span>
             <span class="en-only">Beside Bars ♥</span>
           </button>
           <button type="button" class="heart-mode-btn" data-heart-pick="badge">
@@ -1606,7 +3004,7 @@
           </button>
           <span class="micro-sep"></span>
           <button type="button" class="island-expand-pill" id="island-toggle-pill">
-            <span class="zh-only" id="expand-pill-zh">展开</span>
+            <span class="zh-only" id="expand-pill-zh">展开控播</span>
             <span class="en-only" id="expand-pill-en">Expand</span>
           </button>
         </div>
@@ -1679,14 +3077,19 @@
                 </button>
               </div>
 
-              <button type="button" class="retina-zoom-btn" id="hud-zoom-btn">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2.1"/>
-                  <path d="M16.5 16.5L21 21M11 8v6M8 11h6" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
-                </svg>
-                <span class="zh-only">2K 原图</span>
-                <span class="en-only">2K @2x</span>
-              </button>
+              <div class="hud-right-actions">
+                <button type="button" class="hud-live-try-btn" id="hud-summon-live-btn">
+                  <span id="hud-summon-label">试玩顶部灵动岛 ↗</span>
+                </button>
+                <button type="button" class="retina-zoom-btn" id="hud-zoom-btn">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2.1"/>
+                    <path d="M16.5 16.5L21 21M11 8v6M8 11h6" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+                  </svg>
+                  <span class="zh-only">2K 原图</span>
+                  <span class="en-only">2K @2x</span>
+                </button>
+              </div>
             </div>
 
             <div class="hud-viewport-frame" id="hero-stage-box" role="button" tabindex="0" aria-label="Click to zoom 2K Retina screenshot">
@@ -1716,8 +3119,10 @@
               <span class="en-only">Notch-blended Dynamic Island, crisp Liquid Glass, resizable magnetic card, and menu-bar scroll — independent per display and auto-hiding over fullscreen video.</span>
             </p>
             <div class="card-quiet-foot">
-              <span class="zh-only">Apple Silicon 原生 · macOS 14 – 26</span>
-              <span class="en-only">Native Apple Silicon · macOS 14 – 26</span>
+              <button type="button" class="card-quiet-action" id="card-summon-both-btn">
+                <span class="zh-only">在屏幕上同时试拖歌词与小卡片 ↗</span>
+                <span class="en-only">Spawn Draggable Lyrics &amp; Mini Card ↗</span>
+              </button>
             </div>
           </article>
 
@@ -1857,6 +3262,10 @@
       var btnEn = document.getElementById('btn-en');
       var activeShotIndex = 0;
 
+      function currentLang() {
+        return body.getAttribute('data-lang') === 'en' ? 'en' : 'zh';
+      }
+
       /* ======================================================================
          1. APPLE-MUSIC-STYLE LIVING FLUID COLOR MESH ENGINE (60fps Low-Res Canvas)
          ====================================================================== */
@@ -1865,38 +3274,37 @@
 
       var PALETTES = {
         living: {
-          base: [13, 11, 18], /* deep obsidian #0d0b12 */
+          base: [13, 11, 18],
           blobs: [
-            { rgb: [255, 94, 58],   a: 0.62 }, /* coral-flame #ff5e3a */
-            { rgb: [168, 40, 106],  a: 0.62 }, /* velvet magenta-rose #a8286a */
-            { rgb: [79, 45, 156],   a: 0.66 }, /* twilight indigo-violet #4f2d9c */
-            { rgb: [21, 128, 136],  a: 0.60 }, /* deep teal #158088 */
-            { rgb: [224, 139, 38],  a: 0.52 }  /* warm amber-gold #e08b26 */
+            { rgb: [255, 94, 58],   a: 0.62 },
+            { rgb: [168, 40, 106],  a: 0.62 },
+            { rgb: [79, 45, 156],   a: 0.66 },
+            { rgb: [21, 128, 136],  a: 0.60 },
+            { rgb: [224, 139, 38],  a: 0.52 }
           ]
         },
         aurora: {
-          base: [9, 13, 19], /* #090d13 */
+          base: [9, 13, 19],
           blobs: [
-            { rgb: [24, 168, 158],  a: 0.60 }, /* emerald-cyan #18a89e */
-            { rgb: [38, 88, 201],   a: 0.64 }, /* sapphire #2658c9 */
-            { rgb: [110, 52, 184],  a: 0.60 }, /* violet #6e34b8 */
-            { rgb: [242, 102, 73],  a: 0.50 }, /* soft coral accent #f26649 */
-            { rgb: [16, 124, 152],  a: 0.56 }  /* deep ocean cyan */
+            { rgb: [24, 168, 158],  a: 0.60 },
+            { rgb: [38, 88, 201],   a: 0.64 },
+            { rgb: [110, 52, 184],  a: 0.60 },
+            { rgb: [242, 102, 73],  a: 0.50 },
+            { rgb: [16, 124, 152],  a: 0.56 }
           ]
         },
         vinyl: {
-          base: [16, 12, 11], /* #100c0b */
+          base: [16, 12, 11],
           blobs: [
-            { rgb: [217, 124, 36],  a: 0.58 }, /* amber #d97c24 */
-            { rgb: [125, 30, 56],   a: 0.66 }, /* burgundy #7d1e38 */
-            { rgb: [196, 81, 61],   a: 0.58 }, /* rose-copper #c4513d */
-            { rgb: [66, 36, 30],    a: 0.68 }, /* warm espresso (#2c1b18 harmonic) */
-            { rgb: [158, 56, 44],   a: 0.54 }  /* warm copper-ember */
+            { rgb: [217, 124, 36],  a: 0.58 },
+            { rgb: [125, 30, 56],   a: 0.66 },
+            { rgb: [196, 81, 61],   a: 0.58 },
+            { rgb: [66, 36, 30],    a: 0.68 },
+            { rgb: [158, 56, 44],   a: 0.54 }
           ]
         }
       };
 
-      /* 5 concentrated Lissajous color ribbons + 2 drifting obsidian valleys for vivid Apple-Music flow */
       var ORBITS = [
         { cx: 0.22, cy: 0.18, ax: 0.30, ay: 0.22, fx: 0.56, fy: 0.43, px: 0.3, py: 0.4, r: 0.38, fr: 0.42, pr: 0.0, par: 0.10 },
         { cx: 0.78, cy: 0.24, ax: 0.28, ay: 0.25, fx: 0.47, fy: 0.59, px: 1.8, py: 0.9, r: 0.42, fr: 0.35, pr: 1.5, par: -0.08 },
@@ -1935,7 +3343,6 @@
         var diag = Math.sqrt(W * W + H * H);
         var t = prefersReducedMotion ? 0 : ((now - startTs) * 0.001);
 
-        /* Smoothly interpolate palette colors on theme switch */
         var targetPal = PALETTES[activePaletteKey] || PALETTES.living;
         var lerpFactor = prefersReducedMotion ? 1 : 0.055;
         for (var c = 0; c < 3; c++) {
@@ -1960,7 +3367,6 @@
         fctx.fillStyle = 'rgb(' + br + ',' + bg + ',' + bb + ')';
         fctx.fillRect(0, 0, W, H);
 
-        /* Screen-blend 5 living luminous color blobs */
         fctx.globalCompositeOperation = 'screen';
         for (var bIdx = 0; bIdx < ORBITS.length; bIdx++) {
           var o = ORBITS[bIdx];
@@ -1994,7 +3400,6 @@
           fctx.fillRect(0, 0, W, H);
         }
 
-        /* Drifting deep-obsidian pockets maintain rich depth & effortless text legibility */
         fctx.globalCompositeOperation = 'source-over';
         for (var sIdx = 0; sIdx < SHADOW_POCKETS.length; sIdx++) {
           var sp = SHADOW_POCKETS[sIdx];
@@ -2010,30 +3415,319 @@
         }
       }
 
-      function tickFluid(now) {
+      /* ======================================================================
+         2. UNIFIED LIVE LYRIS STATE ENGINE (SONGS, KARAOKE SWEEP, ALL 4 SURFACES)
+         ====================================================================== */
+      var DEMO_SONGS = [
+        {
+          title: 'Morning Light',
+          artist: 'Aurora & The Echoes',
+          artistShort: 'Aurora & The…',
+          durationSec: 217,
+          liked: true,
+          coverBg:
+            'radial-gradient(circle at 76% 32%, #f9b267 0%, #f9b267 30%, transparent 32%), ' +
+            'radial-gradient(circle at 24% 80%, #56b4c2 0%, #56b4c2 31%, transparent 33%), ' +
+            'linear-gradient(135deg, #5c3c92 0%, #c95896 56%, #ee785c 100%)',
+          islandBg:
+            'linear-gradient(180deg, #040406 0%, #050508 32%, rgba(8, 7, 12, 0.46) 54%, rgba(8, 7, 12, 0) 74%), ' +
+            'radial-gradient(120% 95% at 15% 100%, rgba(28, 114, 120, 0.70) 0%, transparent 64%), ' +
+            'radial-gradient(120% 95% at 88% 90%, rgba(168, 46, 78, 0.82) 0%, transparent 70%), ' +
+            'linear-gradient(135deg, #2b1d47 0%, #5b233f 52%, #6b2b24 100%)',
+          cardTint:
+            'radial-gradient(125% 100% at 10% 100%, rgba(26, 116, 124, 0.44) 0%, transparent 62%), ' +
+            'radial-gradient(120% 95% at 92% 18%, rgba(188, 74, 62, 0.42) 0%, transparent 64%), ' +
+            'linear-gradient(135deg, rgba(34, 24, 56, 0.86) 0%, rgba(72, 28, 48, 0.84) 55%, rgba(76, 32, 28, 0.86) 100%)',
+          lines: [
+            {
+              shortEn: 'Every line arrives right on time',
+              shortZh: '每一句都准时出现，恰如星光落入眼底',
+              fullEn: 'And every word I never said is finally singing back to me',
+              fullZh: '那些未曾说出口的心事，今夜终于化作歌声回响'
+            },
+            {
+              shortEn: 'Hold the quiet glow between the notes',
+              shortZh: '在晨光醒来之前，留住音符间的微光',
+              fullEn: 'Hold the quiet glow between the notes before morning wakes',
+              fullZh: '在晨光醒来之前，留住音符之间那抹温柔微光'
+            },
+            {
+              shortEn: 'Across two languages, one heartbeat',
+              shortZh: '跨越两种语言，同一段心跳准时应和',
+              fullEn: 'Across two languages, the same warm heartbeat keeps time',
+              fullZh: '跨越两种语言，同一段心跳仍在耳畔准时应和'
+            }
+          ]
+        },
+        {
+          title: 'First Light over Harbor',
+          artist: 'Velvet Coast',
+          artistShort: 'Velvet Coast',
+          durationSec: 204,
+          liked: true,
+          coverBg:
+            'radial-gradient(circle at 72% 28%, #7be8d8 0%, #7be8d8 26%, transparent 28%), ' +
+            'radial-gradient(circle at 26% 76%, #ff8b66 0%, #ff8b66 28%, transparent 30%), ' +
+            'linear-gradient(135deg, #134b6e 0%, #246eb9 54%, #189e94 100%)',
+          islandBg:
+            'linear-gradient(180deg, #040406 0%, #050609 32%, rgba(6, 10, 16, 0.46) 54%, rgba(6, 10, 16, 0) 74%), ' +
+            'radial-gradient(120% 95% at 16% 100%, rgba(22, 162, 152, 0.72) 0%, transparent 64%), ' +
+            'radial-gradient(120% 95% at 88% 90%, rgba(44, 102, 206, 0.80) 0%, transparent 70%), ' +
+            'linear-gradient(135deg, #112a46 0%, #184b68 52%, #1d5a58 100%)',
+          cardTint:
+            'radial-gradient(125% 100% at 12% 100%, rgba(24, 168, 158, 0.44) 0%, transparent 62%), ' +
+            'radial-gradient(120% 95% at 90% 18%, rgba(48, 108, 214, 0.42) 0%, transparent 64%), ' +
+            'linear-gradient(135deg, rgba(16, 36, 58, 0.86) 0%, rgba(22, 58, 82, 0.84) 56%, rgba(20, 68, 72, 0.86) 100%)',
+          lines: [
+            {
+              shortEn: 'Silver tide breathing beneath the pier',
+              shortZh: '银色潮汐在木栈桥下安静呼吸',
+              fullEn: 'Silver tide breathing beneath the pier as harbor lanterns fade',
+              fullZh: '港湾灯火渐次隐去，银色潮汐在栈桥下安静呼吸'
+            },
+            {
+              shortEn: 'Paper sails drifting into open blue',
+              shortZh: '纸帆顺着晨风，驶向无垠蔚蓝',
+              fullEn: 'We set our paper sails drifting into the wide open blue',
+              fullZh: '我们折起白色的纸帆，顺着海风驶向无垠蔚蓝'
+            }
+          ]
+        },
+        {
+          title: 'Midnight Vinyl',
+          artist: 'The Midnight Wave',
+          artistShort: 'Midnight Wave',
+          durationSec: 236,
+          liked: true,
+          coverBg:
+            'radial-gradient(circle at 50% 50%, #191314 0%, #191314 17%, #f0a44c 18%, #f0a44c 30%, transparent 32%), ' +
+            'linear-gradient(135deg, #8c2638 0%, #c85636 52%, #dfa043 100%)',
+          islandBg:
+            'linear-gradient(180deg, #040405 0%, #070506 32%, rgba(12, 8, 8, 0.46) 54%, rgba(12, 8, 8, 0) 74%), ' +
+            'radial-gradient(120% 95% at 18% 100%, rgba(217, 124, 36, 0.68) 0%, transparent 64%), ' +
+            'radial-gradient(120% 95% at 86% 90%, rgba(146, 36, 56, 0.82) 0%, transparent 70%), ' +
+            'linear-gradient(135deg, #3b1822 0%, #61242b 52%, #6e391e 100%)',
+          cardTint:
+            'radial-gradient(125% 100% at 12% 100%, rgba(217, 124, 36, 0.40) 0%, transparent 62%), ' +
+            'radial-gradient(120% 95% at 90% 18%, rgba(154, 42, 62, 0.45) 0%, transparent 64%), ' +
+            'linear-gradient(135deg, rgba(48, 20, 28, 0.86) 0%, rgba(78, 30, 36, 0.85) 56%, rgba(84, 46, 26, 0.86) 100%)',
+          lines: [
+            {
+              shortEn: 'City lights dissolve into midnight vinyl',
+              shortZh: '满城霓虹溶进午夜黑胶的细密纹路',
+              fullEn: 'City lights dissolve into midnight vinyl, spinning slow and warm',
+              fullZh: '满城霓虹溶进午夜黑胶的细密纹路，缓慢而温热地旋转'
+            },
+            {
+              shortEn: 'Soft rain tapping on the studio glass',
+              shortZh: '细雨轻叩窗沿，像旧磁带温柔的底噪',
+              fullEn: 'Soft rain tapping on the studio glass like gentle tape hiss',
+              fullZh: '细雨轻叩录音室窗沿，像旧磁带里温柔的底噪'
+            }
+          ]
+        }
+      ];
+
+      var state = {
+        songIdx: 0,
+        lineIdx: 0,
+        playing: true,
+        liked: true,
+        volume: 76,
+        lineProgress: 0.62,
+        customMain: '',
+        customSub: '',
+        menubarBilingual: true
+      };
+
+      var island = document.getElementById('live-island');
+      var dlShell = document.getElementById('floating-desktop-lyrics');
+      var dlSurface = document.getElementById('dl-bar-surface');
+      var cardShell = document.getElementById('floating-mini-card');
+      var mbPill = document.getElementById('menubar-live-lyrics');
+
+      var dockBtnIsland = document.getElementById('dock-btn-island');
+      var dockBtnLyrics = document.getElementById('dock-btn-lyrics');
+      var dockBtnCard = document.getElementById('dock-btn-card');
+      var dockBtnMenubar = document.getElementById('dock-btn-menubar');
+
+      function fmtSec(s) {
+        var m = Math.floor(s / 60);
+        var r = Math.floor(s % 60);
+        return m + ':' + (r < 10 ? '0' : '') + r;
+      }
+
+      function renderQueues() {
+        document.querySelectorAll('.js-queue-container').forEach(function (box) {
+          box.innerHTML = '';
+          DEMO_SONGS.forEach(function (song, idx) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'exp-queue-row' + (idx === state.songIdx ? ' is-current' : '');
+            var dur = fmtSec(song.durationSec);
+            var titleDiv = document.createElement('div');
+            titleDiv.style.minWidth = '0';
+            titleDiv.style.overflow = 'hidden';
+            titleDiv.style.textOverflow = 'ellipsis';
+            titleDiv.style.whiteSpace = 'nowrap';
+            titleDiv.innerHTML = (idx === state.songIdx ? '▶ ' : '') + song.title + ' <span class="artist">· ' + song.artist + '</span>';
+
+            var metaDiv = document.createElement('div');
+            metaDiv.className = 'exp-queue-meta';
+            metaDiv.innerHTML = '<span class="q-heart">' + (song.liked ? '♥' : '') + '</span><span>' + dur + '</span>';
+
+            btn.appendChild(titleDiv);
+            btn.appendChild(metaDiv);
+            btn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              selectSong(idx);
+            });
+            box.appendChild(btn);
+          });
+        });
+      }
+
+      function syncAllSurfaces() {
+        var song = DEMO_SONGS[state.songIdx];
+        var line = song.lines[state.lineIdx % song.lines.length];
+
+        html.style.setProperty('--song-cover-bg', song.coverBg);
+        html.style.setProperty('--song-island-bg', song.islandBg);
+        html.style.setProperty('--song-card-tint', song.cardTint);
+
+        var activeFullEn = state.customMain.trim() ? state.customMain : line.fullEn;
+        var activeFullZh = state.customSub.trim() ? state.customSub : line.fullZh;
+        var activeShortEn = state.customMain.trim() ? state.customMain : line.shortEn;
+        var activeShortZh = state.customSub.trim() ? state.customSub : line.shortZh;
+
+        document.querySelectorAll('.js-song-title').forEach(function (el) { el.textContent = song.title; });
+        document.querySelectorAll('.js-song-artist').forEach(function (el) { el.textContent = song.artist; });
+        document.querySelectorAll('.js-song-artist-short').forEach(function (el) { el.textContent = song.artistShort; });
+        document.querySelectorAll('.js-song-meta').forEach(function (el) { el.textContent = song.title + ' · ' + song.artist; });
+        document.getElementById('dl-track-meta').textContent = song.title + ' · ' + song.artist;
+
+        document.querySelectorAll('.js-live-main').forEach(function (el) { el.textContent = activeFullEn; });
+        document.querySelectorAll('.js-live-sub').forEach(function (el) { el.textContent = activeFullZh; });
+        document.querySelectorAll('.js-live-compact-main').forEach(function (el) { el.textContent = activeShortEn; });
+        document.querySelectorAll('.js-live-compact-sub').forEach(function (el) { el.textContent = activeShortZh; });
+
+        /* Menu bar live lyrics */
+        var mbBox = document.getElementById('mb-lyric-content');
+        if (state.menubarBilingual) {
+          mbBox.innerHTML = '';
+          var sOrig = document.createElement('span');
+          sOrig.className = 'mb-orig';
+          sOrig.textContent = activeShortEn;
+          var sSep = document.createElement('span');
+          sSep.className = 'mb-sep';
+          sSep.textContent = '·';
+          var sSub = document.createElement('span');
+          sSub.className = 'mb-sub';
+          sSub.textContent = activeShortZh;
+          mbBox.appendChild(sOrig);
+          mbBox.appendChild(sSep);
+          mbBox.appendChild(sSub);
+        } else {
+          mbBox.textContent = activeShortZh;
+        }
+        document.getElementById('mb-mode-zh').textContent = state.menubarBilingual ? '双语' : '仅译文';
+        document.getElementById('mb-mode-en').textContent = state.menubarBilingual ? 'Bi' : 'Trans';
+
+        /* Like & Play states */
+        island.setAttribute('data-liked', state.liked ? 'true' : 'false');
+        island.setAttribute('data-playing', state.playing ? 'true' : 'false');
+        document.querySelectorAll('.js-like-toggle').forEach(function (btn) {
+          btn.classList.toggle('is-liked', state.liked);
+        });
+        document.querySelectorAll('.js-play-toggle').forEach(function (btn) {
+          btn.textContent = state.playing ? '⏸' : '▶';
+        });
+        document.querySelectorAll('.js-vol-slider').forEach(function (sl) {
+          if (document.activeElement !== sl) sl.value = String(state.volume);
+        });
+
+        syncProgressVisuals();
+        renderQueues();
+      }
+
+      function syncProgressVisuals() {
+        var song = DEMO_SONGS[state.songIdx];
+        var clipRight = Math.max(0, Math.min(100, (1 - state.lineProgress) * 100));
+        html.style.setProperty('--k-clip-right', clipRight.toFixed(1) + '%');
+
+        var totalLines = song.lines.length;
+        var songFrac = ((state.lineIdx % totalLines) + state.lineProgress) / totalLines;
+        var curSec = Math.round(songFrac * 48) + 5;
+        var remSec = Math.max(0, song.durationSec - curSec);
+        var pct = Math.min(96, Math.max(8, (curSec / song.durationSec) * 100));
+
+        document.querySelectorAll('.js-prog-fill').forEach(function (el) {
+          el.style.width = pct.toFixed(1) + '%';
+        });
+        document.querySelectorAll('.js-time-cur').forEach(function (el) {
+          el.textContent = fmtSec(curSec);
+        });
+        document.querySelectorAll('.js-time-rem').forEach(function (el) {
+          el.textContent = '-' + fmtSec(remSec);
+        });
+      }
+
+      function selectSong(idx) {
+        state.songIdx = (idx + DEMO_SONGS.length) % DEMO_SONGS.length;
+        state.lineIdx = 0;
+        state.liked = DEMO_SONGS[state.songIdx].liked;
+        state.lineProgress = 0.24;
+        if (!state.customMain && !state.customSub) {
+          syncEditorPlaceholders();
+        }
+        syncAllSurfaces();
+      }
+
+      /* Main RAF loop driving both fluid canvas and gentle karaoke sweep */
+      var lastTickTs = startTs;
+      function tickMain(now) {
+        var dt = Math.min(0.1, Math.max(0, (now - lastTickTs) * 0.001));
+        lastTickTs = now;
+
         drawFluidFrame(now);
+
+        if (state.playing && !prefersReducedMotion) {
+          state.lineProgress += dt * 0.175; /* ~5.7s per lyric sweep */
+          if (state.lineProgress >= 1.06) {
+            state.lineProgress = 0.08;
+            if (!state.customMain.trim() && !state.customSub.trim()) {
+              var song = DEMO_SONGS[state.songIdx];
+              state.lineIdx = (state.lineIdx + 1) % song.lines.length;
+              syncAllSurfaces();
+            }
+          } else {
+            syncProgressVisuals();
+          }
+        }
+
         if (!prefersReducedMotion && !document.hidden) {
-          rafId = requestAnimationFrame(tickFluid);
+          rafId = requestAnimationFrame(tickMain);
         } else {
           rafId = 0;
         }
       }
 
-      function startFluidLoop() {
+      function startMainLoop() {
         if (prefersReducedMotion) {
           if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
           drawFluidFrame(performance.now());
           return;
         }
         if (!rafId && !document.hidden) {
-          rafId = requestAnimationFrame(tickFluid);
+          lastTickTs = performance.now();
+          rafId = requestAnimationFrame(tickMain);
         }
       }
 
       if (reducedMotionQuery.addEventListener) {
         reducedMotionQuery.addEventListener('change', function (e) {
           prefersReducedMotion = e.matches;
-          startFluidLoop();
+          startMainLoop();
         });
       }
 
@@ -2042,11 +3736,11 @@
           cancelAnimationFrame(rafId);
           rafId = 0;
         } else if (!document.hidden) {
-          startFluidLoop();
+          startMainLoop();
         }
       });
 
-      /* Palette Pill Switcher (流光溶彩 / 极光深海 / 暖珀黑胶) */
+      /* Palette Pill Switcher */
       function normalizeSkin(skin) {
         if (skin === 'aurora' || skin === 'notch') return 'aurora';
         if (skin === 'vinyl' || skin === 'hud') return 'vinyl';
@@ -2089,48 +3783,18 @@
         applySkin(initKey);
       }
 
-      drawFluidFrame(startTs);
-      startFluidLoop();
-
       /* ======================================================================
-         2. LIVE INTERACTIVE FLUSH-TOP DYNAMIC ISLAND
+         3. DYNAMIC ISLAND & SHARED TRANSPORT CONTROLS
          ====================================================================== */
-      var island = document.getElementById('live-island');
       var expandPill = document.getElementById('island-toggle-pill');
       var expandZh = document.getElementById('expand-pill-zh');
       var expandEn = document.getElementById('expand-pill-en');
       var pinnedExpanded = false;
       var hoverLockUntil = 0;
 
-      var sampleLyrics = [
-        {
-          compactEn: 'Every line arrives right on time',
-          compactZh: '每一句都准时出现，恰如星光落入眼底',
-          expEn: 'And every word I never said is finally singing back to me',
-          expZh: '那些未曾说出口的心事，今夜终于化作歌声回响'
-        },
-        {
-          compactEn: 'City lights dissolve into midnight vinyl',
-          compactZh: '满城霓虹溶进午夜黑胶的细密纹路',
-          expEn: 'Hold the quiet glow between the notes before morning wakes',
-          expZh: '在晨光醒来之前，留住音符之间那抹微光'
-        },
-        {
-          compactEn: 'Soft rain tapping on the studio glass',
-          compactZh: '细雨轻叩窗沿，像旧磁带温柔的底噪',
-          expEn: 'Across two languages, the same heartbeat keeps time',
-          expZh: '跨越两种语言，同一段心跳仍在准时应和'
-        }
-      ];
-      var currentLineIdx = 0;
-
-      function currentLang() {
-        return body.getAttribute('data-lang') === 'en' ? 'en' : 'zh';
-      }
-
       function syncIslandExpandLabels() {
         var open = island.classList.contains('is-expanded');
-        expandZh.textContent = open ? '收起' : '展开';
+        expandZh.textContent = open ? '收起灵动岛' : '展开控播';
         expandEn.textContent = open ? 'Collapse' : 'Expand';
       }
 
@@ -2153,12 +3817,14 @@
       });
 
       island.addEventListener('click', function (e) {
-        if (e.target.closest('button')) return;
+        if (e.target.closest('button') || e.target.closest('input')) return;
         pinnedExpanded = !island.classList.contains('is-expanded');
         setIslandExpanded(pinnedExpanded);
       });
 
       expandPill.addEventListener('click', function () {
+        island.classList.remove('is-hidden');
+        dockBtnIsland.classList.add('is-active');
         pinnedExpanded = !island.classList.contains('is-expanded');
         setIslandExpanded(pinnedExpanded);
       });
@@ -2170,57 +3836,576 @@
         setIslandExpanded(false);
       });
 
-      document.querySelectorAll('.js-island-like').forEach(function (btn) {
-        btn.addEventListener('click', function (e) {
-          e.stopPropagation();
-          var liked = island.getAttribute('data-liked') === 'true';
-          island.setAttribute('data-liked', liked ? 'false' : 'true');
-        });
+      document.getElementById('island-seek-track').addEventListener('click', function (e) {
+        e.stopPropagation();
+        var rect = e.currentTarget.getBoundingClientRect();
+        var frac = Math.max(0.05, Math.min(0.98, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        state.lineProgress = frac;
+        syncProgressVisuals();
       });
 
       document.querySelectorAll('.heart-mode-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-heart-pick') || 'beside';
+          island.classList.remove('is-hidden');
+          dockBtnIsland.classList.add('is-active');
           island.setAttribute('data-heart-mode', mode);
-          island.setAttribute('data-liked', 'true');
+          state.liked = true;
           pinnedExpanded = false;
           hoverLockUntil = Date.now() + 700;
           setIslandExpanded(false);
           document.querySelectorAll('.heart-mode-btn').forEach(function (b) {
             b.classList.toggle('active', b === btn);
           });
+          syncAllSurfaces();
         });
       });
 
-      function renderSampleLyric() {
-        var item = sampleLyrics[currentLineIdx];
-        document.getElementById('island-compact-en').textContent = item.compactEn;
-        document.getElementById('island-compact-zh').textContent = item.compactZh;
-        document.getElementById('island-exp-en').textContent = item.expEn;
-        document.getElementById('island-exp-zh').textContent = item.expZh;
-      }
-
-      document.getElementById('island-play-toggle').addEventListener('click', function (e) {
-        e.stopPropagation();
-        var playing = island.getAttribute('data-playing') !== 'false';
-        island.setAttribute('data-playing', playing ? 'false' : 'true');
-        e.currentTarget.textContent = playing ? '▶' : '⏸';
+      /* Shared transport buttons across ALL 4 surfaces */
+      document.querySelectorAll('.js-like-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.liked = !state.liked;
+          DEMO_SONGS[state.songIdx].liked = state.liked;
+          syncAllSurfaces();
+        });
       });
 
-      document.getElementById('island-prev-line').addEventListener('click', function (e) {
-        e.stopPropagation();
-        currentLineIdx = (currentLineIdx - 1 + sampleLyrics.length) % sampleLyrics.length;
-        renderSampleLyric();
+      document.querySelectorAll('.js-play-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.playing = !state.playing;
+          syncAllSurfaces();
+        });
       });
 
-      document.getElementById('island-next-line').addEventListener('click', function (e) {
-        e.stopPropagation();
-        currentLineIdx = (currentLineIdx + 1) % sampleLyrics.length;
-        renderSampleLyric();
+      document.querySelectorAll('.js-prev-line').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var song = DEMO_SONGS[state.songIdx];
+          state.lineIdx = (state.lineIdx - 1 + song.lines.length) % song.lines.length;
+          state.lineProgress = 0.32;
+          syncAllSurfaces();
+        });
+      });
+
+      document.querySelectorAll('.js-next-line').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var song = DEMO_SONGS[state.songIdx];
+          state.lineIdx = (state.lineIdx + 1) % song.lines.length;
+          state.lineProgress = 0.32;
+          syncAllSurfaces();
+        });
+      });
+
+      document.querySelectorAll('.js-vol-slider').forEach(function (sl) {
+        sl.addEventListener('input', function (e) {
+          e.stopPropagation();
+          state.volume = Number(e.target.value);
+          document.querySelectorAll('.js-vol-slider').forEach(function (other) {
+            if (other !== e.target) other.value = String(state.volume);
+          });
+        });
+        sl.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
       });
 
       /* ======================================================================
-         3. MACOS HUD STAGE & @2X RETINA LIGHTBOX
+         4. MAGNETIC SNAP ENGINE + DRAGGABLE/EDITABLE LYRICS + 4-FORM MINI CARD
+         ====================================================================== */
+      var guideV = document.getElementById('snap-guide-v');
+      var guideH = document.getElementById('snap-guide-h');
+      var guideHideTimer = 0;
+      var topZCounter = 112;
+
+      var dlPos = { x: 0, y: 154, placed: false };
+      var mcPos = { x: 0, y: 148, w: 382, h: 192, placed: false };
+
+      function bringToFront(el) {
+        topZCounter += 1;
+        el.style.zIndex = String(Math.min(124, topZCounter));
+      }
+
+      function showSnapGuides(vx, hy, autoHide) {
+        clearTimeout(guideHideTimer);
+        if (vx !== null) {
+          guideV.style.left = Math.round(vx) + 'px';
+          guideV.classList.add('is-visible');
+        } else {
+          guideV.classList.remove('is-visible');
+        }
+        if (hy !== null) {
+          guideH.style.top = Math.round(hy) + 'px';
+          guideH.classList.add('is-visible');
+        } else {
+          guideH.classList.remove('is-visible');
+        }
+        if (autoHide) {
+          guideHideTimer = setTimeout(function () {
+            guideV.classList.remove('is-visible');
+            guideH.classList.remove('is-visible');
+          }, 260);
+        }
+      }
+
+      function computeMagneticSnap(x, y, w, h) {
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var margin = 16;
+        var topSafe = 54;
+        var thresh = 18;
+        var snapX = x;
+        var snapY = y;
+        var guideX = null;
+        var guideY = null;
+
+        var centerTargetX = (vw - w) / 2;
+        if (Math.abs(x - centerTargetX) <= thresh) {
+          snapX = centerTargetX;
+          guideX = vw / 2;
+        } else if (Math.abs(x - margin) <= thresh) {
+          snapX = margin;
+          guideX = margin;
+        } else if (Math.abs((x + w) - (vw - margin)) <= thresh) {
+          snapX = vw - margin - w;
+          guideX = vw - margin;
+        }
+
+        if (Math.abs(y - topSafe) <= thresh) {
+          snapY = topSafe;
+          guideY = topSafe;
+        } else if (Math.abs((y + h) - (vh - margin)) <= thresh) {
+          snapY = vh - margin - h;
+          guideY = vh - margin;
+        }
+
+        snapX = Math.max(8, Math.min(Math.max(8, vw - w - 8), snapX));
+        snapY = Math.max(46, Math.min(Math.max(46, vh - h - 8), snapY));
+
+        return { x: snapX, y: snapY, gx: guideX, gy: guideY };
+      }
+
+      function applyDlPosition() {
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var w = dlShell.offsetWidth || Math.min(736, vw - 28);
+        var barH = dlSurface.offsetHeight || 92;
+        dlPos.x = Math.max(8, Math.min(Math.max(8, vw - w - 8), dlPos.x));
+        dlPos.y = Math.max(46, Math.min(Math.max(46, vh - barH - 12), dlPos.y));
+        dlShell.style.transform = 'translate3d(' + Math.round(dlPos.x) + 'px,' + Math.round(dlPos.y) + 'px,0)';
+        dlShell.classList.toggle('flip-above', dlPos.y > vh - 360);
+      }
+
+      function applyCardGeometry() {
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        mcPos.w = Math.max(288, Math.min(Math.min(480, vw - 20), mcPos.w));
+        mcPos.h = Math.max(58, Math.min(Math.min(468, vh - 64), mcPos.h));
+        mcPos.x = Math.max(8, Math.min(Math.max(8, vw - mcPos.w - 8), mcPos.x));
+        mcPos.y = Math.max(46, Math.min(Math.max(46, vh - mcPos.h - 8), mcPos.y));
+
+        cardShell.style.width = Math.round(mcPos.w) + 'px';
+        cardShell.style.height = Math.round(mcPos.h) + 'px';
+        cardShell.style.transform = 'translate3d(' + Math.round(mcPos.x) + 'px,' + Math.round(mcPos.y) + 'px,0)';
+
+        var form = 'stacked';
+        if (mcPos.h < 76) form = 'strip';
+        else if (mcPos.h <= 135) form = 'compact';
+        else if (mcPos.h <= 235) form = 'stacked';
+        else form = 'cover';
+
+        cardShell.setAttribute('data-card-form', form);
+        document.querySelectorAll('.mc-form-pill').forEach(function (p) {
+          p.classList.toggle('active', p.getAttribute('data-mc-form') === form);
+        });
+      }
+
+      /* Non-overlapping smart initial placement when toggling Desktop Lyrics & Mini Card */
+      function toggleDesktopLyrics(forceOpen) {
+        var willOpen = typeof forceOpen === 'boolean' ? forceOpen : !dlShell.classList.contains('is-open');
+        dlShell.classList.toggle('is-open', willOpen);
+        dockBtnLyrics.classList.toggle('is-active', willOpen);
+        if (willOpen) {
+          bringToFront(dlShell);
+          var vw = window.innerWidth;
+          var w = dlShell.offsetWidth || Math.min(736, vw - 28);
+          if (!dlPos.placed) {
+            if (cardShell.classList.contains('is-open') && vw >= 1180) {
+              dlPos.x = Math.max(28, Math.min(mcPos.x - w - 28, (vw - w) / 2));
+              dlPos.y = 152;
+            } else {
+              dlPos.x = (vw - w) / 2;
+              dlPos.y = 152;
+            }
+            dlPos.placed = true;
+          }
+          applyDlPosition();
+        }
+      }
+
+      function toggleMiniCard(forceOpen) {
+        var willOpen = typeof forceOpen === 'boolean' ? forceOpen : !cardShell.classList.contains('is-open');
+        cardShell.classList.toggle('is-open', willOpen);
+        dockBtnCard.classList.toggle('is-active', willOpen);
+        if (willOpen) {
+          bringToFront(cardShell);
+          var vw = window.innerWidth;
+          if (!mcPos.placed) {
+            mcPos.x = Math.max(20, vw - mcPos.w - 36);
+            mcPos.y = dlShell.classList.contains('is-open') && vw < 1200 ? 296 : 148;
+            if (dlShell.classList.contains('is-open') && vw >= 1200) {
+              var dlW = dlShell.offsetWidth || 736;
+              if (dlPos.x + dlW > mcPos.x - 20) {
+                dlPos.x = Math.max(28, mcPos.x - dlW - 28);
+                applyDlPosition();
+              }
+            }
+            mcPos.placed = true;
+          }
+          applyCardGeometry();
+        }
+      }
+
+      function toggleMenubarLyrics(forceOpen) {
+        var willOpen = typeof forceOpen === 'boolean' ? forceOpen : !mbPill.classList.contains('is-open');
+        mbPill.classList.toggle('is-open', willOpen);
+        dockBtnMenubar.classList.toggle('is-active', willOpen);
+      }
+
+      /* Wire Top Live Surface Dock Pills */
+      dockBtnIsland.addEventListener('click', function () {
+        var hidden = island.classList.contains('is-hidden');
+        if (hidden) {
+          island.classList.remove('is-hidden');
+          dockBtnIsland.classList.add('is-active');
+        } else {
+          pinnedExpanded = !island.classList.contains('is-expanded');
+          setIslandExpanded(pinnedExpanded);
+          dockBtnIsland.classList.add('is-active');
+        }
+      });
+
+      dockBtnLyrics.addEventListener('click', function () { toggleDesktopLyrics(); });
+      dockBtnCard.addEventListener('click', function () { toggleMiniCard(); });
+      dockBtnMenubar.addEventListener('click', function () { toggleMenubarLyrics(); });
+
+      document.getElementById('dl-close-btn').addEventListener('click', function (e) {
+        e.stopPropagation();
+        dlShell.classList.remove('editor-open');
+        document.getElementById('dl-edit-toggle').classList.remove('is-active');
+        toggleDesktopLyrics(false);
+      });
+
+      document.getElementById('mc-close-btn').addEventListener('click', function (e) {
+        e.stopPropagation();
+        document.getElementById('mc-glass-popover').classList.remove('is-open');
+        toggleMiniCard(false);
+      });
+
+      document.getElementById('mb-mode-toggle').addEventListener('click', function (e) {
+        e.stopPropagation();
+        state.menubarBilingual = !state.menubarBilingual;
+        syncAllSurfaces();
+      });
+
+      /* Free 60fps Dragging on Desktop Lyrics Bar */
+      dlSurface.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.dl-hover-capsule')) return;
+        bringToFront(dlShell);
+        dlShell.classList.add('has-interacted');
+        var startX = e.clientX;
+        var startY = e.clientY;
+        var origX = dlPos.x;
+        var origY = dlPos.y;
+        var w = dlShell.offsetWidth;
+        var h = dlSurface.offsetHeight;
+
+        dlSurface.setPointerCapture(e.pointerId);
+
+        function onMove(ev) {
+          var rawX = origX + (ev.clientX - startX);
+          var rawY = origY + (ev.clientY - startY);
+          var snap = computeMagneticSnap(rawX, rawY, w, h);
+          dlPos.x = rawX;
+          dlPos.y = rawY;
+          applyDlPosition();
+          showSnapGuides(snap.gx, snap.gy, false);
+        }
+
+        function onUp(ev) {
+          dlSurface.removeEventListener('pointermove', onMove);
+          dlSurface.removeEventListener('pointerup', onUp);
+          dlSurface.removeEventListener('pointercancel', onUp);
+          var rawX = origX + (ev.clientX - startX);
+          var rawY = origY + (ev.clientY - startY);
+          var snap = computeMagneticSnap(rawX, rawY, w, h);
+          dlPos.x = snap.x;
+          dlPos.y = snap.y;
+          applyDlPosition();
+          showSnapGuides(snap.gx, snap.gy, true);
+        }
+
+        dlSurface.addEventListener('pointermove', onMove);
+        dlSurface.addEventListener('pointerup', onUp);
+        dlSurface.addEventListener('pointercancel', onUp);
+      });
+
+      /* Desktop Lyrics Live Editor Controls (Material, Translucency, Size, Bilingual, Custom Text) */
+      var dlEditBtn = document.getElementById('dl-edit-toggle');
+      var dlDensitySlider = document.getElementById('dl-density-slider');
+      var dlSizeSlider = document.getElementById('dl-size-slider');
+      var dlInputMain = document.getElementById('dl-input-main');
+      var dlInputSub = document.getElementById('dl-input-sub');
+      var activeDlMaterial = 'liquid';
+      var activeDlDensity = 62;
+
+      function updateDlGlassStyles() {
+        var t = activeDlDensity / 100;
+        var blurPx = Math.round(6 + t * 36);
+        var satPct = Math.round(120 + t * 75);
+        dlSurface.setAttribute('data-material', activeDlMaterial);
+        dlSurface.style.setProperty('--dl-blur', blurPx + 'px');
+        dlSurface.style.setProperty('--dl-sat', satPct + '%');
+
+        if (activeDlMaterial === 'frosted') {
+          var fa = (0.52 + t * 0.40).toFixed(3);
+          dlSurface.style.setProperty('--dl-bg', 'rgba(244, 243, 248, ' + fa + ')');
+          dlSurface.style.setProperty('--dl-border', 'rgba(255, 255, 255, ' + (0.45 + t * 0.45).toFixed(2) + ')');
+          dlSurface.style.setProperty('--dl-rim', 'rgba(255, 255, 255, 0.85)');
+        } else if (activeDlMaterial === 'dark') {
+          var da = (0.42 + t * 0.50).toFixed(3);
+          dlSurface.style.setProperty('--dl-bg', 'rgba(14, 12, 20, ' + da + ')');
+          dlSurface.style.setProperty('--dl-border', 'rgba(255, 174, 148, ' + (0.16 + t * 0.22).toFixed(2) + ')');
+          dlSurface.style.setProperty('--dl-rim', 'rgba(255, 255, 255, 0.22)');
+        } else {
+          var la = (0.06 + t * 0.24).toFixed(3);
+          dlSurface.style.setProperty('--dl-bg', 'rgba(255, 255, 255, ' + la + ')');
+          dlSurface.style.setProperty('--dl-border', 'rgba(255, 255, 255, ' + (0.18 + t * 0.30).toFixed(2) + ')');
+          dlSurface.style.setProperty('--dl-rim', 'rgba(255, 255, 255, ' + (0.26 + t * 0.36).toFixed(2) + ')');
+        }
+        document.getElementById('dl-density-val').textContent = activeDlDensity + '%';
+      }
+
+      function syncEditorPlaceholders() {
+        var song = DEMO_SONGS[state.songIdx];
+        var line = song.lines[state.lineIdx % song.lines.length];
+        if (!state.customMain) dlInputMain.placeholder = line.fullEn;
+        if (!state.customSub) dlInputSub.placeholder = line.fullZh;
+      }
+
+      dlEditBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        bringToFront(dlShell);
+        dlShell.classList.add('has-interacted');
+        var open = dlShell.classList.toggle('editor-open');
+        dlEditBtn.classList.toggle('is-active', open);
+        syncEditorPlaceholders();
+        applyDlPosition();
+      });
+
+      document.querySelectorAll('[data-dl-mat]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          activeDlMaterial = btn.getAttribute('data-dl-mat') || 'liquid';
+          document.querySelectorAll('[data-dl-mat]').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+          updateDlGlassStyles();
+        });
+      });
+
+      dlDensitySlider.addEventListener('input', function () {
+        activeDlDensity = Number(dlDensitySlider.value);
+        updateDlGlassStyles();
+      });
+
+      dlSizeSlider.addEventListener('input', function () {
+        var px = Number(dlSizeSlider.value);
+        dlSurface.style.setProperty('--dl-font-size', px + 'px');
+        dlSurface.style.setProperty('--dl-sub-size', Math.round(px * 0.58) + 'px');
+        document.getElementById('dl-size-val').textContent = px + 'px';
+      });
+
+      document.querySelectorAll('[data-dl-bi]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var bi = btn.getAttribute('data-dl-bi') === 'true';
+          dlSurface.setAttribute('data-bilingual', bi ? 'true' : 'false');
+          document.querySelectorAll('[data-dl-bi]').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+        });
+      });
+
+      dlInputMain.addEventListener('input', function () {
+        state.customMain = dlInputMain.value;
+        state.lineProgress = 0.22;
+        syncAllSurfaces();
+      });
+
+      dlInputSub.addEventListener('input', function () {
+        state.customSub = dlInputSub.value;
+        syncAllSurfaces();
+      });
+
+      document.getElementById('dl-custom-reset').addEventListener('click', function () {
+        state.customMain = '';
+        state.customSub = '';
+        dlInputMain.value = '';
+        dlInputSub.value = '';
+        syncEditorPlaceholders();
+        syncAllSurfaces();
+      });
+
+      updateDlGlassStyles();
+
+      /* Mini Card Dragging + 8-Way Real Edge/Corner Resizing + 1-Click Morphs */
+      var mcSurface = document.getElementById('mc-surface');
+
+      mcSurface.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        if (
+          e.target.closest('button') ||
+          e.target.closest('input') ||
+          e.target.closest('.mc-resize-edge') ||
+          e.target.closest('.mc-quick-toolbar') ||
+          e.target.closest('.mc-glass-popover')
+        ) return;
+
+        bringToFront(cardShell);
+        var startX = e.clientX;
+        var startY = e.clientY;
+        var origX = mcPos.x;
+        var origY = mcPos.y;
+
+        mcSurface.setPointerCapture(e.pointerId);
+
+        function onMove(ev) {
+          var rawX = origX + (ev.clientX - startX);
+          var rawY = origY + (ev.clientY - startY);
+          var snap = computeMagneticSnap(rawX, rawY, mcPos.w, mcPos.h);
+          mcPos.x = rawX;
+          mcPos.y = rawY;
+          applyCardGeometry();
+          showSnapGuides(snap.gx, snap.gy, false);
+        }
+
+        function onUp(ev) {
+          mcSurface.removeEventListener('pointermove', onMove);
+          mcSurface.removeEventListener('pointerup', onUp);
+          mcSurface.removeEventListener('pointercancel', onUp);
+          var rawX = origX + (ev.clientX - startX);
+          var rawY = origY + (ev.clientY - startY);
+          var snap = computeMagneticSnap(rawX, rawY, mcPos.w, mcPos.h);
+          mcPos.x = snap.x;
+          mcPos.y = snap.y;
+          applyCardGeometry();
+          showSnapGuides(snap.gx, snap.gy, true);
+        }
+
+        mcSurface.addEventListener('pointermove', onMove);
+        mcSurface.addEventListener('pointerup', onUp);
+        mcSurface.addEventListener('pointercancel', onUp);
+      });
+
+      document.querySelectorAll('.mc-resize-edge').forEach(function (handle) {
+        handle.addEventListener('pointerenter', function () {
+          cardShell.classList.add('is-edge-hot');
+        });
+        handle.addEventListener('pointerleave', function () {
+          cardShell.classList.remove('is-edge-hot');
+        });
+
+        handle.addEventListener('pointerdown', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          bringToFront(cardShell);
+          cardShell.classList.add('is-resizing');
+          var dir = handle.getAttribute('data-rz') || 'se';
+          var startX = e.clientX;
+          var startY = e.clientY;
+          var orig = { x: mcPos.x, y: mcPos.y, w: mcPos.w, h: mcPos.h };
+
+          try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+
+          function onResizeMove(ev) {
+            var dx = ev.clientX - startX;
+            var dy = ev.clientY - startY;
+            var nx = orig.x, ny = orig.y, nw = orig.w, nh = orig.h;
+
+            if (dir.indexOf('e') !== -1) nw = Math.max(288, Math.min(480, orig.w + dx));
+            if (dir.indexOf('s') !== -1) nh = Math.max(58, Math.min(468, orig.h + dy));
+            if (dir.indexOf('w') !== -1) {
+              nw = Math.max(288, Math.min(480, orig.w - dx));
+              nx = orig.x + (orig.w - nw);
+            }
+            if (dir.indexOf('n') !== -1) {
+              nh = Math.max(58, Math.min(468, orig.h - dy));
+              ny = orig.y + (orig.h - nh);
+            }
+
+            mcPos.x = nx;
+            mcPos.y = ny;
+            mcPos.w = nw;
+            mcPos.h = nh;
+            applyCardGeometry();
+          }
+
+          function onResizeUp() {
+            window.removeEventListener('pointermove', onResizeMove);
+            window.removeEventListener('pointerup', onResizeUp);
+            window.removeEventListener('pointercancel', onResizeUp);
+            cardShell.classList.remove('is-resizing');
+          }
+
+          window.addEventListener('pointermove', onResizeMove);
+          window.addEventListener('pointerup', onResizeUp);
+          window.addEventListener('pointercancel', onResizeUp);
+        });
+      });
+
+      var FORM_PRESETS = {
+        strip:   { w: 356, h: 64 },
+        compact: { w: 372, h: 116 },
+        stacked: { w: 384, h: 192 },
+        cover:   { w: 380, h: 404 }
+      };
+
+      document.querySelectorAll('.mc-form-pill').forEach(function (pill) {
+        pill.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var targetForm = pill.getAttribute('data-mc-form') || 'stacked';
+          var preset = FORM_PRESETS[targetForm] || FORM_PRESETS.stacked;
+          mcPos.w = preset.w;
+          mcPos.h = preset.h;
+          applyCardGeometry();
+        });
+      });
+
+      var mcGlassBtn = document.getElementById('mc-glass-btn');
+      var mcGlassPop = document.getElementById('mc-glass-popover');
+      var mcDensitySlider = document.getElementById('mc-density-slider');
+
+      mcGlassBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        mcGlassPop.classList.toggle('is-open');
+      });
+
+      mcDensitySlider.addEventListener('input', function (e) {
+        e.stopPropagation();
+        var val = Number(mcDensitySlider.value);
+        var t = val / 100;
+        cardShell.style.setProperty('--mc-blur', Math.round(6 + t * 34) + 'px');
+        cardShell.style.setProperty('--mc-bg-alpha', (0.28 + t * 0.62).toFixed(2));
+        document.getElementById('mc-density-val').textContent = val + '%';
+      });
+
+      window.addEventListener('resize', function () {
+        if (dlShell.classList.contains('is-open')) applyDlPosition();
+        if (cardShell.classList.contains('is-open')) applyCardGeometry();
+      });
+
+      /* ======================================================================
+         5. MACOS HUD STAGE, SUMMON BUTTONS & @2X RETINA LIGHTBOX
          ====================================================================== */
       var shots = [
         {
@@ -2228,34 +4413,44 @@
           w: 1960,
           h: 1280,
           zh: '紧贴刘海屏与外接显示器顶边，纯黑上沿无缝溶入专辑流光，展开即可控播与查看队列。',
-          en: 'Flush against MacBook notches & external displays: pure black top melting into album glow with inline Up Next queue.'
+          en: 'Flush against MacBook notches & external displays: pure black top melting into album glow with inline Up Next queue.',
+          tryZh: '展开顶部灵动岛 ↗',
+          tryEn: 'Expand Live Island ↗'
         },
         {
           src: './assets/showcase-glass.webp',
           w: 1960,
           h: 1200,
           zh: 'macOS 原生液态玻璃，盖在纯白网页与文档上依然通透清晰，锁定后鼠标 100% 无感穿透。',
-          en: 'Native macOS Liquid Glass stays crisp over bright white documents, with 100% click-through lock.'
+          en: 'Native macOS Liquid Glass stays crisp over bright white documents, with 100% click-through lock.',
+          tryZh: '在屏幕上试拖桌面歌词 ↗',
+          tryEn: 'Try Draggable Lyrics ↗'
         },
         {
           src: './assets/showcase-cards-menubar.webp',
           w: 1960,
           h: 1240,
-          zh: '拖拽四角即可在窄条、双行、控播与大封面队列卡片间无级变形，配合右上角菜单栏平滑滚动歌词。',
-          en: 'Freely resize across 4 magnetic card forms, paired with fixed-width bilingual scrolling lyrics in the menu bar.'
+          zh: '拖拽四边与四角即可在横条、紧凑、双排与大封面队列卡片间无级变形，配合顶部菜单栏双语跟随歌词。',
+          en: 'Freely drag & resize across 4 magnetic card forms, paired with live bilingual lyrics in the macOS menu bar.',
+          tryZh: '在屏幕上试拖磁吸小卡片 ↗',
+          tryEn: 'Try Resizable Mini Card ↗'
         },
         {
           src: './assets/showcase-translation-update.webp',
           w: 2456,
           h: 1352,
           zh: '一键同步 155+ 首 0 消耗开源精翻词库，本机离线指纹匹配，内置国内直连 Ed25519 数字签名自动更新。',
-          en: 'Sync 155+ zero-token poetic translations offline by lyric fingerprint, with Ed25519-signed direct auto-updates.'
+          en: 'Sync 155+ zero-token poetic translations offline by lyric fingerprint, with Ed25519-signed direct auto-updates.',
+          tryZh: '切歌试听双语精翻 ↻',
+          tryEn: 'Switch Demo Track ↻'
         }
       ];
 
       var lightbox = document.getElementById('lightbox');
       var lbImg = document.getElementById('lightbox-img');
       var lbCaption = document.getElementById('lightbox-caption');
+      var hudSummonBtn = document.getElementById('hud-summon-live-btn');
+      var hudSummonLabel = document.getElementById('hud-summon-label');
 
       function syncLightbox() {
         var shot = shots[activeShotIndex];
@@ -2272,6 +4467,7 @@
         stageImg.width = shot.w;
         stageImg.height = shot.h;
         document.getElementById('hero-stage-caption').textContent = isEn ? shot.en : shot.zh;
+        hudSummonLabel.textContent = isEn ? shot.tryEn : shot.tryZh;
 
         document.querySelectorAll('.hud-tab').forEach(function (tab) {
           var idx = Number(tab.getAttribute('data-shot') || 0);
@@ -2289,6 +4485,29 @@
         tab.addEventListener('click', function () {
           updateStage(Number(tab.getAttribute('data-shot') || 0));
         });
+      });
+
+      hudSummonBtn.addEventListener('click', function () {
+        if (activeShotIndex === 0) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          island.classList.remove('is-hidden');
+          dockBtnIsland.classList.add('is-active');
+          pinnedExpanded = true;
+          setIslandExpanded(true);
+        } else if (activeShotIndex === 1) {
+          toggleDesktopLyrics(true);
+        } else if (activeShotIndex === 2) {
+          toggleMiniCard(true);
+          toggleMenubarLyrics(true);
+        } else {
+          selectSong(state.songIdx + 1);
+          toggleDesktopLyrics(true);
+        }
+      });
+
+      document.getElementById('card-summon-both-btn').addEventListener('click', function () {
+        toggleDesktopLyrics(true);
+        toggleMiniCard(true);
       });
 
       function openLightbox(index) {
@@ -2334,7 +4553,7 @@
       });
 
       /* ======================================================================
-         4. BILINGUAL LANGUAGE SWITCH & DYNAMIC RELEASE HYDRATION
+         6. BILINGUAL LANGUAGE SWITCH & DYNAMIC RELEASE HYDRATION
          ====================================================================== */
       function applyLang(lang) {
         var normalized = lang === 'en' ? 'en' : 'zh';
@@ -2359,40 +4578,51 @@
       btnZh.addEventListener('click', function () { applyLang('zh'); });
       btnEn.addEventListener('click', function () { applyLang('en'); });
 
-      fetch('./latest.json', { cache: 'no-store' })
-        .then(function (res) {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return res.json();
-        })
-        .then(function (data) {
-          var rel = (data && data.stable) || (data && data.version ? data : null) || (data && data.beta);
-          if (!rel || !rel.version) return;
-          var verText = String(rel.version).startsWith('v') ? String(rel.version) : 'v' + rel.version;
-          document.getElementById('rel-version').textContent = verText;
-          document.getElementById('nav-version-tag').textContent = verText;
-          document.getElementById('dl-label-zh').textContent = '下载 Lyris ' + verText + '（国内直连）';
-          document.getElementById('dl-label-en').textContent = 'Download Lyris ' + verText + ' (Direct)';
-          document.getElementById('closing-dl-zh').textContent = '下载 Lyris ' + verText + '（国内直连）';
-          document.getElementById('closing-dl-en').textContent = 'Download Lyris ' + verText;
-          if (rel.sha256) {
-            document.getElementById('rel-sha256').textContent = String(rel.sha256).toLowerCase();
-          }
-        })
-        .catch(function () {});
+      syncAllSurfaces();
+      drawFluidFrame(startTs);
+      startMainLoop();
 
-      fetch('./translations-pack.json', { cache: 'default' })
-        .then(function (res) {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return res.json();
-        })
-        .then(function (pack) {
-          var n = Number((pack && pack.count) || (pack && Array.isArray(pack.entries) ? pack.entries.length : 0));
-          if (n >= 150) {
-            var label = n + '+';
-            document.querySelectorAll('.js-pack-num').forEach(function (el) { el.textContent = label; });
-          }
-        })
-        .catch(function () {});
+      var isLocalPreview =
+        window.location.protocol === 'file:' ||
+        window.location.hostname === '127.0.0.1' ||
+        window.location.hostname === 'localhost';
+
+      if (!isLocalPreview) {
+        fetch('./latest.json', { cache: 'no-store' })
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            var rel = (data && data.stable) || (data && data.version ? data : null) || (data && data.beta);
+            if (!rel || !rel.version) return;
+            var verText = String(rel.version).startsWith('v') ? String(rel.version) : 'v' + rel.version;
+            document.getElementById('rel-version').textContent = verText;
+            document.getElementById('nav-version-tag').textContent = verText;
+            document.getElementById('dl-label-zh').textContent = '下载 Lyris ' + verText + '（国内直连）';
+            document.getElementById('dl-label-en').textContent = 'Download Lyris ' + verText + ' (Direct)';
+            document.getElementById('closing-dl-zh').textContent = '下载 Lyris ' + verText + '（国内直连）';
+            document.getElementById('closing-dl-en').textContent = 'Download Lyris ' + verText;
+            if (rel.sha256) {
+              document.getElementById('rel-sha256').textContent = String(rel.sha256).toLowerCase();
+            }
+          })
+          .catch(function () {});
+
+        fetch('./translations-pack.json', { cache: 'default' })
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (pack) {
+            var n = Number((pack && pack.count) || (pack && Array.isArray(pack.entries) ? pack.entries.length : 0));
+            if (n >= 150) {
+              var label = n + '+';
+              document.querySelectorAll('.js-pack-num').forEach(function (el) { el.textContent = label; });
+            }
+          })
+          .catch(function () {});
+      }
 
       var copyBtn = document.getElementById('copy-sha-btn');
       copyBtn.addEventListener('click', function () {
