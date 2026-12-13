@@ -701,6 +701,13 @@ final class AppModel {
         return ""
     }
 
+    var isUnsyncedLyrics: Bool {
+        if case .loaded(let document) = lyrics.state, document.kind == .unsynced {
+            return true
+        }
+        return false
+    }
+
     /// Text for the main line when no synced line is playing.
     func statusLine() -> String {
         guard let track = player.track else { return "" }

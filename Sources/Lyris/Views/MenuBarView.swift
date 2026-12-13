@@ -365,6 +365,9 @@ private struct MenuLyricPreview: View {
                         if model.lyrics.state == .notFound {
                             MenuBarSearchHint(model: model)
                                 .foregroundStyle(.white.opacity(0.9))
+                        } else if model.isUnsyncedLyrics {
+                            MenuBarUnsyncedActions(model: model)
+                                .foregroundStyle(.white.opacity(0.9))
                         }
                     }
                 }
@@ -794,5 +797,14 @@ private struct MenuBarSearchHint: View {
 
     var body: some View {
         ManualSearchHint(model: model, size: 12) { dismiss() }
+    }
+}
+
+private struct MenuBarUnsyncedActions: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        UnsyncedLyricsActions(model: model, size: 12) { dismiss() }
     }
 }

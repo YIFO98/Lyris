@@ -17,9 +17,13 @@ final class SharedTranslationController {
     }
 
     static let defaultExportFilename = "lyris-shared-translations.json"
+    static let defaultDeltaFilename = "lyris-new-translations-v2.json"
     static let weeklySyncInterval: TimeInterval = 7 * 24 * 60 * 60
     private nonisolated static let requestTimeout: TimeInterval = 12
     private nonisolated static let maxPackBytes = 25 * 1024 * 1024
+    private nonisolated static let maxContributionBytes = 1 * 1024 * 1024
+    /// Matches the gateway's per-request limit; the rest waits for next time.
+    private nonisolated static let maxContributionEntries = 250
 
     /// Strictly opt-in (`false` by default): Lyris never downloads the shared
     /// translation pack automatically unless the user turns this switch on.
@@ -54,8 +58,12 @@ final class SharedTranslationController {
 
     private(set) var isSyncing = false
     private(set) var isExporting = false
+    private(set) var isContributing = false
     private(set) var syncError: String?
     private(set) var exportNote: String?
+    private(set) var contributeNote: String?
+    private(set) var contributeError: String?
+    private(set) var contributePRURL: URL?
 
     @ObservationIgnored private let store: LyricsStore
     @ObservationIgnored private let onDidImport: @MainActor () -> Void
@@ -191,6 +199,225 @@ final class SharedTranslationController {
         }
     }
 
+    /// Computes the local delta against the current online shared pack, shows a
+    /// song-by-song confirmation alert, and submits the format-2 hashed delta
+    /// in one click (falling back to the Turnstile web portal if human verification
+    /// is requested by the edge endpoint).
+    func contributeNewTranslations() {
+        guard !isContributing else { return }
+        isContributing = true
+        contributeNote = nil
+        contributeError = nil
+        contributePRURL = nil
+
+        let store = store
+        let bundle = bundle
+        let dateStamp = Self.losAngelesDateString()
+
+        Task { [weak self] in
+            guard let self else { return }
+            let localPack = await store.exportSanitizedPack(generatedOn: dateStamp)
+            if localPack.entries.isEmpty {
+                self.isContributing = false
+                self.contributeNote = tr(
+                    "当前本地存档暂无可投稿的 AI／自定义接口译文（系统免费翻译不纳入共享词库）。",
+                    "No non-system AI translations in your local archive yet (system translations are excluded)."
+                )
+                return
+            }
+
+            let configuredBase = SharedTranslationSourceResolver.configuredBaseURL(bundle: bundle)
+            let version = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "dev"
+            let userAgent = "Lyris/\(version)"
+            let onlinePack = await Self.fetchCurrentOnlinePack(
+                candidateURLs: SharedTranslationSourceResolver.packURLs(configuredBaseURL: configuredBase),
+                userAgent: userAgent
+            )
+            var deltaPack = localPack.delta(excluding: onlinePack)
+            let heldBack = max(0, deltaPack.entries.count - Self.maxContributionEntries)
+            if heldBack > 0 {
+                let first = Array(deltaPack.entries.prefix(Self.maxContributionEntries))
+                deltaPack = SharedTranslationPack(generatedOn: deltaPack.generatedOn, count: first.count, entries: first)
+            }
+
+            if deltaPack.entries.isEmpty {
+                self.isContributing = false
+                self.contributeNote = tr(
+                    "你本地的 \(localPack.entries.count) 首非系统译文已全部收录在当前共享词库中，无需重复投稿。",
+                    "All \(localPack.entries.count) of your non-system translations are already in the shared pack—nothing new to submit."
+                )
+                return
+            }
+
+            do {
+                try deltaPack.validateForContribution()
+            } catch {
+                self.isContributing = false
+                self.contributeError = tr(
+                    "投稿前本地脱敏自检未通过（\(error)），已中止上传。",
+                    "Local sanitization check failed before upload (\(error)). Upload aborted."
+                )
+                return
+            }
+
+            let choice = self.confirmContributionAlert(
+                delta: deltaPack,
+                totalLocalCount: localPack.entries.count,
+                heldBack: heldBack
+            )
+            switch choice {
+            case .cancel:
+                self.isContributing = false
+                return
+            case .webPortal:
+                await self.openPortalWithStagedDelta(deltaPack, configuredBase: configuredBase, reason: nil)
+                self.isContributing = false
+                return
+            case .directSubmit:
+                break
+            }
+
+            do {
+                let payload = try deltaPack.encodedPrettyJSON()
+                guard payload.count <= Self.maxContributionBytes else {
+                    throw SharedPackTransportError.payloadTooLarge
+                }
+                let endpoint = SharedTranslationSourceResolver.contributeAPIURL(configuredBaseURL: configuredBase)
+                let outcome = try await Self.postContribution(payload, to: endpoint, userAgent: userAgent)
+                self.isContributing = false
+
+                switch outcome {
+                case .accepted(let response):
+                    if response.status == "already_up_to_date" || (response.addedCount ?? deltaPack.entries.count) == 0 {
+                        self.contributeNote = tr(
+                            "服务端核对完成：这批译文已在最新共享词库中，无需重复建单。",
+                            "Server check complete: these translations are already in the latest shared pack."
+                        )
+                    } else {
+                        let count = response.addedCount ?? deltaPack.entries.count
+                        self.contributeNote = tr(
+                            "已一键提交 \(count) 首脱敏新译文到开源待审队列，审核合并后大家即可同步使用！",
+                            "Submitted \(count) sanitized new translations to the open-source review queue!"
+                        )
+                    }
+                    if let pr = response.prURL, let url = URL(string: pr), url.scheme == "https" {
+                        self.contributePRURL = url
+                    }
+                case .turnstileRequired(let portal):
+                    await self.openPortalWithStagedDelta(
+                        deltaPack,
+                        configuredBase: configuredBase,
+                        portalOverride: portal,
+                        reason: tr(
+                            "服务端已开启防刷人机验证：已为你生成这 \(deltaPack.entries.count) 首增量脱敏包并打开投稿验证页，拖入即可完成提交。",
+                            "Human verification is enabled to prevent spam: staged your \(deltaPack.entries.count)-song delta file and opened the verification page—drop it in to finish."
+                        )
+                    )
+                case .endpointUnavailable(let statusCode):
+                    await self.openPortalWithStagedDelta(
+                        deltaPack,
+                        configuredBase: configuredBase,
+                        portalOverride: SharedTranslationSourceResolver.repositoryWebURL,
+                        reason: tr(
+                            "直连一键投稿网关暂未开启（HTTP \(statusCode)）：已在访达为你准备好这 \(deltaPack.entries.count) 首纯增量脱敏包（\(Self.defaultDeltaFilename)），可直接拖入开源仓库提交。",
+                            "One-click gateway is not active yet (HTTP \(statusCode)): revealed your \(deltaPack.entries.count)-song delta file (\(Self.defaultDeltaFilename)) in Finder, ready to submit."
+                        )
+                    )
+                }
+            } catch {
+                self.isContributing = false
+                self.contributeError = tr(
+                    "一键投稿失败：\(error.localizedDescription)",
+                    "One-click contribution failed: \(error.localizedDescription)"
+                )
+            }
+        }
+    }
+
+    private enum ContributionChoice {
+        case directSubmit
+        case webPortal
+        case cancel
+    }
+
+    private func confirmContributionAlert(
+        delta: SharedTranslationPack,
+        totalLocalCount: Int,
+        heldBack: Int
+    ) -> ContributionChoice {
+        let alreadyShared = max(0, totalLocalCount - delta.entries.count - heldBack)
+        let previewLimit = 10
+        let lines = delta.entries.prefix(previewLimit).map { entry in
+            let artist = entry.artist ?? tr("未知歌手", "Unknown Artist")
+            let title = entry.title ?? entry.lyricsKey
+            return "• \(artist) — \(title)（\(entry.translations.count) 句）"
+        }
+        var previewText = lines.joined(separator: "\n")
+        if delta.entries.count > previewLimit {
+            previewText += "\n" + tr(
+                "…等共 \(delta.entries.count) 首新译文（本地其余 \(alreadyShared) 首已在共享词库中，自动跳过）",
+                "…and \(delta.entries.count - previewLimit) more new songs (\(alreadyShared) existing songs skipped automatically)"
+            )
+        }
+
+        if heldBack > 0 {
+            previewText += "\n" + tr(
+                "另有 \(heldBack) 首超过单次 \(Self.maxContributionEntries) 首的上限，这次先不寄；这一批审核合并进词库后再点一次即可。",
+                "\(heldBack) more songs are over the \(Self.maxContributionEntries)-song limit for one submission; once this batch is merged, click again to send them."
+            )
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = tr(
+            "确认一键投稿 \(delta.entries.count) 首脱敏新译文？",
+            "Contribute \(delta.entries.count) sanitized new translations?"
+        )
+        alert.informativeText = tr(
+            "仅寄出共享词库尚未收录的新歌，歌词原句全部转为 h1: 单向哈希（0 句歌词原文、0 账号信息、0 时间戳与播放器来源），提交后进入开源词库待审 PR：\n\n\(previewText)",
+            "Sends only songs not yet in the shared pack, with every lyric line replaced by an h1: hash (zero original lyrics, zero account data, zero timestamps or player sources) into a review PR:\n\n\(previewText)"
+        )
+        alert.addButton(withTitle: tr("确认一键投稿", "Submit Now"))
+        alert.addButton(withTitle: tr("打开网页验证页投稿", "Submit via Web Page"))
+        alert.addButton(withTitle: tr("取消", "Cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn: return .directSubmit
+        case .alertSecondButtonReturn: return .webPortal
+        default: return .cancel
+        }
+    }
+
+    private func openPortalWithStagedDelta(
+        _ delta: SharedTranslationPack,
+        configuredBase: String?,
+        portalOverride: URL? = nil,
+        reason: String?
+    ) async {
+        do {
+            let data = try delta.encodedPrettyJSON()
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LyrisContributions", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let fileURL = folder.appendingPathComponent(Self.defaultDeltaFilename)
+            try data.write(to: fileURL, options: .atomic)
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            let targetURL = portalOverride ?? SharedTranslationSourceResolver.contributePortalURL(configuredBaseURL: configuredBase)
+            NSWorkspace.shared.open(targetURL)
+            contributeNote = reason ?? tr(
+                "已在访达选中 \(delta.entries.count) 首增量脱敏包（\(Self.defaultDeltaFilename)）并打开网页投稿页，拖入即可完成提交。",
+                "Selected your \(delta.entries.count)-song sanitized delta pack (\(Self.defaultDeltaFilename)) in Finder and opened the contribution page."
+            )
+        } catch {
+            contributeError = tr(
+                "生成增量脱敏包失败：\(error.localizedDescription)",
+                "Could not write sanitized delta file: \(error.localizedDescription)"
+            )
+        }
+    }
+
     // MARK: - Internal Sync
 
     private func performSync(quiet: Bool) async {
@@ -310,6 +537,73 @@ final class SharedTranslationController {
         return data
     }
 
+    private enum ContributionPostOutcome: Sendable {
+        case accepted(SharedPackContributionResponse)
+        case turnstileRequired(URL?)
+        case endpointUnavailable(Int)
+    }
+
+    private nonisolated static func fetchCurrentOnlinePack(
+        candidateURLs: [URL],
+        userAgent: String
+    ) async -> SharedTranslationPack? {
+        for url in candidateURLs {
+            if Task.isCancelled { return nil }
+            if let data = try? await fetchPackData(from: url, userAgent: userAgent),
+               let pack = try? JSONDecoder().decode(SharedTranslationPack.self, from: data),
+               pack.isReadable {
+                return pack
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func postContribution(
+        _ payload: Data,
+        to url: URL,
+        userAgent: String
+    ) async throws -> ContributionPostOutcome {
+        _ = try UpdateSourceResolver.validateDownloadURL(url.absoluteString)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = requestTimeout + 4
+        config.timeoutIntervalForResource = requestTimeout + 8
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+
+        let delegate = PackRedirectGuardDelegate()
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: requestTimeout + 4)
+        request.httpMethod = "POST"
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.httpBody = payload
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SharedPackTransportError.badResponse
+        }
+        let decoded = try? JSONDecoder().decode(SharedPackContributionResponse.self, from: data)
+        if (200..<300).contains(http.statusCode), let decoded, decoded.ok {
+            return .accepted(decoded)
+        }
+        if http.statusCode == 428 || decoded?.status == "turnstile_required" {
+            let portal = decoded?.portalURL.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
+            return .turnstileRequired(portal)
+        }
+        if http.statusCode == 404 || http.statusCode == 405 || http.statusCode == 501 {
+            return .endpointUnavailable(http.statusCode)
+        }
+        if let message = decoded?.message, !message.isEmpty {
+            throw SharedPackTransportError.serverMessage(message)
+        }
+        throw SharedPackTransportError.httpStatus(http.statusCode)
+    }
+
     private func syncFromDefaultsIfNeeded() {
         guard !isPreviewPinned else { return }
         isSyncingDefaults = true
@@ -349,6 +643,7 @@ private enum SharedPackTransportError: LocalizedError {
     case badResponse
     case httpStatus(Int)
     case payloadTooLarge
+    case serverMessage(String)
 
     var errorDescription: String? {
         switch self {
@@ -358,6 +653,8 @@ private enum SharedPackTransportError: LocalizedError {
             return "HTTP \(code)"
         case .payloadTooLarge:
             return tr("词包文件体积超出安全上限", "Translation pack exceeds safe size limit")
+        case .serverMessage(let message):
+            return message
         }
     }
 }

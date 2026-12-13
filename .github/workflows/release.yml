@@ -158,6 +158,11 @@ jobs:
           rm -rf .build/pages-dist
           mkdir -p .build/pages-dist
           cp Packaging/site/index.html .build/pages-dist/index.html
+          for extra in contribute.html _worker.js _routes.json; do
+            if [[ -f "Packaging/site/$extra" ]]; then
+              cp "Packaging/site/$extra" ".build/pages-dist/$extra"
+            fi
+          done
           if [[ -d Packaging/site/assets ]]; then
             cp -R Packaging/site/assets .build/pages-dist/assets
           fi

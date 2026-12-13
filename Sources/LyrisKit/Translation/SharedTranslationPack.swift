@@ -128,6 +128,72 @@ public struct SharedTranslationPack: Codable, Equatable, Sendable {
         return data
     }
 
+    /// Returns a format-2 pack holding only entries whose `(fingerprint, targetLanguage)`
+    /// pair is not yet present in `existing`.
+    public func delta(excluding existing: SharedTranslationPack?) -> SharedTranslationPack {
+        var known = Set<String>()
+        for entry in existing?.entries ?? [] {
+            let fp = entry.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lang = entry.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fp.isEmpty, !lang.isEmpty {
+                known.insert("\(fp)\u{1F}\(lang)")
+            }
+        }
+        let fresh = entries.filter { entry in
+            let fp = entry.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lang = entry.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !fp.isEmpty, !lang.isEmpty else { return false }
+            return !known.contains("\(fp)\u{1F}\(lang)")
+        }
+        return SharedTranslationPack(
+            formatVersion: Self.currentFormatVersion,
+            generatedOn: generatedOn,
+            count: fresh.count,
+            entries: fresh
+        )
+    }
+
+    /// Strictly validates a pack before one-click contribution upload:
+    /// format 2 only, non-empty bounded entry count, valid fingerprints, and
+    /// 100% `h1:` hashed line keys (zero original lyric lines).
+    public func validateForContribution(maxEntries: Int = 250) throws {
+        guard formatVersion == Self.currentFormatVersion else {
+            throw SharedPackContributionValidationError.unsupportedFormatVersion(formatVersion)
+        }
+        guard !entries.isEmpty else {
+            throw SharedPackContributionValidationError.emptyEntries
+        }
+        guard entries.count <= maxEntries else {
+            throw SharedPackContributionValidationError.tooManyEntries(count: entries.count, maximum: maxEntries)
+        }
+        for (index, entry) in entries.enumerated() {
+            let fp = entry.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lang = entry.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard fp.count >= 8, fp.count <= 64,
+                  fp.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+                  !lang.isEmpty, lang.count <= 32 else {
+                throw SharedPackContributionValidationError.invalidFingerprint(entryIndex: index)
+            }
+            if (entry.title?.count ?? 0) > 240
+                || (entry.artist?.count ?? 0) > 240
+                || entry.lyricsKey.count > 320 {
+                throw SharedPackContributionValidationError.fieldTooLong(entryIndex: index)
+            }
+            guard !entry.translations.isEmpty, entry.translations.count <= 400 else {
+                throw SharedPackContributionValidationError.emptyTranslations(entryIndex: index)
+            }
+            for (key, value) in entry.translations {
+                guard SharedLineKey.isHashed(key) else {
+                    throw SharedPackContributionValidationError.unhashedLineKey(entryIndex: index)
+                }
+                let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedValue.isEmpty || trimmedValue.count > 600 {
+                    throw SharedPackContributionValidationError.fieldTooLong(entryIndex: index)
+                }
+            }
+        }
+    }
+
     private static func nonEmpty(_ text: String?) -> String? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
@@ -172,10 +238,46 @@ public enum SharedLineKey {
     }
 }
 
+public enum SharedPackContributionValidationError: Error, Equatable, Sendable {
+    case unsupportedFormatVersion(Int)
+    case emptyEntries
+    case tooManyEntries(count: Int, maximum: Int)
+    case invalidFingerprint(entryIndex: Int)
+    case emptyTranslations(entryIndex: Int)
+    case unhashedLineKey(entryIndex: Int)
+    case fieldTooLong(entryIndex: Int)
+}
+
+public struct SharedPackContributionResponse: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var status: String?
+    public var addedCount: Int?
+    public var prURL: String?
+    public var portalURL: String?
+    public var message: String?
+
+    public init(
+        ok: Bool,
+        status: String? = nil,
+        addedCount: Int? = nil,
+        prURL: String? = nil,
+        portalURL: String? = nil,
+        message: String? = nil
+    ) {
+        self.ok = ok
+        self.status = status
+        self.addedCount = addedCount
+        self.prURL = prURL
+        self.portalURL = portalURL
+        self.message = message
+    }
+}
+
 /// Ordered China-direct and global one-way `GET` URLs for the shared pack.
 public enum SharedTranslationSourceResolver {
     public static let defaultGitHubRepo = "YIFO98/Lyris-Translations"
     public static let defaultBranch = "main"
+    public static let defaultOfficialSiteBaseURL = "https://lyris.duyifo.com"
     /// Format 2. Lyris 2.1.0 reads `translations-pack.json` and does not
     /// understand hashed keys, so the new format lives under a new name and
     /// the old file is no longer published: 2.1.0 then reports that the
@@ -188,6 +290,35 @@ public enum SharedTranslationSourceResolver {
 
     public static var repositoryWebURL: URL {
         URL(string: "https://github.com/\(defaultGitHubRepo)")!
+    }
+
+    /// Endpoint for opt-in, user-confirmed one-click sanitized pack contributions.
+    /// Accepts `LYRIS_CONTRIBUTE_URL` in the environment (including `http://127.0.0.1`
+    /// for local loopback tests) or `{configuredBaseURL ?? defaultOfficialSiteBaseURL}/api/contribute`.
+    public static func contributeAPIURL(
+        configuredBaseURL: String? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let override = environment["LYRIS_CONTRIBUTE_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty,
+           let validated = try? UpdateSourceResolver.validateDownloadURL(override) {
+            return validated
+        }
+        let baseRaw = configuredBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let baseRaw, !baseRaw.isEmpty, let base = try? validatePackBaseURL(baseRaw) {
+            return appendPath("api/contribute", to: base)
+        }
+        return URL(string: "\(defaultOfficialSiteBaseURL)/api/contribute")!
+    }
+
+    /// Web contribution page (with optional Cloudflare Turnstile verification)
+    /// used when the edge API requests human verification.
+    public static func contributePortalURL(configuredBaseURL: String? = nil) -> URL {
+        let baseRaw = configuredBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let baseRaw, !baseRaw.isEmpty, let base = try? validatePackBaseURL(baseRaw) {
+            return appendPath("contribute.html", to: base)
+        }
+        return URL(string: "\(defaultOfficialSiteBaseURL)/contribute.html")!
     }
 
     public static func officialGitHubRawURL(

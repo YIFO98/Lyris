@@ -433,6 +433,9 @@ private struct ExpandedLyricLines: View {
                     if moment.current == nil && model.lyrics.state == .notFound {
                         ManualSearchHint(model: model, size: 12.5)
                             .foregroundStyle(.white.opacity(0.75))
+                    } else if moment.current == nil && model.isUnsyncedLyrics {
+                        UnsyncedLyricsActions(model: model, size: 12.5)
+                            .foregroundStyle(.white.opacity(0.78))
                     } else {
                         MarqueeText(
                             text: model.secondLine(moment),

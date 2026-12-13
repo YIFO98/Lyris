@@ -345,14 +345,85 @@ public enum TextNormalizer {
 
     /// The primary artist when the player joins several with commas or "&".
     public static func primaryArtist(_ artist: String) -> String {
-        let separators = [", ", "，", " & ", " / ", " x ", " × ", "、", " feat. ", " ft. "]
-        var result = artist
+        let normalized = normalizeCJKAmpersand(artist)
+        let separators = [", ", "，", " & ", " / ", " x ", " × ", "、", " feat. ", " ft. ", " featuring "]
+        var result = normalized
         for separator in separators {
             if let range = result.range(of: separator, options: .caseInsensitive) {
                 result = String(result[..<range.lowerBound])
             }
         }
         return result.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Additional artist credits for multi-artist collaborations (the full
+    /// collaboration string plus secondary co-artists and their bilingual
+    /// variants), excluding `primaryArtist(artist)`. Empty for solo credits.
+    public static func artistCollaborators(_ artist: String) -> [String] {
+        let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let primary = primaryArtist(trimmed)
+        let normalized = normalizeCJKAmpersand(trimmed)
+        guard normalized.caseInsensitiveCompare(primary) != .orderedSame,
+              trimmed.caseInsensitiveCompare(primary) != .orderedSame else {
+            return []
+        }
+
+        let separators = [" feat. ", " ft. ", " featuring ", ", ", "，", " & ", " / ", " x ", " × ", "、"]
+        var pieces = [normalized]
+        for separator in separators {
+            pieces = pieces.flatMap { segment -> [String] in
+                var parts: [String] = []
+                var cursor = segment.startIndex
+                while let range = segment.range(of: separator, options: .caseInsensitive, range: cursor..<segment.endIndex) {
+                    parts.append(String(segment[cursor..<range.lowerBound]))
+                    cursor = range.upperBound
+                }
+                parts.append(String(segment[cursor..<segment.endIndex]))
+                return parts
+            }
+        }
+
+        var results: [String] = []
+        var seen: Set<String> = [primary.lowercased()]
+        func add(_ value: String) {
+            let clean = removeBracketed(value).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, seen.insert(clean.lowercased()).inserted else { return }
+            results.append(clean)
+        }
+
+        add(trimmed)
+        for piece in pieces {
+            add(piece)
+            for variant in artistVariants(piece) {
+                add(variant)
+            }
+        }
+        return results
+    }
+
+    /// Expands compact `A&B` to `A & B` only when at least one adjacent character
+    /// is CJK (e.g. "古巨基&吕爵安"), leaving Latin tokens like "R&B" intact.
+    private static func normalizeCJKAmpersand(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let chars = Array(text)
+        var out = ""
+        out.reserveCapacity(text.count + 2)
+        for index in chars.indices {
+            let ch = chars[index]
+            if ch == "&" {
+                let leftCJK = index > 0 && isCJK(chars[index - 1])
+                let rightCJK = index + 1 < chars.count && isCJK(chars[index + 1])
+                if (leftCJK || rightCJK),
+                   !(index > 0 && chars[index - 1].isWhitespace),
+                   !(index + 1 < chars.count && chars[index + 1].isWhitespace) {
+                    out.append(" & ")
+                    continue
+                }
+            }
+            out.append(ch)
+        }
+        return out
     }
 
     /// What each top-level bracket pair holds, in order.

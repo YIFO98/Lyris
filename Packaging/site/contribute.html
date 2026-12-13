@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lyris · 投稿脱敏共享译文</title>
+  <style>
+    :root {
+      --bg: #0e0c0a;
+      --card: rgba(27, 23, 20, 0.78);
+      --border: rgba(255, 235, 214, 0.12);
+      --coral: #e46b4b;
+      --amber: #e2a856;
+      --text: #f5efe8;
+      --muted: rgba(245, 239, 232, 0.62);
+      --ok: #5bc489;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
+      background: radial-gradient(circle at 22% 14%, rgba(228, 107, 75, 0.18), transparent 46%),
+                  radial-gradient(circle at 80% 78%, rgba(226, 168, 86, 0.12), transparent 50%),
+                  var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 20px;
+      line-height: 1.55;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 620px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 32px;
+      backdrop-filter: blur(22px);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.45);
+    }
+    .eyebrow {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--amber);
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 24px;
+      margin: 0 0 8px;
+      font-weight: 650;
+    }
+    p.lead {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .dropzone {
+      border: 1.5px dashed rgba(255, 235, 214, 0.24);
+      border-radius: 16px;
+      padding: 28px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .dropzone.dragover {
+      border-color: var(--coral);
+      background: rgba(228, 107, 75, 0.08);
+    }
+    .dropzone strong {
+      color: var(--text);
+      display: block;
+      font-size: 15px;
+      margin-bottom: 4px;
+    }
+    .dropzone span {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .preview {
+      display: none;
+      margin-top: 18px;
+      padding: 16px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .preview ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      max-height: 180px;
+      overflow-y: auto;
+      color: var(--muted);
+    }
+    .pledge {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(226, 168, 86, 0.1);
+      border: 1px solid rgba(226, 168, 86, 0.26);
+      color: #f3d7a7;
+      font-size: 12.5px;
+    }
+    .actions {
+      margin-top: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #e87757, #d65b3a);
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 11px 24px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    a.back {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+    }
+    a.back:hover { color: var(--text); }
+    .status {
+      margin-top: 16px;
+      font-size: 13.5px;
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: #f47c6a; }
+    #turnstileBox { margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="eyebrow">Lyris Shared Poetic Pack · Format v2</div>
+    <h1>投稿我的脱敏新译文</h1>
+    <p class="lead">无需注册 GitHub、无需命令行。拖入 Lyris 导出的脱敏贡献包（<code>lyris-new-translations-v2.json</code> 或 <code>lyris-shared-translations.json</code>），系统会自动过滤已有曲目并送入开源待审队列。</p>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" accept=".json,application/json" hidden>
+      <strong>点击选择或将脱敏 JSON 拖入此处</strong>
+      <span>仅接受 formatVersion = 2 的 h1: 哈希译文包（0 句歌词原文）</span>
+    </label>
+
+    <div class="preview" id="previewBox">
+      <div id="previewTitle"></div>
+      <ul id="previewList"></ul>
+    </div>
+
+    <div id="turnstileBox"></div>
+
+    <div class="pledge">
+      隐私与防刷说明：本页面在浏览器本地自动过滤共享词库已收录曲目，仅寄出新增曲目的歌词指纹与 <code>h1:</code> 哈希译文（不含任何歌词原句、时间戳、播放器来源与账号信息）。
+    </div>
+
+    <div class="actions">
+      <a class="back" href="/">← 返回 Lyris 首页</a>
+      <button class="primary" id="submitBtn" disabled>提交到开源待审队列</button>
+    </div>
+    <div class="status" id="statusBox"></div>
+  </main>
+
+  <script>
+    const HASH_RE = /^h1:[0-9a-f]{16}$/;
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const previewBox = document.getElementById("previewBox");
+    const previewTitle = document.getElementById("previewTitle");
+    const previewList = document.getElementById("previewList");
+    const submitBtn = document.getElementById("submitBtn");
+    const statusBox = document.getElementById("statusBox");
+    let deltaPack = null;
+    let onlineSet = new Set();
+    let turnstileToken = "";
+    let requireTurnstile = false;
+
+    async function init() {
+      try {
+        const res = await fetch("/translations-pack-v2.json", { cache: "no-store" });
+        if (res.ok) {
+          const online = await res.json();
+          for (const e of online.entries || []) {
+            onlineSet.add(`${e.fingerprint}\u001f${e.targetLanguage}`);
+          }
+        }
+      } catch {}
+
+      try {
+        const cfgRes = await fetch("/api/contribute/config", { cache: "no-store" });
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          if (cfg.turnstileSiteKey) {
+            requireTurnstile = true;
+            const s = document.createElement("script");
+            s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileReady";
+            s.async = true;
+            s.defer = true;
+            window.onTurnstileReady = () => {
+              window.turnstile.render("#turnstileBox", {
+                sitekey: cfg.turnstileSiteKey,
+                theme: "dark",
+                callback: (t) => { turnstileToken = t; updateButton(); },
+              });
+            };
+            document.head.appendChild(s);
+          }
+        }
+      } catch {}
+    }
+
+    function updateButton() {
+      submitBtn.disabled = !deltaPack || (requireTurnstile && !turnstileToken);
+    }
+
+    function setStatus(msg, ok = false) {
+      statusBox.textContent = msg;
+      statusBox.className = "status " + (ok ? "ok" : "err");
+    }
+
+    async function handleFile(file) {
+      statusBox.textContent = "";
+      deltaPack = null;
+      updateButton();
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        setStatus("文件过大，请选择 Lyris 导出的标准脱敏 JSON 包。");
+        return;
+      }
+      let pack;
+      try {
+        pack = JSON.parse(await file.text());
+      } catch {
+        setStatus("无法解析 JSON 文件。");
+        return;
+      }
+      if (pack.formatVersion !== 2 || !Array.isArray(pack.entries)) {
+        setStatus("仅支持 Lyris 2.1.1+ 导出的 formatVersion = 2 脱敏哈希词包。");
+        return;
+      }
+      for (const e of pack.entries) {
+        for (const k of Object.keys(e.translations || {})) {
+          if (!HASH_RE.test(k)) {
+            setStatus("检测到旧版未哈希歌词原句，请升级至 Lyris 2.1.1+ 重新导出。");
+            return;
+          }
+        }
+      }
+      const fresh = pack.entries.filter(
+        (e) => !onlineSet.has(`${e.fingerprint}\u001f${e.targetLanguage}`)
+      );
+      previewBox.style.display = "block";
+      previewList.innerHTML = "";
+      if (fresh.length === 0) {
+        previewTitle.textContent = `已核对 ${pack.entries.length} 首译文：全部已收录在当前共享词库中，无需重复提交。`;
+        return;
+      }
+      previewTitle.textContent = `筛出 ${fresh.length} 首共享词库尚未收录的新译文（其余 ${pack.entries.length - fresh.length} 首自动跳过）：`;
+      for (const e of fresh.slice(0, 30)) {
+        const li = document.createElement("li");
+        li.textContent = `${e.artist || "未知歌手"} — ${e.title || e.lyricsKey}（${Object.keys(e.translations || {}).length} 句）`;
+        previewList.appendChild(li);
+      }
+      deltaPack = {
+        formatVersion: 2,
+        count: fresh.length,
+        entries: fresh.slice(0, 250),
+      };
+      updateButton();
+    }
+
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      handleFile(e.dataTransfer.files[0]);
+    });
+    fileInput.addEventListener("change", () => handleFile(fileInput.files[0]));
+
+    submitBtn.addEventListener("click", async () => {
+      if (!deltaPack) return;
+      submitBtn.disabled = true;
+      setStatus("正在提交增量脱敏词包…", true);
+      try {
+        const headers = { "Content-Type": "application/json" };
+        if (turnstileToken) headers["X-Turnstile-Token"] = turnstileToken;
+        const res = await fetch("/api/contribute", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(deltaPack),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          setStatus(
+            `提交成功！共新增 ${data.addedCount ?? deltaPack.entries.length} 首新译文进入待审队列。` +
+            (data.prURL ? ` 待审 PR：${data.prURL}` : ""),
+            true
+          );
+        } else {
+          setStatus(data.message || `提交未完成（HTTP ${res.status}）`);
+          updateButton();
+        }
+      } catch (err) {
+        setStatus(`网络请求失败：${err.message || err}`);
+        updateButton();
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

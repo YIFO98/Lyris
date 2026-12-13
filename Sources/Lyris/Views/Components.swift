@@ -101,6 +101,35 @@ struct ManualSearchHint: View {
     }
 }
 
+/// Quick actions shown when a song's lyrics have no timing (`歌词没有时间轴`):
+/// one click to read the full translated text in the lyrics window, or search
+/// LRCLIB by hand for a timed LRC version.
+struct UnsyncedLyricsActions: View {
+    let model: AppModel
+    var size: CGFloat = 11.5
+    var afterOpening: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                model.openLyricsWindow()
+                afterOpening?()
+            } label: {
+                Label(tr("查看全文", "Read full lyrics"), systemImage: "doc.text")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: size, weight: .medium))
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .noKeyboardFocus()
+            .help(tr("打开歌词窗口阅读完整歌词与双语译文", "Open the lyrics window to read the full lyrics and translation"))
+
+            ManualSearchHint(model: model, size: size, afterOpening: afterOpening)
+        }
+    }
+}
+
 // MARK: Like
 
 /// The heart: Liked Songs on Spotify (after signing in), favorite in

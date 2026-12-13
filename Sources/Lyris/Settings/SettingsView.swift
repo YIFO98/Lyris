@@ -1775,8 +1775,8 @@ private struct TranslationSettings: View {
     private var sharedLibrarySection: some View {
         @Bindable var shared = model.sharedTranslations
         let privacyPledge = tr(
-            "单向只读拉取：一次性下载整包静态译文并在本机离线按歌词指纹匹配，不按单首歌联网查询，绝不收集或上传你的听歌记录、账号与本地文件。",
-            "One-way read-only pull: downloads the whole static translation pack once and matches songs offline on your Mac by lyric fingerprint—never queries online per song, and never collects or uploads your listening history, accounts, or local files."
+            "默认单向只读拉取、0 后台上传：一次性下载整包静态译文并在本机离线按歌词指纹匹配，绝不收集你的听歌记录、账号与本地文件；仅在你主动点击「一键投稿新译文…」并在弹窗点确认时，才会寄出不含歌词原句的 h1: 哈希增量译文。",
+            "One-way read-only pull by default with zero background uploads: downloads the static pack once and matches offline by lyric fingerprint, never collecting your listening history, accounts, or files. Only when you click “Contribute New Translations…” and confirm the preview does Lyris send h1:-hashed delta translations with zero lyric lines."
         )
 
         Section {
@@ -1824,19 +1824,50 @@ private struct TranslationSettings: View {
                 isOn: $shared.autoPullSharedPack
             )
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Button(tr("一键投稿新译文…", "Contribute New Translations…")) {
+                    shared.contributeNewTranslations()
+                }
+                .disabled(shared.isContributing || shared.isExporting)
+
+                if shared.isContributing {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(tr("正在筛查并提交增量译文…", "Checking and submitting new translations…"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
                 Button(tr("导出我的脱敏译文贡献包…", "Export My Sanitized Translations…")) {
                     shared.exportSanitizedTranslations()
                 }
-                .disabled(shared.isExporting)
+                .disabled(shared.isExporting || shared.isContributing)
 
                 Link(
-                    tr("前往开源词库提交贡献", "Contribute to Open-Source Pack ↗"),
+                    tr("前往开源词库 ↗", "Open-Source Pack ↗"),
                     destination: SharedTranslationSourceResolver.repositoryWebURL
                 )
                 .settingsLink()
 
                 Spacer()
+            }
+
+            if let contributeNote = shared.contributeNote {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "paperplane.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(contributeNote)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let prURL = shared.contributePRURL {
+                        Link(tr("查看待审 PR ↗", "View PR ↗"), destination: prURL)
+                            .settingsLink()
+                    }
+                }
+            }
+
+            if let contributeError = shared.contributeError {
+                SettingsAmberCallout(icon: "exclamationmark.triangle.fill", text: contributeError)
             }
 
             if let exportNote = shared.exportNote {
