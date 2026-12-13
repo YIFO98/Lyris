@@ -58,8 +58,16 @@ public enum LyricsMatcher {
         let wantedArtistRaw = TextNormalizer.primaryArtist(track.artist)
         let wantedArtist = TextNormalizer.comparisonKey(wantedArtistRaw)
         let foundArtist = TextNormalizer.comparisonKey(candidate.artist)
-        let wantedArtistVariants = Set(TextNormalizer.artistVariants(wantedArtistRaw).map(TextNormalizer.comparisonKey))
-        let foundArtistVariants = Set(TextNormalizer.artistVariants(candidate.artist).map(TextNormalizer.comparisonKey))
+        var wantedArtistVariants = Set(TextNormalizer.artistVariants(wantedArtistRaw).map(TextNormalizer.comparisonKey))
+        for collaborator in TextNormalizer.artistCollaborators(track.artist) {
+            let key = TextNormalizer.comparisonKey(collaborator)
+            if !key.isEmpty { wantedArtistVariants.insert(key) }
+        }
+        var foundArtistVariants = Set(TextNormalizer.artistVariants(candidate.artist).map(TextNormalizer.comparisonKey))
+        for collaborator in TextNormalizer.artistCollaborators(candidate.artist) {
+            let key = TextNormalizer.comparisonKey(collaborator)
+            if !key.isEmpty { foundArtistVariants.insert(key) }
+        }
         if wantedArtist == foundArtist
             || wantedArtistVariants.contains(foundArtist)
             || foundArtistVariants.contains(wantedArtist)

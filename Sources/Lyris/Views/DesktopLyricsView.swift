@@ -122,15 +122,22 @@ struct DesktopLyricsView: View {
             .background { grabArea(appearance) }
             .overlay(alignment: .bottom) {
                 // No line plays, so the room under the status is free.
-                if hover.isHovering && moment.current == nil && model.lyrics.state == .notFound
+                if hover.isHovering && moment.current == nil
+                    && (model.lyrics.state == .notFound || model.isUnsyncedLyrics)
                     && !model.preferences.desktopLyricsLocked {
-                    ManualSearchHint(model: model, size: 12)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(.regularMaterial))
-                        .environment(\.colorScheme, controlColorScheme(for: appearance))
-                        .padding(.bottom, 6)
-                        .transition(.opacity)
+                    Group {
+                        if model.isUnsyncedLyrics {
+                            UnsyncedLyricsActions(model: model, size: 12)
+                        } else {
+                            ManualSearchHint(model: model, size: 12)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(.regularMaterial))
+                    .environment(\.colorScheme, controlColorScheme(for: appearance))
+                    .padding(.bottom, 6)
+                    .transition(.opacity)
                 }
             }
             .overlay(alignment: .topTrailing) {

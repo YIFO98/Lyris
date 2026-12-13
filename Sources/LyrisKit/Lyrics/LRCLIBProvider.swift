@@ -45,9 +45,12 @@ public struct LRCLIBProvider: LyricsProvider {
         for query in searchQueries(for: track) {
             try Task.checkCancellation()
             let records = try await search(query)
-            let candidates = records.map(\.candidate)
-            if let index = LyricsMatcher.bestIndex(candidates, for: track),
-               let document = Self.document(from: records[index]) {
+            let viable = records.compactMap { record -> (candidate: LyricsCandidate, document: LyricsDocument)? in
+                guard let document = Self.document(from: record) else { return nil }
+                return (record.candidate, document)
+            }
+            if let index = LyricsMatcher.bestIndex(viable.map(\.candidate), for: track) {
+                let document = viable[index].document
                 if document.kind != .unsynced { return .found(document) }
                 if fallback == nil { fallback = document }
             }
@@ -78,6 +81,7 @@ public struct LRCLIBProvider: LyricsProvider {
         let artist = TextNormalizer.primaryArtist(track.artist)
         let titleVariants = TextNormalizer.titleVariants(track.title)
         let artistVariants = TextNormalizer.artistVariants(artist)
+        let collaborators = TextNormalizer.artistCollaborators(track.artist)
         let titleScript = TextNormalizer.scriptVariant(title)
         let artistScript = TextNormalizer.scriptVariant(artist)
 
@@ -96,6 +100,9 @@ public struct LRCLIBProvider: LyricsProvider {
         append([("track_name", title), ("artist_name", artist)])
         for altArtist in artistVariants {
             append([("track_name", title), ("artist_name", altArtist)])
+        }
+        for collaborator in collaborators.prefix(3) {
+            append([("track_name", title), ("artist_name", collaborator)])
         }
         if titleScript != nil || artistScript != nil {
             append([("track_name", titleScript ?? title), ("artist_name", artistScript ?? artist)])
@@ -217,13 +224,19 @@ public struct LRCLIBProvider: LyricsProvider {
         var plainLyrics: String?
         var syncedLyrics: String?
 
+        var hasUsableSyncedLyrics: Bool {
+            guard let synced = syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !synced.isEmpty else { return false }
+            return !LRCParser.parse(synced, source: LRCLIBProvider.sourceName).lines.isEmpty
+        }
+
         var candidate: LyricsCandidate {
             LyricsCandidate(
                 title: trackName ?? "",
                 artist: artistName ?? "",
                 album: albumName ?? "",
                 duration: duration ?? 0,
-                hasSyncedLyrics: !(syncedLyrics ?? "").isEmpty
+                hasSyncedLyrics: hasUsableSyncedLyrics
             )
         }
     }

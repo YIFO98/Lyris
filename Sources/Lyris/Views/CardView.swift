@@ -556,6 +556,9 @@ private struct CardLyricLines: View {
                     if showsSecondLine && moment.current == nil && model.lyrics.state == .notFound {
                         ManualSearchHint(model: model, size: translationSize)
                             .opacity(0.78)
+                    } else if showsSecondLine && moment.current == nil && model.isUnsyncedLyrics {
+                        UnsyncedLyricsActions(model: model, size: translationSize)
+                            .opacity(0.78)
                     } else if showsSecondLine && !secondary.isEmpty {
                         // Clean, light system sans-serif for the translation so a
                         // heavy/display lyric font never turns the small card cluttered.
