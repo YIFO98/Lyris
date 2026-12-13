@@ -22,6 +22,8 @@ final class SharedTranslationController {
     private nonisolated static let requestTimeout: TimeInterval = 12
     private nonisolated static let maxPackBytes = 25 * 1024 * 1024
     private nonisolated static let maxContributionBytes = 1 * 1024 * 1024
+    /// Matches the gateway's per-request limit; the rest waits for next time.
+    private nonisolated static let maxContributionEntries = 250
 
     /// Strictly opt-in (`false` by default): Lyris never downloads the shared
     /// translation pack automatically unless the user turns this switch on.
@@ -232,7 +234,12 @@ final class SharedTranslationController {
                 candidateURLs: SharedTranslationSourceResolver.packURLs(configuredBaseURL: configuredBase),
                 userAgent: userAgent
             )
-            let deltaPack = localPack.delta(excluding: onlinePack)
+            var deltaPack = localPack.delta(excluding: onlinePack)
+            let heldBack = max(0, deltaPack.entries.count - Self.maxContributionEntries)
+            if heldBack > 0 {
+                let first = Array(deltaPack.entries.prefix(Self.maxContributionEntries))
+                deltaPack = SharedTranslationPack(generatedOn: deltaPack.generatedOn, count: first.count, entries: first)
+            }
 
             if deltaPack.entries.isEmpty {
                 self.isContributing = false
@@ -254,7 +261,11 @@ final class SharedTranslationController {
                 return
             }
 
-            let choice = self.confirmContributionAlert(delta: deltaPack, totalLocalCount: localPack.entries.count)
+            let choice = self.confirmContributionAlert(
+                delta: deltaPack,
+                totalLocalCount: localPack.entries.count,
+                heldBack: heldBack
+            )
             switch choice {
             case .cancel:
                 self.isContributing = false
@@ -330,7 +341,12 @@ final class SharedTranslationController {
         case cancel
     }
 
-    private func confirmContributionAlert(delta: SharedTranslationPack, totalLocalCount: Int) -> ContributionChoice {
+    private func confirmContributionAlert(
+        delta: SharedTranslationPack,
+        totalLocalCount: Int,
+        heldBack: Int
+    ) -> ContributionChoice {
+        let alreadyShared = max(0, totalLocalCount - delta.entries.count - heldBack)
         let previewLimit = 10
         let lines = delta.entries.prefix(previewLimit).map { entry in
             let artist = entry.artist ?? tr("未知歌手", "Unknown Artist")
@@ -340,8 +356,15 @@ final class SharedTranslationController {
         var previewText = lines.joined(separator: "\n")
         if delta.entries.count > previewLimit {
             previewText += "\n" + tr(
-                "…等共 \(delta.entries.count) 首新译文（本地其余 \(max(0, totalLocalCount - delta.entries.count)) 首已在共享词库中，自动跳过）",
-                "…and \(delta.entries.count - previewLimit) more new songs (\(max(0, totalLocalCount - delta.entries.count)) existing songs skipped automatically)"
+                "…等共 \(delta.entries.count) 首新译文（本地其余 \(alreadyShared) 首已在共享词库中，自动跳过）",
+                "…and \(delta.entries.count - previewLimit) more new songs (\(alreadyShared) existing songs skipped automatically)"
+            )
+        }
+
+        if heldBack > 0 {
+            previewText += "\n" + tr(
+                "另有 \(heldBack) 首超过单次 \(Self.maxContributionEntries) 首的上限，这次先不寄；这一批审核合并进词库后再点一次即可。",
+                "\(heldBack) more songs are over the \(Self.maxContributionEntries)-song limit for one submission; once this batch is merged, click again to send them."
             )
         }
 

@@ -28,10 +28,6 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    if (request.method === "OPTIONS") {
-      return jsonResponse({ ok: true }, 200);
-    }
-
     if (url.pathname === "/api/contribute/config" && request.method === "GET") {
       return jsonResponse({
         ok: true,
@@ -43,6 +39,12 @@ export default {
     }
 
     if (url.pathname === "/api/contribute" && request.method === "POST") {
+      // The native app sends no Origin; the portal page sends our own. Any
+      // other site would be spending its visitors' IPs on our rate limit.
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin) {
+        return jsonResponse({ ok: false, message: "Cross-site submissions are not accepted." }, 403);
+      }
       return handleContribute(request, url, env, ctx);
     }
 
@@ -100,18 +102,6 @@ async function handleContribute(request, url, env, ctx) {
     }
   }
 
-  const allowed = await checkRateLimit(clientIP, ctx);
-  if (!allowed) {
-    return jsonResponse(
-      {
-        ok: false,
-        status: "rate_limited",
-        message: "同一网络每小时最多提交 3 次投稿，请稍后再试。",
-      },
-      429
-    );
-  }
-
   const rawBuffer = await request.arrayBuffer();
   if (rawBuffer.byteLength === 0 || rawBuffer.byteLength > MAX_PAYLOAD_BYTES) {
     return jsonResponse({ ok: false, message: "投稿内容为空或超出 1 MB 限制。" }, 413);
@@ -127,6 +117,18 @@ async function handleContribute(request, url, env, ctx) {
   const validation = validateAndCleanPack(parsed);
   if (!validation.ok) {
     return jsonResponse({ ok: false, message: validation.error }, 400);
+  }
+
+  const allowed = await checkRateLimit(clientIP, ctx);
+  if (!allowed) {
+    return jsonResponse(
+      {
+        ok: false,
+        status: "rate_limited",
+        message: "同一网络每小时最多提交 3 次投稿，请稍后再试。",
+      },
+      429
+    );
   }
 
   const repo = env.CONTRIB_REPO || "YIFO98/Lyris-Translations";
@@ -277,18 +279,14 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
       },
     });
 
-  // 1. Read main branch SHA & main pack
-  const mainRefResp = await gh("/git/ref/heads/main");
-  if (!mainRefResp.ok) throw new Error(`GitHub ref HTTP ${mainRefResp.status}`);
-  const mainRef = await mainRefResp.json();
-  const mainSha = mainRef.object.sha;
-
-  const mainPack = await fetchBranchPack(gh, "main");
+  // 1. Main, read at one commit so the pack and its parent always agree.
+  const mainSha = await readRefSha(gh, "main");
+  if (!mainSha) throw new Error("GitHub ref main not found");
+  const mainPack = await fetchPackAt(gh, mainSha);
   const mainKeys = new Set(
     (mainPack.entries || []).map((e) => `${e.fingerprint}\u001f${e.targetLanguage}`)
   );
 
-  // Filter strictly against main first
   const notInMain = incomingEntries.filter(
     (e) => !mainKeys.has(`${e.fingerprint}\u001f${e.targetLanguage}`)
   );
@@ -301,29 +299,32 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
     };
   }
 
-  // 2. Check if rolling branch `community-contributions` already exists
-  let branchExists = false;
-  const branchRefResp = await gh(`/git/ref/heads/${ROLLING_BRANCH}`);
-  if (branchRefResp.ok) {
-    branchExists = true;
-  } else if (branchRefResp.status === 404) {
-    const createRef = await gh("/git/refs", {
-      method: "POST",
-      body: JSON.stringify({
-        ref: `refs/heads/${ROLLING_BRANCH}`,
-        sha: mainSha,
-      }),
-    });
-    if (!createRef.ok) throw new Error(`Create branch HTTP ${createRef.status}`);
-    branchExists = true;
+  // 2. The rolling branch. While its PR is open, keep adding to it. Once the
+  // PR is merged (a squash merge leaves the old commits on the branch) or
+  // closed, start the branch again from main, or the next PR conflicts.
+  let pr = await findOpenRollingPR(gh, repo);
+  let branchSha = await readRefSha(gh, ROLLING_BRANCH);
+  if (!pr || !branchSha) {
+    const resp = branchSha
+      ? await gh(`/git/refs/heads/${ROLLING_BRANCH}`, {
+          method: "PATCH",
+          body: JSON.stringify({ sha: mainSha, force: true }),
+        })
+      : await gh("/git/refs", {
+          method: "POST",
+          body: JSON.stringify({ ref: `refs/heads/${ROLLING_BRANCH}`, sha: mainSha }),
+        });
+    if (!resp.ok) throw new Error(`Reset branch HTTP ${resp.status}`);
+    branchSha = mainSha;
+    pr = null;
   }
+  const branchPack = branchSha === mainSha ? mainPack : await fetchPackAt(gh, branchSha);
 
-  const baseForMerge = branchExists ? await fetchBranchPack(gh, ROLLING_BRANCH) : mainPack;
   const map = new Map();
   for (const e of mainPack.entries || []) {
     map.set(`${e.fingerprint}\u001f${e.targetLanguage}`, e);
   }
-  for (const e of baseForMerge.entries || []) {
+  for (const e of branchPack.entries || []) {
     const k = `${e.fingerprint}\u001f${e.targetLanguage}`;
     if (!map.has(k)) map.set(k, e);
   }
@@ -340,12 +341,11 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
   }
 
   if (addedNow === 0) {
-    const openPR = await findOpenRollingPR(gh, repo);
     return {
       ok: true,
       status: "already_up_to_date",
       addedCount: 0,
-      prURL: openPR ? openPR.html_url : null,
+      prURL: pr ? pr.html_url : null,
       message: "这批译文已在待审队列中，无需重复提交。",
     };
   }
@@ -395,12 +395,8 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
       2
     ) + "\n";
 
-  // Atomic commit updating both translations-pack-v2.json and translations-meta.json
-  const branchHeadResp = await gh(`/git/ref/heads/${ROLLING_BRANCH}`);
-  if (!branchHeadResp.ok) throw new Error(`Read branch ref HTTP ${branchHeadResp.status}`);
-  const branchHeadSha = (await branchHeadResp.json()).object.sha;
-
-  const commitInfoResp = await gh(`/git/commits/${branchHeadSha}`);
+  // 3. One commit with both files, on top of the exact commit read above.
+  const commitInfoResp = await gh(`/git/commits/${branchSha}`);
   if (!commitInfoResp.ok) throw new Error(`Read base commit HTTP ${commitInfoResp.status}`);
   const baseTreeSha = (await commitInfoResp.json()).tree.sha;
 
@@ -423,31 +419,37 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
     body: JSON.stringify({
       message: `chore(pack): add ${addedNow} community sanitized translation(s)`,
       tree: newTreeSha,
-      parents: [branchHeadSha],
+      parents: [branchSha],
     }),
   });
   if (!newCommitResp.ok) throw new Error(`Create commit HTTP ${newCommitResp.status}`);
   const newCommitSha = (await newCommitResp.json()).sha;
 
+  // Not forced: if another submission moved the branch since it was read,
+  // GitHub refuses (422) instead of this commit dropping that one's songs.
   const updateRefResp = await gh(`/git/refs/heads/${ROLLING_BRANCH}`, {
     method: "PATCH",
-    body: JSON.stringify({ sha: newCommitSha }),
+    body: JSON.stringify({ sha: newCommitSha, force: false }),
   });
+  if (updateRefResp.status === 422) {
+    throw new Error("另一份投稿刚刚写入，请一分钟后再试");
+  }
   if (!updateRefResp.ok) throw new Error(`Update branch ref HTTP ${updateRefResp.status}`);
 
-  let pr = await findOpenRollingPR(gh, repo);
   const pendingTotal = mergedEntries.length - mainKeys.size;
+  const title = `共享词包社区投稿汇总（待审新增 ${pendingTotal} 首）`;
   if (!pr) {
     const prResp = await gh("/pulls", {
       method: "POST",
       body: JSON.stringify({
-        title: `共享词包社区投稿汇总（待审新增 ${pendingTotal} 首）`,
+        title,
         head: ROLLING_BRANCH,
         base: "main",
         body: [
           "由 `lyris.duyifo.com` 防刷脱敏网关自动校验并去重汇总：",
           `- 格式校验：\`formatVersion = 2\`，100% \`h1:\` 哈希键，**0 句歌词原文**`,
           `- 当前待审总新增：**${pendingTotal}** 首（主词库 ${mainKeys.size} 首 → 合并后 ${mergedEntries.length} 首）`,
+          "- 每次投稿是一个单独的提交，可以逐个提交审阅。",
           "",
           "最近新增曲目：",
           ...newlyAddedNames.slice(0, 20).map((n) => `- ${n}`),
@@ -457,6 +459,8 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
     if (prResp.ok) {
       pr = await prResp.json();
     }
+  } else {
+    await gh(`/pulls/${pr.number}`, { method: "PATCH", body: JSON.stringify({ title }) });
   }
 
   return {
@@ -467,18 +471,23 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
   };
 }
 
-async function fetchBranchPack(gh, branch) {
-  const resp = await gh(`/contents/${PACK_PATH}?ref=${encodeURIComponent(branch)}`);
-  if (resp.status === 404) {
-    return { entries: [], _sha: null };
-  }
-  if (!resp.ok) throw new Error(`Read ${branch} pack HTTP ${resp.status}`);
-  const meta = await resp.json();
-  const rawResp = await fetch(meta.download_url);
-  if (!rawResp.ok) throw new Error(`Download ${branch} pack HTTP ${rawResp.status}`);
-  const pack = await rawResp.json();
-  pack._sha = meta.sha;
-  return pack;
+async function readRefSha(gh, branch) {
+  const resp = await gh(`/git/ref/heads/${branch}`);
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error(`GitHub ref ${branch} HTTP ${resp.status}`);
+  return (await resp.json()).object.sha;
+}
+
+// Through the API at a commit SHA, never raw.githubusercontent.com: raw is
+// cached for five minutes, and a stale read would rewrite the pack without
+// the songs another submission added in that time.
+async function fetchPackAt(gh, commitSha) {
+  const resp = await gh(`/contents/${PACK_PATH}?ref=${encodeURIComponent(commitSha)}`, {
+    headers: { Accept: "application/vnd.github.raw" },
+  });
+  if (resp.status === 404) return { entries: [] };
+  if (!resp.ok) throw new Error(`Read pack at ${commitSha.slice(0, 7)} HTTP ${resp.status}`);
+  return JSON.parse(await resp.text());
 }
 
 async function findOpenRollingPR(gh, repo) {
@@ -502,9 +511,6 @@ function jsonResponse(obj, status = 200) {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, X-Turnstile-Token",
     },
   });
 }
