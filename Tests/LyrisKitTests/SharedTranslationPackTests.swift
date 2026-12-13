@@ -30,17 +30,17 @@ final class SharedTranslationPackTests: XCTestCase {
             configuredBaseURL: "https://lyris.example.com/"
         )
         XCTAssertEqual(withMirror.map(\.absoluteString), [
-            "https://lyris.example.com/translations-pack.json",
-            "https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json",
-            "https://ghfast.top/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json",
+            "https://lyris.example.com/translations-pack-v2.json",
+            "https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack-v2.json",
+            "https://ghfast.top/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack-v2.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack-v2.json",
         ])
 
         let withoutMirror = SharedTranslationSourceResolver.packURLs(configuredBaseURL: "   ")
         XCTAssertEqual(withoutMirror.count, 3)
         XCTAssertEqual(
             withoutMirror.first?.absoluteString,
-            "https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json"
+            "https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack-v2.json"
         )
 
         // Insecure non-loopback HTTP base URL is ignored; loopback HTTP is allowed for local QA.
@@ -54,7 +54,7 @@ final class SharedTranslationPackTests: XCTestCase {
         )
         XCTAssertEqual(
             loopbackAllowed.first?.absoluteString,
-            "http://127.0.0.1:8765/translations-pack.json"
+            "http://127.0.0.1:8765/translations-pack-v2.json"
         )
     }
 
@@ -274,7 +274,7 @@ final class SharedTranslationPackTests: XCTestCase {
         // Second artist ("Alpha") to verify deterministic artist/title sorting
         let alphaLines = ["First snow"]
         await store.storeTranslations(
-            ["First snow": "初雪"],
+            ["First snow": "初雪", "Alpha Centauri": "Alpha Centauri"],
             lyricsKey: "first snow|alpha|195",
             identity: "openai:https://api.deepseek.com|deepseek-flash",
             targetLanguage: "zh-Hans",
@@ -300,11 +300,12 @@ final class SharedTranslationPackTests: XCTestCase {
         )
 
         let exported = await store.exportSanitizedPack(generatedOn: "2026-12-12")
-        XCTAssertEqual(exported.formatVersion, 1)
+        XCTAssertEqual(exported.formatVersion, 2)
         XCTAssertEqual(exported.generatedOn, "2026-12-12")
         XCTAssertEqual(exported.count, 2)
         XCTAssertEqual(exported.entries.map(\.artist), ["Alpha", "Zeta"])
-        XCTAssertEqual(exported.entries.last?.translations["Golden hour"], "落日熔金之时")
+        XCTAssertEqual(exported.entries.last?.translations[SharedLineKey.key(for: "Golden hour")], "落日熔金之时")
+        XCTAssertNil(exported.entries.last?.translations["Golden hour"])
         XCTAssertEqual(exported.entries.last?.style, "poetic")
 
         let jsonData = try exported.encodedPrettyJSON()
@@ -317,6 +318,13 @@ final class SharedTranslationPackTests: XCTestCase {
         XCTAssertFalse(jsonText.contains("appleMusic"))
         XCTAssertFalse(jsonText.contains("my-private-gateway"))
         XCTAssertFalse(jsonText.contains("系统直译不导出"))
+        // No lyric text: lines are replaced by their hashes.
+        XCTAssertFalse(jsonText.contains("\"Golden hour\""))
+        XCTAssertFalse(jsonText.contains("\"First snow\""))
+        XCTAssertTrue(jsonText.contains("\"h1:d826d27be54d90af\""))
+        // A line left as it was is not exported at all.
+        XCTAssertFalse(jsonText.contains("Alpha Centauri"))
+        XCTAssertEqual(exported.entries.first?.translations.count, 1)
 
         // Round-trip decode into a clean store works out of the box.
         let cleanDir = directory.appendingPathComponent("CleanReceiver", isDirectory: true)
@@ -325,5 +333,84 @@ final class SharedTranslationPackTests: XCTestCase {
         let imported = await receiverStore.importSharedPack(decoded)
         XCTAssertEqual(imported.imported, 2)
         XCTAssertEqual(imported.skippedExisting, 0)
+
+        // The receiver has only hashes, yet its lyrics get translated.
+        let hit = await TranslationArchive(store: receiverStore).lookup(
+            makeDocument(dupLines),
+            for: Track(id: "spotify:track:golden", title: "Golden Hour", artist: "Zeta", album: "", duration: 182),
+            targetLanguage: "zh-Hans"
+        )
+        XCTAssertEqual(hit?.document.lines.first?.translation, "落日熔金之时")
+        XCTAssertEqual(hit?.identity, "community:shared~poetic")
+    }
+
+    // MARK: - Hashed Line Keys (format 2)
+
+    func testSharedLineKeyIsShortStableAndMatchesTheSyncScript() {
+        // Same values as `sha256(line.encode("utf-8")).hexdigest()[:16]` in
+        // scripts/sync-translations-pack.sh.
+        XCTAssertEqual(SharedLineKey.key(for: "Golden hour"), "h1:d826d27be54d90af")
+        XCTAssertEqual(SharedLineKey.key(for: "First snow"), "h1:ab6d20c5b42bc75e")
+        XCTAssertEqual(SharedLineKey.key(for: "夜に駆ける"), "h1:6fe76f84da5e87b6")
+        XCTAssertEqual(SharedLineKey.key(for: "h1:d826d27be54d90af"), "h1:d826d27be54d90af")
+        XCTAssertTrue(SharedLineKey.isHashed("h1:d826d27be54d90af"))
+        XCTAssertFalse(SharedLineKey.isHashed("h1:D826D27BE54D90AF"))
+        XCTAssertFalse(SharedLineKey.isHashed("Golden hour"))
+
+        let mixed = SharedLineKey.hashed(["Golden hour": "plain wins", "h1:d826d27be54d90af": "hashed", "First snow": "初雪"])
+        XCTAssertEqual(mixed, ["h1:d826d27be54d90af": "plain wins", "h1:ab6d20c5b42bc75e": "初雪"])
+    }
+
+    func testPlannerAppliesHashedKeysAndCountsCoveredLines() {
+        let lines = ["Golden hour", "First snow", "Golden hour", "  "]
+        let translations = SharedLineKey.hashed(["Golden hour": "落日熔金", "First snow": "初雪"])
+        let applied = TranslationPlanner.apply(translations, to: makeDocument(lines))
+        XCTAssertEqual(applied.lines.map(\.translation), ["落日熔金", "初雪", "落日熔金", nil])
+
+        let unique = TranslationPlanner.uniqueLines(in: makeDocument(lines))
+        XCTAssertEqual(TranslationPlanner.coveredLineCount(of: unique, in: translations), 2)
+        XCTAssertEqual(TranslationPlanner.coveredLineCount(of: unique, in: ["h1:0000000000000000": "无关"]), 0)
+    }
+
+    func testSharedEntryThatFitsNoLineDoesNotHideTheSong() async {
+        let store = LyricsStore(rootDirectory: directory)
+        let lines = ["Golden hour"]
+        let fingerprint = TranslationPlanner.fingerprint(of: lines)
+        // What Lyris 2.1.0 would make of a format-2 pack it cannot read:
+        // the entry is stored, but none of its keys is a line of the song.
+        await store.storeTranslations(
+            ["h1:0000000000000000": "对不上"],
+            lyricsKey: "golden hour|zeta|182",
+            identity: TranslationIdentity.sharedPack,
+            targetLanguage: "zh-Hans",
+            fingerprint: fingerprint
+        )
+        let track = Track(id: "spotify:track:golden", title: "Golden Hour", artist: "Zeta", album: "", duration: 182)
+        let miss = await TranslationArchive(store: store).lookup(makeDocument(lines), for: track, targetLanguage: "zh-Hans")
+        XCTAssertNil(miss)
+
+        await store.storeTranslations(
+            ["Golden hour": "系统直译"],
+            lyricsKey: "golden hour|zeta|182",
+            identity: "apple:en",
+            targetLanguage: "zh-Hans",
+            fingerprint: fingerprint
+        )
+        let system = await TranslationArchive(store: store).lookup(makeDocument(lines), for: track, targetLanguage: "zh-Hans")
+        XCTAssertEqual(system?.identity, "apple:en")
+    }
+
+    func testNewerFormatIsNotImported() async throws {
+        let rawJSON = """
+        {"formatVersion": 3, "entries": [{"lyricsKey": "a|b|1", "targetLanguage": "zh-Hans",
+          "fingerprint": "fp", "translations": {"h1:d826d27be54d90af": "x"}}]}
+        """
+        let pack = try JSONDecoder().decode(SharedTranslationPack.self, from: Data(rawJSON.utf8))
+        XCTAssertFalse(pack.isReadable)
+        let result = await LyricsStore(rootDirectory: directory).importSharedPack(pack)
+        XCTAssertEqual(result.imported, 0)
+
+        XCTAssertTrue(SharedTranslationPack(formatVersion: 1, entries: []).isReadable)
+        XCTAssertTrue(SharedTranslationPack(entries: []).isReadable)
     }
 }

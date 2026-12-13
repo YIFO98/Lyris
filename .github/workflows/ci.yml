@@ -37,6 +37,10 @@ jobs:
         run: scripts/build-app.sh --zip
       - name: Music scripting codes
         run: scripts/sdef-check.sh
+      - name: Update manifest signing round trip
+        run: scripts/update-tool-check.sh
+      - name: Shared pack has no lyric text
+        run: scripts/translations-pack-check.sh
       - name: Check Translation is weak-linked (macOS 14 support)
         run: |
           otool -l .build/Lyris.app/Contents/MacOS/Lyris | grep -B3 "Translation.framework"

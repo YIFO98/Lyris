@@ -1853,8 +1853,8 @@ private struct TranslationSettings: View {
             SettingsNote(
                 privacyPledge,
                 details: tr(
-                    "本地已有的非系统译文永远保持优先，绝不会被共享词库覆盖；命中共享词库后直接按 0 消耗显示双语歌词，无需填写任何 API Key。点击「导出我的脱敏译文贡献包…」只会把非系统译文整理成静态 JSON，自动剔除所有翻译时间（storedAt）、播放器来源（source）与接口地址。",
-                    "Your own non-system local translations always take priority and are never overwritten. Songs matched from the shared pack display bilingual lyrics at zero API cost without needing an API key. “Export My Sanitized Translations…” outputs a clean static JSON containing only lyric fingerprints and translated lines, stripping all timestamps (storedAt), player sources (source), and custom API endpoints."
+                    "本地已有的非系统译文永远保持优先，绝不会被共享词库覆盖；命中共享词库后直接按 0 消耗显示双语歌词，无需填写任何 API Key。点击「导出我的脱敏译文贡献包…」只会把非系统译文整理成静态 JSON：歌词原句换成哈希、不带原文，并剔除所有翻译时间（storedAt）、播放器来源（source）与接口地址；歌名和歌手仍在文件里。",
+                    "Your own non-system local translations always take priority and are never overwritten. Songs matched from the shared pack display bilingual lyrics at zero API cost without needing an API key. “Export My Sanitized Translations…” writes a static JSON of your non-system translations: original lines are replaced by hashes (no lyric text), and all timestamps (storedAt), player sources (source) and custom API endpoints are stripped. Song titles and artists stay in the file."
                 )
             )
         }

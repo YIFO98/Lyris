@@ -1,13 +1,26 @@
 import Foundation
 
-/// Static, privacy-first community translation bundle (`translations-pack.json`).
+/// Static, privacy-first community translation bundle (`translations-pack-v2.json`).
 ///
 /// Downloaded in full as a single read-only static JSON file and matched
 /// completely offline on the user's Mac by `(fingerprint, targetLanguage)` and
 /// `lyricsKey`, so Lyris never queries any server per song and never transmits
 /// listening history.
+///
+/// Format 2 carries no lyric text: each translation is keyed by
+/// `SharedLineKey.key(for:)` of its original line, so the pack only works for
+/// someone who already has the lyrics. Format 1 keyed translations by the
+/// original lines themselves; Lyris still reads it (a local file, an older
+/// export) but never writes it.
 public struct SharedTranslationPack: Codable, Equatable, Sendable {
-    public static let currentFormatVersion = 1
+    public static let currentFormatVersion = 2
+    public static let oldestReadableFormatVersion = 1
+
+    /// False for a pack written by a newer Lyris in a format this one
+    /// cannot read.
+    public var isReadable: Bool {
+        (Self.oldestReadableFormatVersion...Self.currentFormatVersion).contains(formatVersion)
+    }
 
     public struct Entry: Codable, Equatable, Sendable {
         public var lyricsKey: String
@@ -123,11 +136,51 @@ public struct SharedTranslationPack: Codable, Equatable, Sendable {
     }
 }
 
-/// Ordered China-direct and global one-way `GET` URLs for `translations-pack.json`.
+/// Keys of a format-2 pack: a short SHA-256 of the original line instead of
+/// the line itself. Lyris hashes the lines of the lyrics it is showing and
+/// looks those up, so translations still land on the right lines, while the
+/// pack itself does not carry the lyrics.
+public enum SharedLineKey {
+    public static let prefix = "h1:"
+    static let hexLength = 16
+
+    /// The key for one line, exactly as Lyris stores it (already trimmed).
+    /// A key that is already hashed is returned unchanged.
+    public static func key(for line: String) -> String {
+        if isHashed(line) { return line }
+        let hex = UpdateVerifier.sha256Hex(of: Data(line.utf8))
+        return prefix + String(hex.prefix(hexLength))
+    }
+
+    public static func isHashed(_ key: String) -> Bool {
+        guard key.hasPrefix(prefix) else { return false }
+        let hex = key.dropFirst(prefix.count)
+        return hex.count == hexLength && hex.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+
+    /// `translations` with every key hashed. When a hashed and a plain key
+    /// name the same line, the plain one wins.
+    public static func hashed(_ translations: [String: String]) -> [String: String] {
+        var result: [String: String] = [:]
+        for (line, translation) in translations where isHashed(line) {
+            result[line] = translation
+        }
+        for (line, translation) in translations where !isHashed(line) {
+            result[key(for: line)] = translation
+        }
+        return result
+    }
+}
+
+/// Ordered China-direct and global one-way `GET` URLs for the shared pack.
 public enum SharedTranslationSourceResolver {
     public static let defaultGitHubRepo = "YIFO98/Lyris-Translations"
     public static let defaultBranch = "main"
-    public static let packFileName = "translations-pack.json"
+    /// Format 2. Lyris 2.1.0 reads `translations-pack.json` and does not
+    /// understand hashed keys, so the new format lives under a new name and
+    /// the old file is no longer published: 2.1.0 then reports that the
+    /// pack is not available instead of importing songs it cannot show.
+    public static let packFileName = "translations-pack-v2.json"
     public static let domesticMirrorPrefixes: [String] = [
         "https://ghfast.top/",
         "https://gh-proxy.com/",
@@ -176,11 +229,10 @@ public enum SharedTranslationSourceResolver {
         return nil
     }
 
-    /// Ordered one-way `GET` candidate URLs for `translations-pack.json`:
-    /// 1) `{configuredBaseURL}/translations-pack.json` (Cloudflare Pages China-direct mirror)
-    /// 2) `https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json`
-    /// 3) `https://ghfast.top/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json`
-    /// 4) `https://gh-proxy.com/https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack.json`
+    /// Ordered one-way `GET` candidate URLs for `packFileName`:
+    /// 1) `{configuredBaseURL}/translations-pack-v2.json` (the project's own download site)
+    /// 2) `https://raw.githubusercontent.com/YIFO98/Lyris-Translations/main/translations-pack-v2.json`
+    /// 3) and 4) the same raw URL behind `ghfast.top` and `gh-proxy.com`
     public static func packURLs(
         configuredBaseURL: String? = nil,
         repo: String = defaultGitHubRepo,
@@ -200,8 +252,9 @@ public enum SharedTranslationSourceResolver {
     private static func validatePackBaseURL(_ raw: String) throws -> URL? {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasSuffix("/" + packFileName) {
-            trimmed.removeLast(("/" + packFileName).count)
+        for name in [packFileName, "translations-pack.json"] where trimmed.hasSuffix("/" + name) {
+            trimmed.removeLast(("/" + name).count)
+            break
         }
         return try UpdateSourceResolver.validateBaseURL(trimmed)
     }

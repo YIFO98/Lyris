@@ -187,13 +187,10 @@ struct AboutUpdateCard: View {
                                 .controlSize(.small)
                             }
                         }
-                        Text(tr(
-                            "留空时自动优先走国内直连源，失败时回退到 GitHub 官方源与加速镜像；全程校验 SHA-256 与 Ed25519 数字签名。仅支持 https://（本机测试可用 http://127.0.0.1）。",
-                            "Leave empty to try the direct mirror first, then official GitHub Releases and fallback mirrors—verified with SHA-256 and Ed25519 signatures. Requires https:// (http://127.0.0.1 allowed for local testing)."
-                        ))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        Text(Self.sourceNote(signed: updater.verifiesSignatures, direct: updater.hasDirectSource))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.top, 8)
@@ -221,7 +218,9 @@ struct AboutUpdateCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text(tr("支持国内直连更新与 Ed25519 签名校验", "Supports China-direct updates with Ed25519 verification"))
+                Text(updater.verifiesSignatures
+                    ? tr("支持国内直连更新与 Ed25519 签名校验", "Supports China-direct updates with Ed25519 verification")
+                    : tr("从 GitHub 官方仓库检查更新", "Checks the official GitHub repository for updates"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -279,7 +278,9 @@ struct AboutUpdateCard: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                Text(tr("正在校验签名并安装更新，即将自动重启…", "Verifying signature and installing; restarting shortly…"))
+                Text(updater.verifiesSignatures
+                    ? tr("正在校验签名并安装更新，即将自动重启…", "Verifying signature and installing; restarting shortly…")
+                    : tr("正在安装更新，即将自动重启…", "Installing; restarting shortly…"))
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -383,6 +384,29 @@ struct AboutUpdateCard: View {
             shape.fill(BrandBackdrop.coral.opacity(0.09))
             shape.strokeBorder(BrandBackdrop.coral.opacity(0.28), lineWidth: 0.6)
         }
+    }
+
+    /// What the sources are and what is checked, for the build at hand: a
+    /// build without an update public key checks no signature and uses
+    /// GitHub alone, and must not say otherwise. The two outside mirrors
+    /// are named, since a request to them shows them the user's address.
+    private static func sourceNote(signed: Bool, direct: Bool) -> String {
+        guard signed else {
+            return tr(
+                "这个构建没有内置更新公钥：只从 GitHub 官方仓库检查和下载更新，核对 SHA-256，不接受其他更新源。",
+                "This build carries no update public key: it checks and downloads from the official GitHub repository only, verifies SHA-256, and takes no other source."
+            )
+        }
+        if direct {
+            return tr(
+                "留空时自动优先走国内直连源，失败时回退到 GitHub 官方源，再到第三方加速镜像（ghfast.top、gh-proxy.com）；全程校验 SHA-256 与 Ed25519 数字签名。仅支持 https://（本机测试可用 http://127.0.0.1）。",
+                "Leave empty to try the direct mirror first, then official GitHub Releases, then third-party mirrors (ghfast.top, gh-proxy.com)—verified with SHA-256 and Ed25519 signatures. Requires https:// (http://127.0.0.1 allowed for local testing)."
+            )
+        }
+        return tr(
+            "留空时先连 GitHub 官方源，连不上再试第三方加速镜像（ghfast.top、gh-proxy.com）；全程校验 SHA-256 与 Ed25519 数字签名。仅支持 https://（本机测试可用 http://127.0.0.1）。",
+            "Leave empty to use official GitHub Releases first, then third-party mirrors (ghfast.top, gh-proxy.com)—verified with SHA-256 and Ed25519 signatures. Requires https:// (http://127.0.0.1 allowed for local testing)."
+        )
     }
 
     private static func formatTimestamp(_ date: Date) -> String {

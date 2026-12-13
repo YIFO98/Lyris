@@ -138,6 +138,16 @@ final class UpdateController {
         }
     }
 
+    /// Whether this build checks Ed25519 signatures, which takes an update
+    /// public key. Without one it takes updates from the official GitHub
+    /// repository only and checks their SHA-256. The interface says which,
+    /// so that it never claims a check that did not happen.
+    var verifiesSignatures: Bool { !effectivePublicKeyBase64.isEmpty }
+
+    /// Whether this build was given a download source of its own to try
+    /// before GitHub.
+    var hasDirectSource: Bool { effectiveConfiguredBaseURL != nil }
+
     func isSkipped(_ release: UpdateRelease) -> Bool {
         !skippedVersion.isEmpty && skippedVersion == release.version
     }
