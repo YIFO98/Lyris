@@ -10,7 +10,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     init(model: AppModel) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 660),
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -23,8 +23,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.minSize = NSSize(width: 580, height: 520)
-        window.maxSize = NSSize(width: 720, height: 960)
+        window.minSize = NSSize(width: 620, height: 520)
+        window.maxSize = NSSize(width: 820, height: 980)
         window.appearance = NSAppearance(named: .darkAqua)
 
         let hostingView = NSHostingView(rootView: SettingsView(model: model))
@@ -34,7 +34,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) {
-            window.setContentSize(NSSize(width: 600, height: 660))
+            window.setContentSize(NSSize(width: 640, height: 680))
             window.center()
         }
         window.setFrameAutosaveName(Self.autosaveName)

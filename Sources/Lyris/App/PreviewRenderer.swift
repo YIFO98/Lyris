@@ -40,6 +40,7 @@ enum PreviewRenderer {
         ], source: "Preview")
         model.player.showPreview(track: track, position: 7, artwork: sampleArtwork())
         model.lyrics.showPreview(document, for: track)
+        seedPreviewHistory(on: model)
 
         // `LYRIS_PREVIEW_SET=accessibility`: no pictures; the windows stay
         // up for CI to read their accessibility trees.
@@ -296,6 +297,64 @@ enum PreviewRenderer {
         checkSettingsWindow(to: folder)
     }
 
+    private static func seedPreviewHistory(on model: AppModel) {
+        let now = Date()
+        func sampleEntry(
+            title: String,
+            artist: String,
+            album: String,
+            source: PlayerSource,
+            plays: [(hoursAgo: Double, seconds: Double)]
+        ) -> ListeningHistoryStore.StoredEntry {
+            let key = ListeningTrackRecord.makeKey(title: title, artist: artist, source: source)
+            let events = plays.map {
+                ListeningPlayEvent(playedAt: now.addingTimeInterval(-$0.hoursAgo * 3600), listenedSeconds: $0.seconds)
+            }
+            let record = ListeningTrackRecord(
+                key: key,
+                title: title,
+                artist: artist,
+                album: album,
+                source: source,
+                durationSeconds: plays.first?.seconds ?? 210,
+                plays: events
+            )
+            let fakeURL = URL(fileURLWithPath: "/tmp").appendingPathComponent(ListeningTrackRecord.fileName(for: record))
+            return ListeningHistoryStore.StoredEntry(fileURL: fakeURL, record: record)
+        }
+
+        model.history.showPreview([
+            sampleEntry(
+                title: "晴天",
+                artist: "周杰伦",
+                album: "叶惠美",
+                source: .appleMusic,
+                plays: [(1.2, 269), (6.5, 269), (28, 269), (54, 269)]
+            ),
+            sampleEntry(
+                title: "Morning Light",
+                artist: "Lyris Preview",
+                album: "Aurora",
+                source: .spotify,
+                plays: [(0.4, 200), (14, 200), (48, 200)]
+            ),
+            sampleEntry(
+                title: "夜に駆ける",
+                artist: "YOASOBI",
+                album: "THE BOOK",
+                source: .spotify,
+                plays: [(3.0, 261), (36, 261)]
+            ),
+            sampleEntry(
+                title: "七里香",
+                artist: "周杰伦",
+                album: "七里香",
+                source: .appleMusic,
+                plays: [(5.0, 299), (72, 299)]
+            ),
+        ])
+    }
+
     /// Opens the real settings window and reports what the window server
     /// got: a title bar with its buttons, and the window's own tab bar
     /// drawn under them. Prints one SETTINGS-CHECK line and draws the whole
@@ -323,6 +382,7 @@ enum PreviewRenderer {
             ("settings-window-desktop", "desktopLyrics", savedStyle),
             ("settings-window-lyrics", "lyrics", savedStyle),
             ("settings-window-translation", "translation", savedStyle),
+            ("settings-window-history", "history", savedStyle),
             ("settings-window-controls", "controls", savedStyle),
             ("settings-window-brand", "general", .brand),
             ("settings-window-solid", "general", .solid),

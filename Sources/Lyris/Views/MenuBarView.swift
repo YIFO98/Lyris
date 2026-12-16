@@ -69,13 +69,18 @@ struct MenuBarView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 11) {
             OpensWindowButton {
                 model.openLyricsWindow()
             } label: {
                 Label(tr("歌词窗口", "Lyrics"), systemImage: "quote.bubble")
             }
-            Spacer()
+            OpensWindowButton {
+                model.openHistorySettings()
+            } label: {
+                Label(tr("足迹", "History"), systemImage: "clock.arrow.circlepath")
+            }
+            Spacer(minLength: 4)
             PopupStyleMenu(model: model)
             OpensWindowButton {
                 model.openSettings()

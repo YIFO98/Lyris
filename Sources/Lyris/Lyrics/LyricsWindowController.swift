@@ -335,6 +335,7 @@ private struct LyricsToolbar: View {
                 Button(tr("时间校准归零", "Reset timing offset")) { preferences.lyricOffset = 0 }
                     .disabled(preferences.lyricOffset == 0)
                 Divider()
+                Button(tr("听歌足迹与统计…", "Listening History & Stats…")) { model.openHistorySettings() }
                 Button(tr("打开设置…", "Open Settings…")) { model.openSettings() }
                     .keyboardShortcut(",", modifiers: .command)
             } label: {

@@ -109,6 +109,29 @@ struct PlayerBridge: Sendable {
         }
     }
 
+    /// Music only: plays a matching track already in the user's Music Library
+    /// (`shared track` or `file track`). Returns `false` when the song is an
+    /// online catalog stream that has not been added to the Library.
+    func playMusicLibraryTrack(title: String, artist: String, duration: TimeInterval) async throws -> Bool {
+        guard source == .appleMusic else { return false }
+        return try await Self.events.perform {
+            guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+            app.timeout = 5
+            return try Self.guarded(app) {
+                guard let libTrack = Self.findLibraryTrack(
+                    app,
+                    title: title,
+                    artist: artist,
+                    duration: duration
+                ) else {
+                    return false
+                }
+                try app.send(Music.suite, Music.play, direct: libTrack)
+                return true
+            }
+        }
+    }
+
     /// Music only: the songs around the playing one in its playlist, as
     /// lines for `MusicUpNextOutput`; "unavailable" when the playing song
     /// has no playlist (Apple Music's online pages), empty at the end of one.

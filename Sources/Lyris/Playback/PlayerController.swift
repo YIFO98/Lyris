@@ -77,6 +77,8 @@ final class PlayerController {
     @ObservationIgnored private var exportedArtworkPath: String?
     /// Asked for a cover when Music hands none over; set by the app model.
     @ObservationIgnored var artworkFallback: (@Sendable (Track) async -> URL?)?
+    /// Notified on every live reading (excluding static previews) for local listening history tracking.
+    @ObservationIgnored var onLiveSnapshot: (@MainActor (PlayerSnapshot, PlayerSource, TimeInterval) -> Void)?
     /// What the fallback answered for each song this session, so playing
     /// a song again does not ask again.
     @ObservationIgnored private var fallbackCovers: [String: URL?] = [:]
@@ -356,6 +358,7 @@ final class PlayerController {
         lastStates[quitSource] = nil
         if quitSource == source {
             update(snapshot: .stopped, at: now)
+            onLiveSnapshot?(.stopped, quitSource, now)
         }
     }
 
@@ -411,6 +414,9 @@ final class PlayerController {
         }
         guard let reading = readings[source] else { return }
         update(snapshot: reading.snapshot, at: reading.time)
+        if let snapshot = reading.snapshot {
+            onLiveSnapshot?(snapshot, source, reading.time)
+        }
     }
 
     private func read(_ candidate: PlayerSource) async -> Reading? {

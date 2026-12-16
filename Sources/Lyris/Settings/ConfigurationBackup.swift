@@ -51,6 +51,7 @@ struct ConfigurationBackup: Codable {
         var lyricOffset: Double
         var findsLyricsByOtherName: Bool?
         var findsMusicArtworkOnline: Bool?
+        var recordsListeningHistory: Bool?
     }
 
     struct TranslationSection: Codable {
@@ -158,7 +159,8 @@ struct ConfigurationBackup: Codable {
                 sweepLyrics: prefs.sweepLyrics,
                 lyricOffset: prefs.lyricOffset,
                 findsLyricsByOtherName: prefs.findsLyricsByOtherName,
-                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline
+                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline,
+                recordsListeningHistory: prefs.recordsListeningHistory
             )
         }
 
@@ -269,6 +271,9 @@ struct ConfigurationBackup: Codable {
             }
             if let value = section.findsMusicArtworkOnline {
                 prefs.findsMusicArtworkOnline = value
+            }
+            if let value = section.recordsListeningHistory {
+                prefs.recordsListeningHistory = value
             }
             model.relayoutOverlays()
             applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))

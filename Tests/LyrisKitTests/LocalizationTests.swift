@@ -28,6 +28,11 @@ final class LocalizationTests: XCTestCase {
         L10n.language = .english
         XCTAssertEqual(TranslationStyle.poetic.title, "Poetic, rhymed")
         XCTAssertEqual(HotkeyAction.toggleLyrics.title, "Show / hide lyrics")
+        XCTAssertEqual(ListeningTimeRange.last7Days.title, "Last 7 Days")
+        XCTAssertEqual(ListeningSourceFilter.all.title, "All")
+        XCTAssertEqual(ListeningSortOrder.mostPlayed.title, "Most Played")
+        XCTAssertEqual(ListeningHistoryExportFormat.markdown.title, "Markdown Playlist (.md)")
+        XCTAssertEqual(ListeningExportPostAction.keep.title, "Export and keep records")
     }
 
     /// Names written to disk must not change with the interface language.

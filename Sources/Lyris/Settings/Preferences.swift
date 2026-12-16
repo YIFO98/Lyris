@@ -372,6 +372,12 @@ final class Preferences {
         didSet { defaults.set(findsMusicArtworkOnline, forKey: Keys.findsMusicArtworkOnline) }
     }
 
+    /// Records qualified local plays (`>= 30s` or `>= 50%` of song length) under
+    /// `~/Library/Application Support/Lyris/History/` with zero network uploads.
+    var recordsListeningHistory: Bool {
+        didSet { defaults.set(recordsListeningHistory, forKey: Keys.recordsListeningHistory) }
+    }
+
     /// Automatically stores new translations inside `<Artist>/` subfolders.
     var organizesArchiveByArtist: Bool {
         didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
@@ -697,6 +703,7 @@ final class Preferences {
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
         findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
         findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? false
+        recordsListeningHistory = defaults.object(forKey: Keys.recordsListeningHistory) as? Bool ?? true
         appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
@@ -782,6 +789,7 @@ final class Preferences {
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
         static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
         static let findsMusicArtworkOnline = "v2.music.artworkLookup"
+        static let recordsListeningHistory = "v2.history.enabled"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

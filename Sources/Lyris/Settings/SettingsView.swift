@@ -12,6 +12,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case desktopLyrics
     case lyrics
     case translation
+    case history
     case controls
     case about
 
@@ -24,6 +25,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .desktopLyrics: tr("外观", "Appearance")
         case .lyrics: tr("歌词", "Lyrics")
         case .translation: tr("翻译", "Translation")
+        case .history: tr("足迹", "History")
         case .controls: tr("快捷键", "Shortcuts")
         case .about: tr("关于", "About")
         }
@@ -36,6 +38,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .desktopLyrics: "paintpalette"
         case .lyrics: "quote.bubble"
         case .translation: "character.bubble"
+        case .history: "clock.arrow.circlepath"
         case .controls: "keyboard"
         case .about: "info.circle"
         }
@@ -62,7 +65,7 @@ struct SettingsView: View {
                 .frame(height: 32)
                 .padding(.top, 2)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     ForEach(SettingsTab.allCases) { tab in
                         SettingsTabButton(
                             tab: tab,
@@ -72,7 +75,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             }
 
@@ -87,13 +90,14 @@ struct SettingsView: View {
                 case .desktopLyrics: DesktopLyricsSettings(model: model)
                 case .lyrics: LyricsSettings(model: model)
                 case .translation: TranslationSettings(model: model)
+                case .history: ListeningHistorySettingsView(model: model)
                 case .controls: ControlsSettings(model: model)
                 case .about: AboutSettings(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 580, minHeight: 520)
+        .frame(minWidth: 620, minHeight: 520)
         .ignoresSafeArea(.container, edges: .top)
         .settingsTheme(model: model)
     }
@@ -103,6 +107,7 @@ struct SettingsView: View {
         [
             ("general", AnyView(GeneralSettings(model: model))),
             ("translation", AnyView(TranslationSettings(model: model))),
+            ("history", AnyView(ListeningHistorySettingsView(model: model))),
             ("about", AnyView(AboutSettings(model: model))),
         ]
     }
@@ -329,6 +334,29 @@ private struct GeneralSettings: View {
                 )
             }
 
+            Section {
+                Toggle(tr("记录本机听歌历史（100% 离线，不联网不上传）", "Record local listening history (100% offline, zero uploads)"), isOn: Binding(
+                    get: { model.preferences.recordsListeningHistory },
+                    set: { model.preferences.recordsListeningHistory = $0 }
+                ))
+                HStack {
+                    Button(tr("打开听歌足迹与统计…", "Open Listening History & Stats…")) {
+                        selectedTabFromGeneral()
+                    }
+                    Button(tr("在访达中查看原件", "Show Originals in Finder")) {
+                        model.history.revealInFinder()
+                    }
+                    Spacer()
+                }
+            } header: {
+                Text(tr("本机听歌历史", "Local listening history"))
+            } footer: {
+                SettingsNote(
+                    tr("一首歌实际播放满 30 秒（或短曲半首）才记 1 次，保存在本机 History 文件夹。", "Counts 1 play after 30s (or 50% of a short track), stored in your local History folder."),
+                    details: tr("Apple Music 与 Spotify 通用，每首歌一份人类可读的缩进 JSON 原件，绝不混入共享译文投稿包。在队列面板顶部切到「最近听过」还能当临时播放列表查看刚播过的歌。", "Works for both Apple Music and Spotify: one readable JSON file per song, never included in shared translation packs. Switch the Queue panel to “Recent” to see what just played.")
+                )
+            }
+
             SpotifyAccountSection(model: model)
 
             Section {
@@ -409,6 +437,10 @@ private struct GeneralSettings: View {
         case .failed, .notInstalled: "exclamationmark.triangle"
         default: "circle.dotted"
         }
+    }
+
+    private func selectedTabFromGeneral() {
+        model.openHistorySettings()
     }
 }
 

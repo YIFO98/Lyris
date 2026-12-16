@@ -36,6 +36,15 @@ public enum PlayerSource: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// Compact tag used in Finder-readable archive file names (no spaces),
+    /// such as `晴天 - 周杰伦 [AppleMusic·1a2b3c4d].json`.
+    public var fileTag: String {
+        switch self {
+        case .spotify: "Spotify"
+        case .appleMusic: "AppleMusic"
+        }
+    }
+
     /// The distributed notification the app posts when a song starts,
     /// pauses or changes.
     public var playbackNotification: String {
