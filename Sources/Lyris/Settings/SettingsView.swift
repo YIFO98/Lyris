@@ -1129,7 +1129,7 @@ private struct DesktopLyricsSettings: View {
                 Text(tr("设置界面", "Settings window"))
             } footer: {
                 SettingsNote(
-                    tr("选择「系统玻璃」「封面渐变」或「刘海光」都可直接调节通透度；窗口右上角「皮肤」按钮也能随时切。", "System glass, Cover gradient and Notch glow can all be made more or less clear. The Skin button at the top right of the window switches at any time."),
+                    tr("选择「光学玻璃」「封面渐变」或「刘海光」都可直接调节通透度；窗口右上角「皮肤」按钮也能随时切。", "Prism Glass, Cover gradient and Notch glow can all be made more or less clear. The Skin button at the top right of the window switches at any time."),
                     details: tr("向左拖动更通透，可透出背后桌面与窗口；向右更厚实、文字对比更强。「纯黑」为固定深色底。", "Drag left for clearer, showing the desktop and windows behind; drag right for more solid, with stronger text contrast. Black is a fixed dark background.")
                 )
             }
@@ -1150,7 +1150,7 @@ private struct DesktopLyricsSettings: View {
             } footer: {
                 SettingsNote(
                     tr("弹窗底部的调色盘按钮也能随时换皮肤和透明度。", "The palette button at the bottom of the popup also changes the skin and opacity at any time."),
-                    details: tr("封面渐变跟歌词窗同款；刘海光是 Lyris 图标配色；系统玻璃是深色通透玻璃；纯黑最安静。", "Cover gradient matches the lyrics window; Notch glow uses the colors of the Lyris icon; System glass is a dark, clear glass; Black is the quietest.")
+                    details: tr("光学玻璃自带曲面折射与熏色水晶柔焦；封面渐变跟歌词窗同款；刘海光是 Lyris 图标配色；纯黑最安静。", "Prism Glass adds curved-bezel optics and smoked-crystal bokeh; Cover gradient matches the lyrics window; Notch glow uses the colors of the Lyris icon; Black is the quietest.")
                 )
             }
         }
