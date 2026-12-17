@@ -48,7 +48,6 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     let model: AppModel
     @AppStorage("v2.settings.selectedTab") private var selectedTab: SettingsTab = .general
-    @Namespace private var tabLensNamespace
 
     var body: some View {
         VStack(spacing: 0) {
@@ -66,19 +65,25 @@ struct SettingsView: View {
                 .frame(height: 32)
                 .padding(.top, 2)
 
-                HStack(spacing: 4) {
-                    ForEach(SettingsTab.allCases) { tab in
-                        SettingsTabButton(
-                            tab: tab,
-                            selected: selectedTab == tab,
-                            lensNamespace: tabLensNamespace
-                        ) {
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.74)) {
-                                selectedTab = tab
-                            }
-                        }
+                PrismSlidingLensBar(
+                    options: Array(SettingsTab.allCases),
+                    selection: $selectedTab,
+                    cornerRadius: 10,
+                    spacing: 4,
+                    accent: BrandBackdrop.coral,
+                    commitsLiveWhileDragging: false
+                ) { tab, isSelected, isHovering in
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: isSelected ? .medium : .regular))
+                            .lineLimit(1)
                     }
+                    .foregroundStyle(isSelected ? Color.white : .white.opacity(isHovering ? 0.94 : 0.72))
+                    .padding(.vertical, 6)
                 }
+                .frame(height: 50)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             }
@@ -114,42 +119,6 @@ struct SettingsView: View {
             ("history", AnyView(ListeningHistorySettingsView(model: model))),
             ("about", AnyView(AboutSettings(model: model))),
         ]
-    }
-}
-
-private struct SettingsTabButton: View {
-    let tab: SettingsTab
-    let selected: Bool
-    let lensNamespace: Namespace.ID
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 17, weight: selected ? .semibold : .regular))
-                Text(tab.title)
-                    .font(.system(size: 11, weight: selected ? .medium : .regular))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(selected ? Color.white : .white.opacity(hovering ? 0.94 : 0.72))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background {
-                if selected {
-                    PrismLensPill(cornerRadius: 9, accent: BrandBackdrop.coral)
-                        .matchedGeometryEffect(id: "settingsTabLens", in: lensNamespace)
-                } else if hovering {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .onHover { hovering = $0 }
     }
 }
 

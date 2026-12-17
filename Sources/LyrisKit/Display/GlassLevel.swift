@@ -94,3 +94,54 @@ public struct PrismGlassOptics: Equatable, Sendable {
         return refractionPull * (1.0 - sqrt((2.0 - clamped) * clamped))
     }
 }
+
+/// Damped harmonic spring & velocity-driven elastic droplet stretch ported from
+/// `bilalgursen/liquid-glass` (`controls/glass/physics.ts`, MIT License).
+/// Used by sliding optical lenses on the Settings top tab bar and History range bar.
+public struct PrismLensSpring: Equatable, Sendable {
+    public var position: Double
+    public var velocity: Double
+
+    public init(position: Double = 0, velocity: Double = 0) {
+        self.position = position
+        self.velocity = velocity
+    }
+
+    /// Advances the spring analytically by `dt` seconds toward `target`.
+    /// Returns `true` while still moving, `false` once cleanly settled.
+    @discardableResult
+    public mutating func step(target: Double, omega: Double, zeta: Double, dt: Double) -> Bool {
+        let clampedDT = min(max(dt, 0), 0.05)
+        let d = position - target
+        if zeta > 0.9995 {
+            let b = velocity + omega * d
+            let e = exp(-omega * clampedDT)
+            position = target + (d + b * clampedDT) * e
+            velocity = (velocity - omega * b * clampedDT) * e
+        } else {
+            let wd = omega * sqrt(max(0, 1.0 - zeta * zeta))
+            let b = (velocity + zeta * omega * d) / wd
+            let e = exp(-zeta * omega * clampedDT)
+            let c = cos(wd * clampedDT)
+            let s = sin(wd * clampedDT)
+            let x = (d * c + b * s) * e
+            position = target + x
+            velocity = e * wd * (b * c - d * s) - zeta * omega * x
+        }
+
+        let settled = abs(position - target) < 5e-4 * max(1.0, abs(target)) && abs(velocity) < 0.005
+        if settled {
+            position = target
+            velocity = 0
+        }
+        return !settled
+    }
+
+    /// Horizontal & vertical elastic droplet stretch from current sliding velocity.
+    public static func dropletStretch(velocityX: Double, referenceSpeed: Double = 1200) -> (scaleX: Double, scaleY: Double) {
+        let speed = min(1.0, abs(velocityX) / max(referenceSpeed, 1))
+        let scaleX = 1.0 + speed * 0.24
+        let scaleY = 1.0 - speed * 0.08
+        return (scaleX, scaleY)
+    }
+}

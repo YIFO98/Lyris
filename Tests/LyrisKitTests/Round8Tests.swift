@@ -106,6 +106,27 @@ final class GlassLevelTests: XCTestCase {
         XCTAssertGreaterThan(clear.dispersion, dense.dispersion)
         XCTAssertGreaterThan(clear.refractionPull, dense.refractionPull)
     }
+
+    func testPrismLensSpringSettlesAndStretchesWithVelocity() {
+        var spring = PrismLensSpring(position: 0, velocity: 0)
+        var peakVelocity = 0.0
+        var settled = false
+        for _ in 0..<180 {
+            let stillMoving = spring.step(target: 320, omega: 20, zeta: 0.72, dt: 1.0 / 60.0)
+            peakVelocity = max(peakVelocity, abs(spring.velocity))
+            if !stillMoving {
+                settled = true
+                break
+            }
+        }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(spring.position, 320, accuracy: 0.5)
+        XCTAssertGreaterThan(peakVelocity, 500)
+
+        let stretch = PrismLensSpring.dropletStretch(velocityX: peakVelocity)
+        XCTAssertGreaterThan(stretch.scaleX, 1.08)
+        XCTAssertLessThan(stretch.scaleY, 1.0)
+    }
 }
 
 final class MusicUpNextTests: XCTestCase {

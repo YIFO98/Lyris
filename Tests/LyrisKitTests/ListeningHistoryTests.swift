@@ -336,14 +336,16 @@ final class ListeningHistoryTests: XCTestCase {
         XCTAssertEqual(today.items.first?.periodPlays, 3)
         XCTAssertEqual(today.items.first?.totalPlays, 6)
 
-        // Last 7 Days check: 10 plays across 4 songs; 周杰伦 = 6 plays, YOASOBI = 4 plays
+        // Last 7 Days check: 10 plays across 4 songs;
+        // 周杰伦 = 6 plays (4*300 + 2*270 = 1740s), YOASOBI = 4 plays (2*260 + 2*250 = 1020s)
+        // Top Artists scales bars by actual listening seconds so equal-play artists still differentiate!
         let week = ListeningHistoryAnalytics.summarize(entries: entries, range: .last7Days, relativeTo: now, calendar: calendar)
         XCTAssertEqual(week.totalPlays, 10)
         XCTAssertEqual(week.uniqueTracks, 4)
         XCTAssertEqual(week.topArtists.map(\.artist), ["周杰伦", "YOASOBI"])
         XCTAssertEqual(week.topArtists.map(\.periodPlays), [6, 4])
         XCTAssertEqual(week.topArtists[0].proportion, 1.0, accuracy: 0.001)
-        XCTAssertEqual(week.topArtists[1].proportion, 4.0 / 6.0, accuracy: 0.001)
+        XCTAssertEqual(week.topArtists[1].proportion, 1020.0 / 1740.0, accuracy: 0.001)
 
         // Last 30 Days check: includes Coldplay (5 plays 18 days ago), excludes Nov 1 plays
         let month = ListeningHistoryAnalytics.summarize(entries: entries, range: .last30Days, relativeTo: now, calendar: calendar)

@@ -14,7 +14,6 @@ struct ListeningHistorySettingsView: View {
     @State private var isRankingsExpanded = false
     @State private var searchQuery = ""
     @State private var pageIndex = 0
-    @Namespace private var periodLensNamespace
     @Namespace private var sortLensNamespace
 
     var body: some View {
@@ -172,37 +171,28 @@ struct ListeningHistorySettingsView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.58))
                         .frame(width: 42, alignment: .leading)
-                    HStack(spacing: 5) {
-                        ForEach(ListeningTimeRange.allCases) { range in
-                            let selected = history.selectedRange == range
-                            Button {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
-                                    history.selectedRange = range
+                    PrismSlidingLensBar(
+                        options: Array(ListeningTimeRange.allCases),
+                        selection: $history.selectedRange,
+                        cornerRadius: 13,
+                        spacing: 5,
+                        accent: BrandBackdrop.coral,
+                        commitsLiveWhileDragging: true
+                    ) { range, isSelected, isHovering in
+                        Text(range.title)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .foregroundStyle(.white.opacity(isSelected ? 1 : (isHovering ? 0.94 : 0.78)))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background {
+                                if !isSelected {
+                                    Capsule()
+                                        .fill(.white.opacity(0.07))
+                                        .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.5))
                                 }
-                            } label: {
-                                Text(range.title)
-                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .frame(maxWidth: .infinity)
-                                    .foregroundStyle(.white.opacity(selected ? 1 : 0.8))
-                                    .background {
-                                        if selected {
-                                            PrismLensPill(cornerRadius: 12, accent: BrandBackdrop.coral)
-                                                .matchedGeometryEffect(id: "historyPeriodLens", in: periodLensNamespace)
-                                        } else {
-                                            Capsule()
-                                                .fill(.white.opacity(0.08))
-                                                .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
-                                        }
-                                    }
-                                    .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
-                            .noKeyboardFocus()
-                        }
                     }
+                    .frame(height: 27)
                 }
 
                 HStack(spacing: 8) {
@@ -244,22 +234,22 @@ struct ListeningHistorySettingsView: View {
                         history.clearCurrentRange()
                     } label: {
                         Label(
-                            tr("清理「\(rangeTitle)」…", "Clear “\(rangeTitle)”…"),
+                            tr("清理\(rangeTitle)", "Clear \(rangeTitle)"),
                             systemImage: "trash"
                         )
                     }
                     .buttonStyle(ChipButtonStyle())
                     .disabled(summary.items.isEmpty)
                     .help(tr(
-                        "仅将「\(scopeTag)」内的记录移入系统废纸篓，不误伤范围外更早的历史",
-                        "Move only records in “\(scopeTag)” to the Trash without affecting earlier history"
+                        "仅将「\(scopeTag)」内的记录移入系统废纸篓（确认后生效，不误伤更早历史）",
+                        "Move only records in “\(scopeTag)” to the Trash after confirmation, keeping earlier history intact"
                     ))
 
                     Button {
                         history.exportCurrentView()
                     } label: {
                         Label(
-                            tr("导出「\(rangeTitle)」…", "Export “\(rangeTitle)”…"),
+                            tr("导出\(rangeTitle)", "Export \(rangeTitle)"),
                             systemImage: "square.and.arrow.up"
                         )
                     }
@@ -320,8 +310,8 @@ struct ListeningHistorySettingsView: View {
             ? tr("循环最多单曲 Top \(summary.topTracks.count)", "Top \(summary.topTracks.count) Tracks")
             : tr("循环最多单曲 Top 5", "Top 5 Tracks")
         let artistsHeader = isRankingsExpanded
-            ? tr("最常听歌手 Top \(summary.topArtists.count)", "Top \(summary.topArtists.count) Artists")
-            : tr("最常听歌手 Top 3", "Top 3 Artists")
+            ? tr("最常听歌手 Top \(summary.topArtists.count) · 按时长", "Top \(summary.topArtists.count) Artists · by time")
+            : tr("最常听歌手 Top 3 · 按时长", "Top 3 Artists · by time")
 
         return FootprintGlassCard(padding: 12) {
             VStack(alignment: .leading, spacing: 9) {
@@ -407,8 +397,8 @@ struct ListeningHistorySettingsView: View {
                                             artist.uniqueTracks == 1 ? "1 track" : "\(artist.uniqueTracks) tracks"
                                         ),
                                         trailing: tr(
-                                            "\(artist.periodPlays) 次 · \(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds))",
-                                            "\(artist.periodPlays)× · \(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds))"
+                                            "\(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds)) · \(artist.periodPlays) 次",
+                                            "\(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds)) · \(artist.periodPlays)×"
                                         ),
                                         proportion: artist.proportion,
                                         colors: [BrandBackdrop.teal, BrandBackdrop.coral.opacity(0.85)]

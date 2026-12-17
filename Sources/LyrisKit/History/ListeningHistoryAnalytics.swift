@@ -121,21 +121,30 @@ public enum ListeningHistoryAnalytics {
         }
 
         let sortedArtists = artistBuckets.values.sorted { lhs, rhs in
-            if lhs.periodPlays != rhs.periodPlays { return lhs.periodPlays > rhs.periodPlays }
             if lhs.periodListenedSeconds != rhs.periodListenedSeconds {
                 return lhs.periodListenedSeconds > rhs.periodListenedSeconds
             }
+            if lhs.periodPlays != rhs.periodPlays { return lhs.periodPlays > rhs.periodPlays }
             if lhs.latestAt != rhs.latestAt { return lhs.latestAt > rhs.latestAt }
             return lhs.displayArtist.localizedCaseInsensitiveCompare(rhs.displayArtist) == .orderedAscending
         }
+        let maxArtistSeconds = sortedArtists.first?.periodListenedSeconds ?? 0
         let maxArtistPlays = sortedArtists.first?.periodPlays ?? 0
         let topArtists = sortedArtists.prefix(max(1, topArtistsLimit)).map { bucket in
-            ListeningArtistRank(
+            let proportion: Double
+            if maxArtistSeconds > 0 {
+                proportion = bucket.periodListenedSeconds / maxArtistSeconds
+            } else if maxArtistPlays > 0 {
+                proportion = Double(bucket.periodPlays) / Double(maxArtistPlays)
+            } else {
+                proportion = 0
+            }
+            return ListeningArtistRank(
                 artist: bucket.displayArtist,
                 periodPlays: bucket.periodPlays,
                 periodListenedSeconds: bucket.periodListenedSeconds,
                 uniqueTracks: bucket.trackKeys.count,
-                proportion: maxArtistPlays > 0 ? Double(bucket.periodPlays) / Double(maxArtistPlays) : 0
+                proportion: proportion
             )
         }
 
