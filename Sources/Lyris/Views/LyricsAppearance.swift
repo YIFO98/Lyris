@@ -9,6 +9,8 @@ struct LyricsAppearance: Equatable, Codable {
         case artwork
         /// Liquid Glass on macOS 26, frosted material before that.
         case glass
+        /// Native Metal optical glass lens (curved bezel refraction, chromatic rim & Fresnel glint).
+        case prism
         case frosted
         /// The app icon's coral, magenta and teal glow.
         case brand
@@ -21,6 +23,7 @@ struct LyricsAppearance: Equatable, Codable {
             switch self {
             case .artwork: tr("封面渐变", "Cover gradient")
             case .glass: tr("液态玻璃", "Liquid Glass")
+            case .prism: tr("光学玻璃", "Prism Glass")
             case .frosted: tr("磨砂", "Frosted")
             case .brand: tr("刘海光", "Notch glow")
             case .solid: tr("纯色", "Solid")
@@ -267,7 +270,9 @@ struct LyricsAppearance: Equatable, Codable {
                 return AnyShapeStyle(fill.isLight ? Color.black : Color.white)
             case .artwork, .brand:
                 return AnyShapeStyle(Color.white)
-            case .glass, .frosted:
+            case .prism where tint == .artwork:
+                return AnyShapeStyle(Color.white)
+            case .glass, .prism, .frosted:
                 return AnyShapeStyle(.primary)
             }
         }
@@ -285,12 +290,13 @@ struct LyricsAppearance: Equatable, Codable {
 
     /// What the main slider in Settings moves for this background: the
     /// glass or frost level, or the background opacity.
-    var usesLevelSlider: Bool { background == .glass || background == .frosted }
+    var usesLevelSlider: Bool { background == .glass || background == .prism || background == .frosted }
 
     /// The color scheme the background and automatic text follow: the
     /// chosen shade for glass and frost, the system's otherwise.
     func colorScheme(system: ColorScheme) -> ColorScheme {
-        guard background == .glass || background == .frosted else { return system }
+        if background == .prism && tint == .artwork { return .dark }
+        guard background == .glass || background == .prism || background == .frosted else { return system }
         switch shade {
         case .system: return system
         case .light: return .light
@@ -312,8 +318,9 @@ struct LyricsAppearance: Equatable, Codable {
         case .automatic:
             switch background {
             case .none, .artwork, .brand: return true
+            case .prism where tint == .artwork: return true
             case .solid: return !(resolvedTint(artwork: artwork) ?? .black).isLight
-            case .glass, .frosted: return colorScheme == .dark
+            case .glass, .prism, .frosted: return colorScheme == .dark
             }
         }
     }
@@ -325,6 +332,7 @@ struct CardAppearance: Equatable, Codable {
     enum Background: String, Codable, CaseIterable, Identifiable {
         case artwork
         case glass
+        case prism
         case frosted
         case brand
         case solid
@@ -335,6 +343,7 @@ struct CardAppearance: Equatable, Codable {
             switch self {
             case .artwork: tr("封面渐变", "Cover gradient")
             case .glass: tr("液态玻璃", "Liquid Glass")
+            case .prism: tr("光学玻璃", "Prism Glass")
             case .frosted: tr("磨砂", "Frosted")
             case .brand: tr("刘海光", "Notch glow")
             case .solid: tr("纯色", "Solid")
@@ -378,6 +387,7 @@ struct CardAppearance: Equatable, Codable {
         switch background {
         case .artwork: look.background = .artwork
         case .glass: look.background = .glass
+        case .prism: look.background = .prism
         case .frosted: look.background = .frosted
         case .brand: look.background = .brand
         case .solid: look.background = .solid
@@ -460,6 +470,8 @@ struct LyricsBackground: View {
                 shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
             case .glass:
                 glass(shape: shape, tint: tint)
+            case .prism:
+                prism(shape: shape, tint: tint)
             case .frosted:
                 frosted(shape: shape, tint: tint)
             case .solid:
@@ -511,6 +523,56 @@ struct LyricsBackground: View {
         #else
         frosted(shape: shape, tint: tint)
         #endif
+    }
+
+    /// Native Metal curved-bezel optical glass lens.
+    ///
+    /// - With `tint == .artwork`: full GPU refractive lens over the live album
+    ///   cover (7-tap spectral chromatic dispersion + curved bevel + Fresnel rim).
+    /// - With `tint == .automatic` / `.custom`: layers the Metal sculpted bezel,
+    ///   chromatic prism rim, Fresnel glow, and pointer-tracking light glint over
+    ///   macOS WindowServer glass (`Glass.regular` on macOS 26+, frosted material earlier).
+    @ViewBuilder
+    private func prism(shape: RoundedRectangle, tint: Color?) -> some View {
+        if appearance.tint == .artwork {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                PrismGlassSurface(
+                    mode: .refractiveBackdrop,
+                    cornerRadius: cornerRadius,
+                    level: appearance.frost,
+                    tint: nil,
+                    artwork: artwork
+                )
+                .clipShape(shape)
+            }
+        } else {
+            ZStack {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    let level = GlassLevel(appearance.frost)
+                    Color.clear
+                        .glassEffect(Glass.regular, in: shape)
+                        .opacity(max(0.28, level.layerOpacity))
+                } else {
+                    shape.fill(appearance.material)
+                        .opacity(FrostLevel(appearance.frost).opacity * 0.85)
+                }
+                #else
+                shape.fill(appearance.material)
+                    .opacity(FrostLevel(appearance.frost).opacity * 0.85)
+                #endif
+
+                PrismGlassSurface(
+                    mode: .overlayRim,
+                    cornerRadius: cornerRadius,
+                    level: appearance.frost,
+                    tint: tint,
+                    artwork: artwork
+                )
+                .clipShape(shape)
+            }
+        }
     }
 
     /// The material gets thicker and the plate more solid along the slider.

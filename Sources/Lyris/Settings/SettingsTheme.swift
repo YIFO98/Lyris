@@ -23,6 +23,16 @@ struct SettingsBackdrop: View {
                     }
                 }
                 .opacity(strength)
+            case .prism:
+                SettingsGlassLayer(alpha: max(0.22, 0.3 + 0.7 * strength))
+                Color.black.opacity(0.08 + 0.18 * strength)
+                PrismGlassSurface(
+                    mode: .refractiveBackdrop,
+                    cornerRadius: 12,
+                    level: max(0.14, 1.0 - strength * 0.72),
+                    artwork: model.player.artwork
+                )
+                .opacity(strength)
             case .brand:
                 SettingsGlassLayer(alpha: max(0.22, 0.3 + 0.7 * strength))
                 Color.black.opacity(0.10 + 0.22 * strength)

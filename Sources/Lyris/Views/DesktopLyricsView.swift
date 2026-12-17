@@ -197,10 +197,12 @@ struct DesktopLyricsView: View {
         switch appearance.background {
         case .artwork, .brand:
             return .dark
+        case .prism where appearance.tint == .artwork:
+            return .dark
         case .solid:
             let fill = appearance.resolvedTint(artwork: model.artworkColor) ?? .black
             return fill.isLight ? .light : .dark
-        case .glass, .frosted:
+        case .glass, .prism, .frosted:
             return appearance.colorScheme(system: colorScheme)
         case .none:
             return colorScheme

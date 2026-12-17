@@ -89,6 +89,23 @@ final class GlassLevelTests: XCTestCase {
         XCTAssertEqual(FrostLevel(0).opacity, 0.5)
         XCTAssertEqual(FrostLevel(1).opacity, 1)
     }
+
+    func testPrismGlassOpticsBendsAtRimAndFlattensAtCenter() {
+        let clear = PrismGlassOptics(0)
+        let dense = PrismGlassOptics(1)
+
+        // Outer edge gets full refraction pull; inner bevel end drops smoothly to 0
+        // so lyric text in the center stays crisp and undistorted.
+        XCTAssertEqual(clear.bezelPull(atNormalizedDepth: 0), clear.refractionPull, accuracy: 0.001)
+        XCTAssertGreaterThan(clear.bezelPull(atNormalizedDepth: 0.25), clear.bezelPull(atNormalizedDepth: 0.75))
+        XCTAssertEqual(clear.bezelPull(atNormalizedDepth: 1), 0, accuracy: 0.001)
+
+        // Sliding from clear to dense increases frost/body tint while softening dispersion.
+        XCTAssertGreaterThan(dense.frostMix, clear.frostMix)
+        XCTAssertGreaterThan(dense.bodyTintOpacity, clear.bodyTintOpacity)
+        XCTAssertGreaterThan(clear.dispersion, dense.dispersion)
+        XCTAssertGreaterThan(clear.refractionPull, dense.refractionPull)
+    }
 }
 
 final class MusicUpNextTests: XCTestCase {

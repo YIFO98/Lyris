@@ -43,7 +43,11 @@ struct CardView: View {
     // MARK: Shared
 
     private var appearance: LyricsAppearance { model.preferences.cardAppearance.lyrics }
-    private var onCover: Bool { appearance.background == .artwork || appearance.background == .brand }
+    private var onCover: Bool {
+        appearance.background == .artwork
+            || appearance.background == .brand
+            || (appearance.background == .prism && appearance.tint == .artwork)
+    }
     private var scheme: ColorScheme { onCover ? .dark : appearance.colorScheme(system: colorScheme) }
     private var barTint: Color { onCover ? .white : model.artworkColor ?? .white }
 

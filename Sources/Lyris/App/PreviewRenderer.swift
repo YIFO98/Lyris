@@ -384,6 +384,7 @@ enum PreviewRenderer {
             ("settings-window-translation", "translation", savedStyle),
             ("settings-window-history", "history", savedStyle),
             ("settings-window-controls", "controls", savedStyle),
+            ("settings-window-prism", "history", .prism),
             ("settings-window-brand", "general", .brand),
             ("settings-window-solid", "general", .solid),
         ]

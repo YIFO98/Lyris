@@ -82,6 +82,15 @@ struct IslandView: View {
                     case .artwork:
                         Color.black
                         ArtworkBackdrop(artwork: model.player.artwork, shade: 0.08)
+                    case .prism:
+                        Color.black
+                        PrismGlassSurface(
+                            mode: .refractiveBackdrop,
+                            cornerRadius: state.isExpanded ? IslandLayout.expandedCornerRadius : IslandLayout.compactCornerRadius,
+                            level: 0.24,
+                            artwork: model.player.artwork,
+                            flatTopCorners: true
+                        )
                     case .brand:
                         Color.black
                         BrandBackdrop()

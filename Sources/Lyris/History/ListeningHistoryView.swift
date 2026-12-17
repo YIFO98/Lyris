@@ -8,6 +8,7 @@ struct ListeningHistorySettingsView: View {
     let model: AppModel
 
     @State private var copiedKey: String?
+    @Namespace private var periodLensNamespace
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -159,12 +160,33 @@ struct ListeningHistorySettingsView: View {
                         .frame(width: 42, alignment: .leading)
                     HStack(spacing: 5) {
                         ForEach(ListeningTimeRange.allCases) { range in
-                            Button(range.title) {
-                                withAnimation(.easeOut(duration: 0.16)) {
+                            let selected = history.selectedRange == range
+                            Button {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
                                     history.selectedRange = range
                                 }
+                            } label: {
+                                Text(range.title)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .frame(maxWidth: .infinity)
+                                    .foregroundStyle(.white.opacity(selected ? 1 : 0.8))
+                                    .background {
+                                        if selected {
+                                            PrismLensPill(cornerRadius: 12, accent: BrandBackdrop.coral)
+                                                .matchedGeometryEffect(id: "historyPeriodLens", in: periodLensNamespace)
+                                        } else {
+                                            Capsule()
+                                                .fill(.white.opacity(0.08))
+                                                .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
+                                        }
+                                    }
+                                    .contentShape(Capsule())
                             }
-                            .buttonStyle(ChipButtonStyle(selected: history.selectedRange == range, fills: true))
+                            .buttonStyle(.plain)
+                            .noKeyboardFocus()
                         }
                     }
                 }

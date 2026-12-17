@@ -48,6 +48,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     let model: AppModel
     @AppStorage("v2.settings.selectedTab") private var selectedTab: SettingsTab = .general
+    @Namespace private var tabLensNamespace
 
     var body: some View {
         VStack(spacing: 0) {
@@ -69,9 +70,12 @@ struct SettingsView: View {
                     ForEach(SettingsTab.allCases) { tab in
                         SettingsTabButton(
                             tab: tab,
-                            selected: selectedTab == tab
+                            selected: selectedTab == tab,
+                            lensNamespace: tabLensNamespace
                         ) {
-                            selectedTab = tab
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.74)) {
+                                selectedTab = tab
+                            }
                         }
                     }
                 }
@@ -116,6 +120,7 @@ struct SettingsView: View {
 private struct SettingsTabButton: View {
     let tab: SettingsTab
     let selected: Bool
+    let lensNamespace: Namespace.ID
     let action: () -> Void
     @State private var hovering = false
 
@@ -128,18 +133,19 @@ private struct SettingsTabButton: View {
                     .font(.system(size: 11, weight: selected ? .medium : .regular))
                     .lineLimit(1)
             }
-            .foregroundStyle(selected ? BrandBackdrop.coral : .white.opacity(hovering ? 0.92 : 0.72))
+            .foregroundStyle(selected ? Color.white : .white.opacity(hovering ? 0.94 : 0.72))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        selected
-                            ? BrandBackdrop.coral.opacity(0.18)
-                            : hovering ? Color.white.opacity(0.08) : Color.clear
-                    )
+                if selected {
+                    PrismLensPill(cornerRadius: 9, accent: BrandBackdrop.coral)
+                        .matchedGeometryEffect(id: "settingsTabLens", in: lensNamespace)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -965,7 +971,7 @@ private struct DesktopLyricsSettings: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    if appearance.background == .glass || appearance.background == .frosted || appearance.background == .solid {
+                    if appearance.background == .glass || appearance.background == .prism || appearance.background == .frosted || appearance.background == .solid {
                         Picker(tr("色调", "Tint"), selection: $preferences.appearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                                 Text(choice.title).tag(choice)
@@ -1058,7 +1064,7 @@ private struct DesktopLyricsSettings: View {
     private func cardForm(preferences: Preferences) -> some View {
         @Bindable var preferences = preferences
         let card = preferences.cardAppearance
-        let cardUsesLevel = card.background == .glass || card.background == .frosted
+        let cardUsesLevel = card.background == .glass || card.background == .prism || card.background == .frosted
         return Form {
             Section {
                 Picker(tr("样式", "Style"), selection: $preferences.cardAppearance.background) {

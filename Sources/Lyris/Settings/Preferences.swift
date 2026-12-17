@@ -161,6 +161,7 @@ enum IslandSize: String, CaseIterable, Identifiable {
 
 enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
     case artwork
+    case prism
     case brand
     case glass
     case black
@@ -170,6 +171,7 @@ enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .artwork: tr("封面渐变", "Cover gradient")
+        case .prism: tr("光学玻璃", "Prism Glass")
         case .brand: tr("刘海光", "Notch glow")
         case .glass: tr("液态玻璃", "Liquid Glass")
         case .black: tr("纯黑", "Black")
@@ -802,6 +804,8 @@ final class Preferences {
 enum PopupStyle: String, CaseIterable, Identifiable {
     /// Colors of the cover, like the lyrics window.
     case artwork
+    /// Native Metal curved-bezel refracting glass lens over the cover.
+    case prism
     /// The app icon's coral, magenta and teal light.
     case brand
     /// The system's own dark glass.
@@ -813,6 +817,7 @@ enum PopupStyle: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .artwork: tr("封面渐变", "Cover gradient")
+        case .prism: tr("光学玻璃", "Prism Glass")
         case .brand: tr("刘海光", "Notch glow")
         case .glass: tr("系统玻璃", "System glass")
         case .solid: tr("纯黑", "Black")
@@ -822,6 +827,7 @@ enum PopupStyle: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .artwork: "photo"
+        case .prism: "circle.hexagongrid"
         case .brand: "sparkles"
         case .glass: "square.on.square.dashed"
         case .solid: "square.fill"
@@ -829,5 +835,5 @@ enum PopupStyle: String, CaseIterable, Identifiable {
     }
 
     /// Whether the strength slider applies.
-    var hasGlow: Bool { self == .artwork || self == .brand }
+    var hasGlow: Bool { self == .artwork || self == .prism || self == .brand }
 }

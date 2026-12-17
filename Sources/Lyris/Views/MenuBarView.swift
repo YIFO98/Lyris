@@ -117,6 +117,15 @@ struct PopupBackdrop: View {
                 Color.black.opacity(0.25)
                 ArtworkBackdrop(artwork: artwork, shade: 0.1)
                     .opacity(strength)
+            case .prism:
+                Color.black.opacity(0.22)
+                PrismGlassSurface(
+                    mode: .refractiveBackdrop,
+                    cornerRadius: 22,
+                    level: max(0.12, 1.0 - min(1, max(0.15, strength)) * 0.72),
+                    artwork: artwork
+                )
+                .opacity(max(0.35, strength))
             case .brand:
                 Color.black.opacity(0.25)
                 BrandBackdrop()
