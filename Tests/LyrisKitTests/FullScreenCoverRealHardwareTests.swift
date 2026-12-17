@@ -419,4 +419,79 @@ final class FullScreenCoverRealHardwareTests: XCTestCase {
             []
         )
     }
+
+    // MARK: - C10: Transparent Floating Companion Overlay on Normal Desktop Space
+
+    func testFloatingFullDisplayOverlayUnderMenuBarOnDesktopSpaceDoesNotCover() {
+        // Real-hardware case on an external 2560x1440 monitor (e.g. R27qe):
+        // ChatGPT keeps a full-display transparent floating canvas (layer = 3,
+        // alpha = 1.0) on a normal Desktop Space where Window Server's Menu Bar
+        // sits in front of it and Finder's Desktop window sits behind it.
+        let chatGPTPID: Int32 = 6446
+        let idePID: Int32 = 6431
+        let windows = [
+            menuBar(on: externalRight, height: 30),
+            app(externalRight.bounds, pid: chatGPTPID, layer: 3),
+            app(CGRect(x: 2815, y: 192, width: 2166, height: 1041), pid: chatGPTPID, layer: 0),
+            app(CGRect(x: 2678, y: 216, width: 2413, height: 1039), pid: idePID, layer: 0),
+            menuBar(on: externalMain, height: 24),
+            menuBar(on: notchedBuiltIn, height: 33),
+            desktop(on: externalMain),
+            desktop(on: externalRight),
+            desktop(on: notchedBuiltIn),
+        ]
+        let desktopsNow = FullScreenCover.desktops(on: threeDisplays, windows: windows)
+        XCTAssertEqual(desktopsNow, [1, 2, 3])
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(
+                threeDisplays,
+                windows: windows,
+                menuBarSeen: [1, 2, 3],
+                desktopsNow: desktopsNow,
+                desktopSeen: [1, 2, 3]
+            ),
+            []
+        )
+
+        // Even with Menu Bar auto-hidden on Desktop Space, the same app's ordinary
+        // layer = 0 window behind its own layer = 3 canvas proves it is a transparent
+        // companion overlay rather than a full-screen video player.
+        let autoHiddenMenuBarWindows = [
+            app(externalRight.bounds, pid: chatGPTPID, layer: 3),
+            app(CGRect(x: 2815, y: 192, width: 2166, height: 1041), pid: chatGPTPID, layer: 0),
+            desktop(on: externalMain),
+            desktop(on: externalRight),
+            desktop(on: notchedBuiltIn),
+        ]
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(
+                threeDisplays,
+                windows: autoHiddenMenuBarWindows,
+                menuBarSeen: [1, 2, 3],
+                desktopsNow: [1, 2, 3],
+                desktopSeen: [1, 2, 3]
+            ),
+            []
+        )
+
+        // Contrast: a real borderless floating full-screen player (layer = 3) hides the
+        // Menu Bar and has no normal window of its own behind it, so it STILL covers.
+        let realFloatingPlayerWindows = [
+            app(externalRight.bounds, pid: 9001, layer: 3),
+            menuBar(on: externalMain, height: 24),
+            desktop(on: externalMain),
+            desktop(on: externalRight),
+            desktop(on: notchedBuiltIn),
+        ]
+        XCTAssertEqual(
+            FullScreenCover.coveredDisplays(
+                threeDisplays,
+                windows: realFloatingPlayerWindows,
+                menuBarSeen: [1, 2, 3],
+                desktopsNow: [1, 2, 3],
+                desktopSeen: [1, 2, 3]
+            ),
+            [3]
+        )
+    }
 }

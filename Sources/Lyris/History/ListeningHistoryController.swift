@@ -440,6 +440,78 @@ final class ListeningHistoryController {
         }
     }
 
+    /// Moves listening records inside the currently selected period & player filter to the Trash
+    /// after explicit confirmation, leaving plays outside that period intact.
+    func clearCurrentRange() {
+        let now = Date()
+        let currentSummary = ListeningHistoryAnalytics.summarize(
+            entries: entries,
+            range: selectedRange,
+            sourceFilter: sourceFilter,
+            sortOrder: sortOrder,
+            relativeTo: now
+        )
+        guard !currentSummary.items.isEmpty else {
+            statusMessage = tr("当前筛选范围内没有可清理的听歌记录。", "No listening records in the current range to clear.")
+            return
+        }
+
+        let rangeTitle = currentSummary.range.title
+        let sourceTitle = currentSummary.sourceFilter == .all
+            ? tr("全部播放器", "all players")
+            : currentSummary.sourceFilter.title
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = tr(
+            "将「\(rangeTitle)」的听歌记录移入废纸篓？",
+            "Move “\(rangeTitle)” listening records to the Trash?"
+        )
+        let scopeNote: String = currentSummary.range == .allTime
+            ? tr(
+                "共涉及 \(currentSummary.uniqueTracks) 首曲目、\(currentSummary.totalPlays) 次播放（来源：\(sourceTitle)）。原件将移入系统废纸篓，不会永久删除，可在访达废纸篓随时「放回原处」。",
+                "Affects \(currentSummary.uniqueTracks) tracks and \(currentSummary.totalPlays) plays (\(sourceTitle)). Original JSON files will move to the Trash—never permanently deleted—and can be restored with Put Back."
+            )
+            : tr(
+                "仅清除「\(rangeTitle)」内的 \(currentSummary.totalPlays) 次播放时间戳（共 \(currentSummary.uniqueTracks) 首，来源：\(sourceTitle)），不误伤更早历史；变动前的原件都会先移入系统废纸篓。",
+                "Removes only the \(currentSummary.totalPlays) plays within “\(rangeTitle)” (\(currentSummary.uniqueTracks) tracks, \(sourceTitle)), keeping earlier history intact. Pre-change originals are moved to the Trash."
+            )
+        alert.informativeText = scopeNote
+        alert.addButton(withTitle: tr("移入废纸篓", "Move to Trash"))
+        alert.addButton(withTitle: tr("取消", "Cancel"))
+
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let store = store
+        let range = currentSummary.range
+        let filter = currentSummary.sourceFilter
+        Task { [weak self] in
+            let cleared = await store.clearRecords(
+                in: range,
+                sourceFilter: filter,
+                relativeTo: now
+            )
+            let remaining = await store.entries()
+            guard let self else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                self.entries = remaining
+                self.refreshRevision &+= 1
+            }
+            if cleared.keptPartialTracks > 0 {
+                self.statusMessage = tr(
+                    "已清理「\(range.title)」内 \(cleared.removedPlays) 次记录（改动前原件已移入废纸篓；\(cleared.keptPartialTracks) 首歌更早的历史完整保留）。",
+                    "Cleared \(cleared.removedPlays) plays in “\(range.title)” (pre-clear originals moved to Trash; earlier plays on \(cleared.keptPartialTracks) songs kept intact)."
+                )
+            } else {
+                self.statusMessage = tr(
+                    "已将「\(range.title)」共 \(cleared.trashedFiles) 份原件移入系统废纸篓。",
+                    "Moved \(cleared.trashedFiles) original files from “\(range.title)” to the Trash."
+                )
+            }
+        }
+    }
+
     private static func utType(for format: ListeningHistoryExportFormat) -> UTType {
         switch format {
         case .csv:

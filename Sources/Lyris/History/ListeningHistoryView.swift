@@ -9,6 +9,7 @@ struct ListeningHistorySettingsView: View {
 
     @State private var copiedKey: String?
     @Namespace private var periodLensNamespace
+    @Namespace private var sortLensNamespace
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -108,6 +109,18 @@ struct ListeningHistorySettingsView: View {
                     Spacer(minLength: 6)
 
                     Button {
+                        history.clearCurrentRange()
+                    } label: {
+                        Label(tr("清理该范围…", "Clear Range…"), systemImage: "trash")
+                    }
+                    .buttonStyle(ChipButtonStyle())
+                    .disabled(summary.items.isEmpty)
+                    .help(tr(
+                        "仅把当前所选时间范围内的记录移入系统废纸篓，不误伤更早历史",
+                        "Move only records inside the selected range to the Trash without affecting earlier history"
+                    ))
+
+                    Button {
                         history.exportCurrentView()
                     } label: {
                         Label(tr("导出当前范围…", "Export Range…"), systemImage: "square.and.arrow.up")
@@ -152,9 +165,9 @@ struct ListeningHistorySettingsView: View {
     private func filterBar(history: ListeningHistoryController) -> some View {
         @Bindable var history = history
         return FootprintGlassCard(padding: 11) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text(tr("时间", "Period"))
+                    Text(tr("范围", "Range"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.58))
                         .frame(width: 42, alignment: .leading)
@@ -206,38 +219,16 @@ struct ListeningHistorySettingsView: View {
                             .buttonStyle(ChipButtonStyle(selected: history.sourceFilter == filter))
                         }
                     }
-
-                    Spacer(minLength: 8)
-
-                    Menu {
-                        ForEach(ListeningSortOrder.allCases) { order in
-                            Button {
-                                withAnimation(.easeOut(duration: 0.16)) {
-                                    history.sortOrder = order
-                                }
-                            } label: {
-                                if history.sortOrder == order {
-                                    Label(order.title, systemImage: "checkmark")
-                                } else {
-                                    Text(order.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(history.sortOrder.title)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .opacity(0.7)
-                        }
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(ChipButtonStyle())
-                    .menuIndicator(.hidden)
-                    .fixedSize()
+                    Spacer(minLength: 4)
                 }
+
+                Text(tr(
+                    "统计、明细、导出与「清理该范围」均按上方时间段生效；本机记录长期保留，不会自动过期清空。",
+                    "Stats, list, export, and Clear Range follow this period; local records stay on this Mac permanently and never auto-expire."
+                ))
+                .font(.system(size: 10.8))
+                .foregroundStyle(.white.opacity(0.50))
+                .padding(.leading, 48)
             }
         }
     }
@@ -282,17 +273,17 @@ struct ListeningHistorySettingsView: View {
     // MARK: - 4. Top 5 Tracks & Top 3 Artists Leaderboards
 
     private func rankingsCard(summary: ListeningStatsSummary) -> some View {
-        FootprintGlassCard {
-            VStack(alignment: .leading, spacing: 14) {
+        FootprintGlassCard(padding: 12) {
+            HStack(alignment: .top, spacing: 14) {
                 if !summary.topTracks.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
                         HStack {
-                            Label(tr("循环最多单曲 Top 5", "Most Played Tracks · Top 5"), systemImage: "repeat.circle.fill")
-                                .font(.system(size: 12.5, weight: .semibold))
+                            Label(tr("循环最多单曲 Top 5", "Top 5 Tracks"), systemImage: "repeat.circle.fill")
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.92))
                             Spacer()
                             Text(summary.range.title)
-                                .font(.system(size: 11))
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(.white.opacity(0.48))
                         }
                         ForEach(Array(summary.topTracks.enumerated()), id: \.element.id) { index, item in
@@ -306,23 +297,25 @@ struct ListeningHistorySettingsView: View {
                             )
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if !summary.topTracks.isEmpty && !summary.topArtists.isEmpty {
                     Rectangle()
                         .fill(.white.opacity(0.10))
-                        .frame(height: 0.5)
+                        .frame(width: 0.5)
+                        .padding(.vertical, 2)
                 }
 
                 if !summary.topArtists.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
                         HStack {
-                            Label(tr("最常听歌手 Top 3", "Top Artists · Top 3"), systemImage: "person.wave.2.fill")
-                                .font(.system(size: 12.5, weight: .semibold))
+                            Label(tr("最常听歌手 Top 3", "Top 3 Artists"), systemImage: "person.wave.2.fill")
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.92))
                             Spacer()
-                            Text(tr("播放次数与时长", "Plays & time"))
-                                .font(.system(size: 11))
+                            Text(tr("次数与时长", "Plays & time"))
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(.white.opacity(0.48))
                         }
                         ForEach(Array(summary.topArtists.enumerated()), id: \.element.id) { index, artist in
@@ -330,7 +323,7 @@ struct ListeningHistorySettingsView: View {
                                 rank: index + 1,
                                 title: artist.artist,
                                 subtitle: tr(
-                                    "\(artist.uniqueTracks) 首曲目",
+                                    "\(artist.uniqueTracks) 首",
                                     artist.uniqueTracks == 1 ? "1 track" : "\(artist.uniqueTracks) tracks"
                                 ),
                                 trailing: tr(
@@ -342,6 +335,7 @@ struct ListeningHistorySettingsView: View {
                             )
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -354,14 +348,48 @@ struct ListeningHistorySettingsView: View {
         summary: ListeningStatsSummary
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(tr("听歌足迹明细（\(summary.items.count) 首）", "Listening Footprint (\(summary.items.count))"))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.84))
-                Spacer()
-                Text(tr("可在访达手动把原件拖进废纸篓，再点「刷新」同步", "Drag files to Trash in Finder, then click Refresh"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(.white.opacity(0.88))
+
+                Spacer(minLength: 8)
+
+                // Direct one-click segmented sort switch right above the list it reorders.
+                HStack(spacing: 3) {
+                    ForEach(ListeningSortOrder.allCases) { order in
+                        let selected = history.sortOrder == order
+                        Button {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                                history.sortOrder = order
+                            }
+                        } label: {
+                            Text(order.title)
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(.white.opacity(selected ? 1 : 0.72))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background {
+                                    if selected {
+                                        PrismLensPill(
+                                            cornerRadius: 11,
+                                            accent: order == .mostPlayed ? BrandBackdrop.coral : BrandBackdrop.teal
+                                        )
+                                        .matchedGeometryEffect(id: "historySortLens", in: sortLensNamespace)
+                                    }
+                                }
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .noKeyboardFocus()
+                    }
+                }
+                .padding(2.5)
+                .background(
+                    Capsule()
+                        .fill(.white.opacity(0.08))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.11), lineWidth: 0.5))
+                )
             }
             .padding(.horizontal, 4)
 
@@ -393,6 +421,8 @@ struct ListeningHistorySettingsView: View {
                             FootprintTrackRow(
                                 model: model,
                                 item: item,
+                                rank: index + 1,
+                                sortOrder: history.sortOrder,
                                 isCopied: copiedKey == item.id,
                                 onCopied: {
                                     copiedKey = item.id
@@ -622,6 +652,8 @@ private struct LeaderboardBarRow: View {
 private struct FootprintTrackRow: View {
     let model: AppModel
     let item: ListeningTrackSummary
+    let rank: Int
+    let sortOrder: ListeningSortOrder
     let isCopied: Bool
     let onCopied: () -> Void
 
@@ -629,7 +661,14 @@ private struct FootprintTrackRow: View {
 
     var body: some View {
         let record = item.record
+        let emphasizesPlays = sortOrder == .mostPlayed
         HStack(spacing: 10) {
+            if emphasizesPlays {
+                Text("#\(rank)")
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .foregroundStyle(rank <= 3 ? BrandBackdrop.coral : .white.opacity(0.45))
+                    .frame(width: 24, alignment: .leading)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(item.title)
@@ -697,13 +736,13 @@ private struct FootprintTrackRow: View {
                     "本周期播了 \(item.periodPlays) 次（总计 \(item.totalPlays) 次）",
                     "Played \(item.periodPlays)× in period (\(item.totalPlays)× total)"
                 ))
-                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.86))
+                .font(.system(size: 11.5, weight: emphasizesPlays ? .semibold : .medium).monospacedDigit())
+                .foregroundStyle(emphasizesPlays ? BrandBackdrop.coral : .white.opacity(0.84))
                 .lineLimit(1)
 
                 Text(HistoryTimestampFormatter.string(item.lastPlayedAt))
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.46))
+                    .font(.system(size: 10.5, weight: emphasizesPlays ? .regular : .medium).monospacedDigit())
+                    .foregroundStyle(emphasizesPlays ? .white.opacity(0.46) : BrandBackdrop.teal.opacity(0.92))
                     .lineLimit(1)
             }
         }
