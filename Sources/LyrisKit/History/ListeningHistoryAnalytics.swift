@@ -12,6 +12,8 @@ public enum ListeningHistoryAnalytics {
         range: ListeningTimeRange,
         sourceFilter: ListeningSourceFilter = .all,
         sortOrder: ListeningSortOrder = .recentFirst,
+        topTracksLimit: Int = ListeningHistoryAnalytics.topTracksLimit,
+        topArtistsLimit: Int = ListeningHistoryAnalytics.topArtistsLimit,
         relativeTo now: Date = Date(),
         calendar: Calendar = .current
     ) -> ListeningStatsSummary {
@@ -105,7 +107,7 @@ public enum ListeningHistoryAnalytics {
         }
 
         let maxTrackPlays = sortedByMostPlayed.first?.periodPlays ?? 0
-        let topTracks = sortedByMostPlayed.prefix(topTracksLimit).map { item in
+        let topTracks = sortedByMostPlayed.prefix(max(1, topTracksLimit)).map { item in
             ListeningTrackRank(
                 key: item.record.key,
                 title: item.title,
@@ -127,7 +129,7 @@ public enum ListeningHistoryAnalytics {
             return lhs.displayArtist.localizedCaseInsensitiveCompare(rhs.displayArtist) == .orderedAscending
         }
         let maxArtistPlays = sortedArtists.first?.periodPlays ?? 0
-        let topArtists = sortedArtists.prefix(topArtistsLimit).map { bucket in
+        let topArtists = sortedArtists.prefix(max(1, topArtistsLimit)).map { bucket in
             ListeningArtistRank(
                 artist: bucket.displayArtist,
                 periodPlays: bucket.periodPlays,
@@ -178,5 +180,69 @@ public enum ListeningHistoryAnalytics {
             sortOrder: .recentFirst
         ).items
         return Array(all.prefix(max(1, limit)))
+    }
+
+    /// Paginated, search-filtered slice of `ListeningTrackSummary` items so large
+    /// libraries (800+ songs) render lazily and jump cleanly to any page or end.
+    public struct PageSlice: Equatable, Sendable {
+        public let items: [ListeningTrackSummary]
+        public let filteredCount: Int
+        public let pageIndex: Int
+        public let totalPages: Int
+        public let pageSize: Int
+        public let displayStart: Int
+        public let displayEnd: Int
+    }
+
+    public static func filterAndPaginate(
+        items: [ListeningTrackSummary],
+        query: String,
+        pageIndex: Int,
+        pageSize: Int = 50
+    ) -> PageSlice {
+        let safePageSize = max(1, pageSize)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered: [ListeningTrackSummary]
+        if needle.isEmpty {
+            filtered = items
+        } else {
+            let foldedNeedle = needle.folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+            filtered = items.filter { item in
+                let haystack = "\(item.title)\n\(item.artist)\n\(item.album)".folding(
+                    options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                    locale: Locale(identifier: "en_US_POSIX")
+                )
+                return haystack.contains(foldedNeedle)
+            }
+        }
+
+        let count = filtered.count
+        guard count > 0 else {
+            return PageSlice(
+                items: [],
+                filteredCount: 0,
+                pageIndex: 0,
+                totalPages: 1,
+                pageSize: safePageSize,
+                displayStart: 0,
+                displayEnd: 0
+            )
+        }
+        let totalPages = max(1, (count + safePageSize - 1) / safePageSize)
+        let clampedPage = min(max(0, pageIndex), totalPages - 1)
+        let start = clampedPage * safePageSize
+        let end = min(count, start + safePageSize)
+        return PageSlice(
+            items: Array(filtered[start..<end]),
+            filteredCount: count,
+            pageIndex: clampedPage,
+            totalPages: totalPages,
+            pageSize: safePageSize,
+            displayStart: start + 1,
+            displayEnd: end
+        )
     }
 }

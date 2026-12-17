@@ -480,4 +480,74 @@ final class ListeningHistoryTests: XCTestCase {
         let pack = await lyricsStore.exportSanitizedPack(generatedOn: "2026-12-16")
         XCTAssertTrue(pack.entries.isEmpty)
     }
+
+    // MARK: - 7. Large Library (800+ Tracks) Search, Pagination & Expanded Top-N Rankings
+
+    func testLargeLibrarySearchPaginationAndExpandedTopRankings() {
+        let now = makeDate(2026, 12, 16, 20, 0, 0)
+        var entries: [ListeningHistoryStore.StoredEntry] = []
+        entries.reserveCapacity(820)
+        for i in 1...820 {
+            let artist = i <= 15 ? "Artist \(i)" : "Artist \((i % 12) + 1)"
+            let title = i == 777 ? "晴天 Acoustic" : "Track #\(i)"
+            let playCount = i <= 25 ? (30 - i) : 1
+            let playedAt = now.addingTimeInterval(Double(-i * 60))
+            let plays = (0..<playCount).map { offset in
+                ListeningPlayEvent(playedAt: playedAt.addingTimeInterval(Double(-offset * 5)), listenedSeconds: 180)
+            }
+            let record = ListeningTrackRecord(
+                key: "spotify:track:\(i)",
+                title: title,
+                artist: artist,
+                album: "Album \(i % 20)",
+                source: i.isMultiple(of: 2) ? .spotify : .appleMusic,
+                trackID: nil,
+                durationSeconds: 200,
+                totalPlays: playCount,
+                plays: plays
+            )
+            entries.append(
+                ListeningHistoryStore.StoredEntry(
+                    fileURL: historyDirectory.appendingPathComponent("track-\(i).json"),
+                    record: record
+                )
+            )
+        }
+
+        // Expanded Top 20 tracks & Top 10 artists work cleanly without changing default Top 5/3.
+        let expanded = ListeningHistoryAnalytics.summarize(
+            entries: entries,
+            range: .allTime,
+            sortOrder: .mostPlayed,
+            topTracksLimit: 20,
+            topArtistsLimit: 10,
+            relativeTo: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(expanded.uniqueTracks, 820)
+        XCTAssertEqual(expanded.topTracks.count, 20)
+        XCTAssertEqual(expanded.topArtists.count, 10)
+        XCTAssertEqual(expanded.topTracks.first?.title, "Track #1")
+        XCTAssertEqual(expanded.topTracks.first?.periodPlays, 29)
+
+        // Page 1 of 17 (50 per page)
+        let firstPage = ListeningHistoryAnalytics.filterAndPaginate(items: expanded.items, query: "", pageIndex: 0, pageSize: 50)
+        XCTAssertEqual(firstPage.totalPages, 17)
+        XCTAssertEqual(firstPage.items.count, 50)
+        XCTAssertEqual(firstPage.displayStart, 1)
+        XCTAssertEqual(firstPage.displayEnd, 50)
+
+        // Jump straight to last page (clamping out-of-range page index cleanly)
+        let lastPage = ListeningHistoryAnalytics.filterAndPaginate(items: expanded.items, query: "", pageIndex: 999, pageSize: 50)
+        XCTAssertEqual(lastPage.pageIndex, 16)
+        XCTAssertEqual(lastPage.items.count, 20)
+        XCTAssertEqual(lastPage.displayStart, 801)
+        XCTAssertEqual(lastPage.displayEnd, 820)
+
+        // Instant search across 820 tracks finds track #777 regardless of page index
+        let hit = ListeningHistoryAnalytics.filterAndPaginate(items: expanded.items, query: "晴天", pageIndex: 5, pageSize: 50)
+        XCTAssertEqual(hit.filteredCount, 1)
+        XCTAssertEqual(hit.pageIndex, 0)
+        XCTAssertEqual(hit.items.first?.title, "晴天 Acoustic")
+    }
 }

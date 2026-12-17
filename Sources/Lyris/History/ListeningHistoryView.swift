@@ -7,19 +7,28 @@ import SwiftUI
 struct ListeningHistorySettingsView: View {
     let model: AppModel
 
+    private static let tracksPerPage = 50
+
     @State private var copiedKey: String?
+    @State private var isTracksExpanded = false
+    @State private var isRankingsExpanded = false
+    @State private var searchQuery = ""
+    @State private var pageIndex = 0
     @Namespace private var periodLensNamespace
     @Namespace private var sortLensNamespace
 
     var body: some View {
         @Bindable var preferences = model.preferences
         @Bindable var history = model.history
-        let summary = history.summary
+        let summary = history.summary(
+            topTracksLimit: isRankingsExpanded ? 20 : ListeningHistoryAnalytics.topTracksLimit,
+            topArtistsLimit: isRankingsExpanded ? 10 : ListeningHistoryAnalytics.topArtistsLimit
+        )
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
-                headerCard(preferences: preferences, history: history, summary: summary)
-                filterBar(history: history)
+                headerCard(preferences: preferences, history: history)
+                filterAndActionsCard(history: history, summary: summary)
                 statsGrid(summary: summary)
                 if summary.totalPlays > 0 {
                     rankingsCard(summary: summary)
@@ -32,18 +41,21 @@ struct ListeningHistorySettingsView: View {
         .onAppear {
             history.refreshFromDisk(quiet: true)
         }
+        .onChange(of: history.selectedRange) { _, _ in pageIndex = 0 }
+        .onChange(of: history.sourceFilter) { _, _ in pageIndex = 0 }
+        .onChange(of: history.sortOrder) { _, _ in pageIndex = 0 }
+        .onChange(of: searchQuery) { _, _ in pageIndex = 0 }
     }
 
-    // MARK: - 1. Header & Finder Controls
+    // MARK: - 1. Local Recording Switch & Finder Originals
 
     private func headerCard(
         preferences: Preferences,
-        history: ListeningHistoryController,
-        summary: ListeningStatsSummary
+        history: ListeningHistoryController
     ) -> some View {
         @Bindable var preferences = preferences
         return FootprintGlassCard {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 7) {
@@ -61,8 +73,8 @@ struct ListeningHistorySettingsView: View {
                                 )
                         }
                         Text(tr(
-                            "仅存本机 Application Support/Lyris/History/（一首歌一份可读 JSON），0 联网、0 上传，绝不混入共享译文库；实际播放满 30 秒（或短曲半首）才记 1 次，单曲循环重播满阈值自动 +1。",
-                            "Saved only under Application Support/Lyris/History/ (one readable JSON per song) with zero network or uploads, and never included in shared translation packs. Counts 1 play after 30s (or 50% of short tracks); Repeat One increments automatically."
+                            "仅存本机 Application Support/Lyris/History/（一首歌一份可读 JSON，长期保留不自动清空），0 联网、0 上传；播放满 30 秒或短曲半首才记 1 次，单曲循环自动 +1。",
+                            "Saved permanently under Application Support/Lyris/History/ (one readable JSON per song, never auto-deleted) with zero network or uploads. Counts 1 play after 30s (or 50% of short tracks); Repeat One increments automatically."
                         ))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.64))
@@ -87,8 +99,8 @@ struct ListeningHistorySettingsView: View {
                     }
                     .buttonStyle(ChipButtonStyle())
                     .help(tr(
-                        "打开 History 文件夹；把不想留的歌曲 JSON 拖进废纸篓后，点右侧「刷新」即可立刻重算",
-                        "Open the History folder; move unwanted song JSON files to the Trash, then click Refresh to recalculate"
+                        "打开 History 文件夹；在访达把不想留的 JSON 拖进废纸篓后，点右侧「刷新」即可立刻重算",
+                        "Open the History folder; drag unwanted song JSON files to the Trash, then click Refresh to recalculate"
                     ))
 
                     Button {
@@ -108,29 +120,10 @@ struct ListeningHistorySettingsView: View {
 
                     Spacer(minLength: 6)
 
-                    Button {
-                        history.clearCurrentRange()
-                    } label: {
-                        Label(tr("清理该范围…", "Clear Range…"), systemImage: "trash")
-                    }
-                    .buttonStyle(ChipButtonStyle())
-                    .disabled(summary.items.isEmpty)
-                    .help(tr(
-                        "仅把当前所选时间范围内的记录移入系统废纸篓，不误伤更早历史",
-                        "Move only records inside the selected range to the Trash without affecting earlier history"
-                    ))
-
-                    Button {
-                        history.exportCurrentView()
-                    } label: {
-                        Label(tr("导出当前范围…", "Export Range…"), systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(FootprintAccentButtonStyle())
-                    .disabled(summary.items.isEmpty)
-                    .help(tr(
-                        "按当前所选时间范围导出为 .csv / .md / .m3u8 / .json，并可选导出后保留或移入废纸篓",
-                        "Export the selected period as .csv / .md / .m3u8 / .json, with an option to keep or move those records to the Trash"
-                    ))
+                    Text(tr("原件在访达手动删后点刷新同步", "Refresh after deleting files in Finder"))
+                        .font(.system(size: 10.8))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
                 }
 
                 if let message = history.statusMessage {
@@ -160,12 +153,20 @@ struct ListeningHistorySettingsView: View {
         }
     }
 
-    // MARK: - 2. Filters & Sort
+    // MARK: - 2. Scope Selection (Top) -> Scoped Actions (Directly Below)
 
-    private func filterBar(history: ListeningHistoryController) -> some View {
+    private func filterAndActionsCard(
+        history: ListeningHistoryController,
+        summary: ListeningStatsSummary
+    ) -> some View {
         @Bindable var history = history
-        return FootprintGlassCard(padding: 11) {
-            VStack(alignment: .leading, spacing: 8) {
+        let rangeTitle = history.selectedRange.title
+        let scopeTag: String = history.sourceFilter == .all
+            ? rangeTitle
+            : "\(rangeTitle) · \(history.sourceFilter.title)"
+
+        return FootprintGlassCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
                     Text(tr("范围", "Range"))
                         .font(.system(size: 11.5, weight: .medium))
@@ -222,13 +223,53 @@ struct ListeningHistorySettingsView: View {
                     Spacer(minLength: 4)
                 }
 
-                Text(tr(
-                    "统计、明细、导出与「清理该范围」均按上方时间段生效；本机记录长期保留，不会自动过期清空。",
-                    "Stats, list, export, and Clear Range follow this period; local records stay on this Mac permanently and never auto-expire."
-                ))
-                .font(.system(size: 10.8))
-                .foregroundStyle(.white.opacity(0.50))
-                .padding(.leading, 48)
+                Rectangle()
+                    .fill(.white.opacity(0.10))
+                    .frame(height: 0.5)
+
+                // Scoped actions live directly below the Range + Player selectors so cause -> effect is immediate.
+                HStack(spacing: 8) {
+                    Text(tr(
+                        "已选「\(scopeTag)」· \(summary.uniqueTracks) 首 / \(summary.totalPlays) 次",
+                        "Selected “\(scopeTag)” · \(summary.uniqueTracks) tracks / \(summary.totalPlays) plays"
+                    ))
+                    .font(.system(size: 11.2, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        history.clearCurrentRange()
+                    } label: {
+                        Label(
+                            tr("清理「\(rangeTitle)」…", "Clear “\(rangeTitle)”…"),
+                            systemImage: "trash"
+                        )
+                    }
+                    .buttonStyle(ChipButtonStyle())
+                    .disabled(summary.items.isEmpty)
+                    .help(tr(
+                        "仅将「\(scopeTag)」内的记录移入系统废纸篓，不误伤范围外更早的历史",
+                        "Move only records in “\(scopeTag)” to the Trash without affecting earlier history"
+                    ))
+
+                    Button {
+                        history.exportCurrentView()
+                    } label: {
+                        Label(
+                            tr("导出「\(rangeTitle)」…", "Export “\(rangeTitle)”…"),
+                            systemImage: "square.and.arrow.up"
+                        )
+                    }
+                    .buttonStyle(FootprintAccentButtonStyle())
+                    .disabled(summary.items.isEmpty)
+                    .help(tr(
+                        "将「\(scopeTag)」导出为 .csv / .md / .m3u8 / .json，并可选导出后保留或移入废纸篓",
+                        "Export “\(scopeTag)” as .csv / .md / .m3u8 / .json, optionally moving cleared records to the Trash"
+                    ))
+                }
             }
         }
     }
@@ -270,179 +311,407 @@ struct ListeningHistorySettingsView: View {
         }
     }
 
-    // MARK: - 4. Top 5 Tracks & Top 3 Artists Leaderboards
+    // MARK: - 4. Top Tracks & Top Artists Leaderboards (Top 5/3 default, fixed-scroll Top 20/10 on demand)
 
     private func rankingsCard(summary: ListeningStatsSummary) -> some View {
-        FootprintGlassCard(padding: 12) {
-            HStack(alignment: .top, spacing: 14) {
-                if !summary.topTracks.isEmpty {
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            Label(tr("循环最多单曲 Top 5", "Top 5 Tracks"), systemImage: "repeat.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                            Spacer()
-                            Text(summary.range.title)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.48))
+        let canExpandMore = summary.uniqueTracks > ListeningHistoryAnalytics.topTracksLimit
+            || summary.topArtists.count >= ListeningHistoryAnalytics.topArtistsLimit
+        let tracksHeader = isRankingsExpanded
+            ? tr("循环最多单曲 Top \(summary.topTracks.count)", "Top \(summary.topTracks.count) Tracks")
+            : tr("循环最多单曲 Top 5", "Top 5 Tracks")
+        let artistsHeader = isRankingsExpanded
+            ? tr("最常听歌手 Top \(summary.topArtists.count)", "Top \(summary.topArtists.count) Artists")
+            : tr("最常听歌手 Top 3", "Top 3 Artists")
+
+        return FootprintGlassCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Label(
+                        tr("周期排行 · \(summary.range.title)", "Leaderboards · \(summary.range.title)"),
+                        systemImage: "trophy.fill"
+                    )
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+
+                    Spacer()
+
+                    if canExpandMore {
+                        Button {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                isRankingsExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(isRankingsExpanded
+                                    ? tr("收起至 Top 5 / 3", "Compact Top 5 / 3")
+                                    : tr("展开 Top 20 / 10", "Expand Top 20 / 10"))
+                                Image(systemName: isRankingsExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
                         }
-                        ForEach(Array(summary.topTracks.enumerated()), id: \.element.id) { index, item in
-                            LeaderboardBarRow(
-                                rank: index + 1,
-                                title: item.title,
-                                subtitle: item.artist.isEmpty ? item.source.displayName : item.artist,
-                                trailing: tr("\(item.periodPlays) 次", "\(item.periodPlays)×"),
-                                proportion: item.proportion,
-                                colors: [BrandBackdrop.coral, BrandBackdrop.magenta]
-                            )
-                        }
+                        .buttonStyle(ChipButtonStyle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if !summary.topTracks.isEmpty && !summary.topArtists.isEmpty {
-                    Rectangle()
-                        .fill(.white.opacity(0.10))
-                        .frame(width: 0.5)
-                        .padding(.vertical, 2)
+                let columns = HStack(alignment: .top, spacing: 14) {
+                    if !summary.topTracks.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(tracksHeader)
+                                .font(.system(size: 11.2, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.68))
+                            ForEach(Array(summary.topTracks.enumerated()), id: \.element.id) { index, item in
+                                LeaderboardBarRow(
+                                    rank: index + 1,
+                                    title: item.title,
+                                    subtitle: item.artist.isEmpty ? item.source.displayName : item.artist,
+                                    trailing: tr("\(item.periodPlays) 次", "\(item.periodPlays)×"),
+                                    proportion: item.proportion,
+                                    colors: [BrandBackdrop.coral, BrandBackdrop.magenta]
+                                )
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if !summary.topTracks.isEmpty && !summary.topArtists.isEmpty {
+                        Rectangle()
+                            .fill(.white.opacity(0.10))
+                            .frame(width: 0.5)
+                            .padding(.vertical, 2)
+                    }
+
+                    if !summary.topArtists.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text(artistsHeader)
+                                    .font(.system(size: 11.2, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.68))
+                                Spacer()
+                                Text(tr("点歌手筛明细", "Click to filter"))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.white.opacity(0.42))
+                            }
+                            ForEach(Array(summary.topArtists.enumerated()), id: \.element.id) { index, artist in
+                                Button {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                                        searchQuery = artist.artist
+                                        pageIndex = 0
+                                        isTracksExpanded = true
+                                    }
+                                } label: {
+                                    LeaderboardBarRow(
+                                        rank: index + 1,
+                                        title: artist.artist,
+                                        subtitle: tr(
+                                            "\(artist.uniqueTracks) 首",
+                                            artist.uniqueTracks == 1 ? "1 track" : "\(artist.uniqueTracks) tracks"
+                                        ),
+                                        trailing: tr(
+                                            "\(artist.periodPlays) 次 · \(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds))",
+                                            "\(artist.periodPlays)× · \(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds))"
+                                        ),
+                                        proportion: artist.proportion,
+                                        colors: [BrandBackdrop.teal, BrandBackdrop.coral.opacity(0.85)]
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .noKeyboardFocus()
+                                .help(tr("在下方明细中筛选「\(artist.artist)」的全部曲目", "Filter the footprint list by “\(artist.artist)”"))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
 
-                if !summary.topArtists.isEmpty {
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            Label(tr("最常听歌手 Top 3", "Top 3 Artists"), systemImage: "person.wave.2.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                            Spacer()
-                            Text(tr("次数与时长", "Plays & time"))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.48))
-                        }
-                        ForEach(Array(summary.topArtists.enumerated()), id: \.element.id) { index, artist in
-                            LeaderboardBarRow(
-                                rank: index + 1,
-                                title: artist.artist,
-                                subtitle: tr(
-                                    "\(artist.uniqueTracks) 首",
-                                    artist.uniqueTracks == 1 ? "1 track" : "\(artist.uniqueTracks) tracks"
-                                ),
-                                trailing: tr(
-                                    "\(artist.periodPlays) 次 · \(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds))",
-                                    "\(artist.periodPlays)× · \(ListeningDurationFormatter.string(seconds: artist.periodListenedSeconds))"
-                                ),
-                                proportion: artist.proportion,
-                                colors: [BrandBackdrop.teal, BrandBackdrop.coral.opacity(0.85)]
-                            )
-                        }
+                if isRankingsExpanded {
+                    ScrollView(.vertical) {
+                        columns
+                            .padding(.trailing, 4)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 240)
+                } else {
+                    columns
                 }
             }
         }
     }
 
-    // MARK: - 5. Detailed Footprint List
+    // MARK: - 5. Detailed Footprint List (Collapsed by Default; Fixed-Height Paginated Window for 800+ Tracks)
 
     private func tracksSection(
         history: ListeningHistoryController,
         summary: ListeningStatsSummary
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(tr("听歌足迹明细（\(summary.items.count) 首）", "Listening Footprint (\(summary.items.count))"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+        let page = ListeningHistoryAnalytics.filterAndPaginate(
+            items: summary.items,
+            query: searchQuery,
+            pageIndex: pageIndex,
+            pageSize: Self.tracksPerPage
+        )
 
-                Spacer(minLength: 8)
-
-                // Direct one-click segmented sort switch right above the list it reorders.
-                HStack(spacing: 3) {
-                    ForEach(ListeningSortOrder.allCases) { order in
-                        let selected = history.sortOrder == order
-                        Button {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
-                                history.sortOrder = order
-                            }
-                        } label: {
-                            Text(order.title)
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(.white.opacity(selected ? 1 : 0.72))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background {
-                                    if selected {
-                                        PrismLensPill(
-                                            cornerRadius: 11,
-                                            accent: order == .mostPlayed ? BrandBackdrop.coral : BrandBackdrop.teal
-                                        )
-                                        .matchedGeometryEffect(id: "historySortLens", in: sortLensNamespace)
-                                    }
-                                }
-                                .contentShape(Capsule())
+        return FootprintGlassCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                            isTracksExpanded.toggle()
                         }
-                        .buttonStyle(.plain)
-                        .noKeyboardFocus()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isTracksExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .frame(width: 12)
+                            Text(tr("听歌足迹明细（\(summary.items.count) 首）", "Listening Footprint (\(summary.items.count))"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                            if !isTracksExpanded && !summary.items.isEmpty {
+                                Text(tr("默认收起 · 点此展开固定窗口浏览", "Collapsed · click to browse"))
+                                    .font(.system(size: 10.8))
+                                    .foregroundStyle(.white.opacity(0.48))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
-                }
-                .padding(2.5)
-                .background(
-                    Capsule()
-                        .fill(.white.opacity(0.08))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.11), lineWidth: 0.5))
-                )
-            }
-            .padding(.horizontal, 4)
+                    .buttonStyle(.plain)
+                    .noKeyboardFocus()
 
-            if summary.items.isEmpty {
-                FootprintGlassCard {
-                    VStack(spacing: 8) {
-                        Image(systemName: "waveform.badge.magnifyingglass")
-                            .font(.system(size: 26))
-                            .foregroundStyle(.white.opacity(0.45))
-                        Text(tr("当前筛选范围内还没有听歌记录", "No listening records in this filter range"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                        Text(tr(
-                            "在 Apple Music 或 Spotify 实际播放一首歌满 30 秒（短曲满半首），记录就会自动保存在本机。",
-                            "Play any song in Apple Music or Spotify for at least 30 seconds (or 50% of a short song) to record it locally."
-                        ))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
+                    Spacer(minLength: 8)
+
+                    if isTracksExpanded {
+                        // Direct one-click segmented sort switch right above the fixed list window.
+                        HStack(spacing: 3) {
+                            ForEach(ListeningSortOrder.allCases) { order in
+                                let selected = history.sortOrder == order
+                                Button {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                                        history.sortOrder = order
+                                    }
+                                } label: {
+                                    Text(order.title)
+                                        .font(.system(size: 11.2, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(.white.opacity(selected ? 1 : 0.72))
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background {
+                                            if selected {
+                                                PrismLensPill(
+                                                    cornerRadius: 11,
+                                                    accent: order == .mostPlayed ? BrandBackdrop.coral : BrandBackdrop.teal
+                                                )
+                                                .matchedGeometryEffect(id: "historySortLens", in: sortLensNamespace)
+                                            }
+                                        }
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .noKeyboardFocus()
+                            }
+                        }
+                        .padding(2)
+                        .background(
+                            Capsule()
+                                .fill(.white.opacity(0.08))
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.11), lineWidth: 0.5))
+                        )
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
+
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                            isTracksExpanded.toggle()
+                        }
+                    } label: {
+                        Text(isTracksExpanded ? tr("收起", "Collapse") : tr("展开明细", "Show Tracks"))
+                    }
+                    .buttonStyle(ChipButtonStyle())
                 }
-            } else {
-                FootprintGlassCard(padding: 6) {
-                    VStack(spacing: 2) {
-                        ForEach(Array(summary.items.enumerated()), id: \.element.id) { index, item in
-                            FootprintTrackRow(
-                                model: model,
-                                item: item,
-                                rank: index + 1,
-                                sortOrder: history.sortOrder,
-                                isCopied: copiedKey == item.id,
-                                onCopied: {
-                                    copiedKey = item.id
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .seconds(1.4))
-                                        if copiedKey == item.id { copiedKey = nil }
+
+                if isTracksExpanded {
+                    if summary.items.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "waveform.badge.magnifyingglass")
+                                .font(.system(size: 24))
+                                .foregroundStyle(.white.opacity(0.45))
+                            Text(tr("当前筛选范围内还没有听歌记录", "No listening records in this filter range"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                            Text(tr(
+                                "在 Apple Music 或 Spotify 实际播放一首歌满 30 秒（短曲满半首），记录就会自动保存在本机。",
+                                "Play any song in Apple Music or Spotify for at least 30 seconds (or 50% of a short song) to record it locally."
+                            ))
+                            .font(.system(size: 11.2))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 420)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                    } else {
+                        // Inline instant search bar for 800+ track libraries.
+                        HStack(spacing: 7) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.54))
+                            TextField(
+                                tr("搜索歌名、歌手或专辑（秒筛全部曲目）…", "Search title, artist, or album…"),
+                                text: $searchQuery
+                            )
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            if !searchQuery.isEmpty {
+                                Text(tr("命中 \(page.filteredCount) 首", "\(page.filteredCount) matches"))
+                                    .font(.system(size: 10.8, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(BrandBackdrop.teal)
+                                Button {
+                                    searchQuery = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                .buttonStyle(.plain)
+                                .noKeyboardFocus()
+                                .help(tr("清空搜索", "Clear search"))
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(.white.opacity(0.07))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+                                )
+                        )
+
+                        if page.items.isEmpty {
+                            Text(tr("没有找到包含「\(searchQuery)」的曲目。", "No tracks matching “\(searchQuery)”."))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.58))
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 24)
+                        } else {
+                            // Fixed-height lazy-scrolling viewport so 800+ songs never stretch the Settings page.
+                            ScrollViewReader { proxy in
+                                ScrollView(.vertical) {
+                                    LazyVStack(spacing: 2) {
+                                        Color.clear
+                                            .frame(height: 0)
+                                            .id("footprintListTop")
+                                        ForEach(Array(page.items.enumerated()), id: \.element.id) { index, item in
+                                            FootprintTrackRow(
+                                                model: model,
+                                                item: item,
+                                                rank: page.displayStart + index,
+                                                sortOrder: history.sortOrder,
+                                                isCopied: copiedKey == item.id,
+                                                onCopied: {
+                                                    copiedKey = item.id
+                                                    Task { @MainActor in
+                                                        try? await Task.sleep(for: .seconds(1.4))
+                                                        if copiedKey == item.id { copiedKey = nil }
+                                                    }
+                                                }
+                                            )
+                                            if index + 1 < page.items.count {
+                                                Rectangle()
+                                                    .fill(.white.opacity(0.07))
+                                                    .frame(height: 0.5)
+                                                    .padding(.horizontal, 10)
+                                            }
+                                        }
+                                    }
+                                    .padding(.trailing, 4)
+                                }
+                                .frame(height: 340)
+                                .onChange(of: page.pageIndex) { _, _ in
+                                    proxy.scrollTo("footprintListTop", anchor: .top)
+                                }
+                                .onChange(of: history.sortOrder) { _, _ in
+                                    proxy.scrollTo("footprintListTop", anchor: .top)
+                                }
+                            }
+
+                            Rectangle()
+                                .fill(.white.opacity(0.10))
+                                .frame(height: 0.5)
+
+                            // Compact pagination bar with one-click first / prev / next / last jumps.
+                            HStack(spacing: 8) {
+                                Text(tr(
+                                    "显示第 \(page.displayStart)–\(page.displayEnd) 首 · 共 \(page.filteredCount) 首（每页 \(page.pageSize) 首）",
+                                    "Showing \(page.displayStart)–\(page.displayEnd) of \(page.filteredCount) (\(page.pageSize)/page)"
+                                ))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.56))
+
+                                Spacer(minLength: 6)
+
+                                if page.totalPages > 1 {
+                                    HStack(spacing: 4) {
+                                        PaginationButton(
+                                            symbol: "backward.end.fill",
+                                            helpText: tr("回到第 1 页", "First page"),
+                                            disabled: page.pageIndex == 0
+                                        ) { pageIndex = 0 }
+
+                                        PaginationButton(
+                                            symbol: "chevron.left",
+                                            helpText: tr("上一页", "Previous page"),
+                                            disabled: page.pageIndex == 0
+                                        ) { pageIndex = max(0, page.pageIndex - 1) }
+
+                                        Text(tr("\(page.pageIndex + 1) / \(page.totalPages) 页", "\(page.pageIndex + 1) / \(page.totalPages)"))
+                                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                            .foregroundStyle(.white.opacity(0.86))
+                                            .padding(.horizontal, 6)
+
+                                        PaginationButton(
+                                            symbol: "chevron.right",
+                                            helpText: tr("下一页", "Next page"),
+                                            disabled: page.pageIndex + 1 >= page.totalPages
+                                        ) { pageIndex = min(page.totalPages - 1, page.pageIndex + 1) }
+
+                                        PaginationButton(
+                                            symbol: "forward.end.fill",
+                                            helpText: tr("直达末页（最早记录）", "Last page"),
+                                            disabled: page.pageIndex + 1 >= page.totalPages
+                                        ) { pageIndex = page.totalPages - 1 }
                                     }
                                 }
-                            )
-                            if index + 1 < summary.items.count {
-                                Rectangle()
-                                    .fill(.white.opacity(0.07))
-                                    .frame(height: 0.5)
-                                    .padding(.horizontal, 10)
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private struct PaginationButton: View {
+    let symbol: String
+    let helpText: String
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(disabled ? 0.28 : 0.86))
+                .frame(width: 24, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(.white.opacity(disabled ? 0.04 : 0.10))
+                )
+        }
+        .buttonStyle(.plain)
+        .noKeyboardFocus()
+        .disabled(disabled)
+        .help(helpText)
     }
 }
 
@@ -609,7 +878,8 @@ private struct LeaderboardBarRow: View {
                 Text("\(rank)")
                     .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(rank == 1 ? colors[0] : .white.opacity(0.55))
-                    .frame(width: 16, alignment: .leading)
+                    .frame(minWidth: 18, alignment: .leading)
+                    .fixedSize()
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
@@ -667,7 +937,8 @@ private struct FootprintTrackRow: View {
                 Text("#\(rank)")
                     .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(rank <= 3 ? BrandBackdrop.coral : .white.opacity(0.45))
-                    .frame(width: 24, alignment: .leading)
+                    .frame(minWidth: 28, alignment: .leading)
+                    .fixedSize()
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {

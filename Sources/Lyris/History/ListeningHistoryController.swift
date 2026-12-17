@@ -48,11 +48,20 @@ final class ListeningHistoryController {
 
     /// Live dashboard summary for the active time range, player filter, and sort order.
     var summary: ListeningStatsSummary {
+        summary()
+    }
+
+    func summary(
+        topTracksLimit: Int = ListeningHistoryAnalytics.topTracksLimit,
+        topArtistsLimit: Int = ListeningHistoryAnalytics.topArtistsLimit
+    ) -> ListeningStatsSummary {
         ListeningHistoryAnalytics.summarize(
             entries: entries,
             range: selectedRange,
             sourceFilter: sourceFilter,
-            sortOrder: sortOrder
+            sortOrder: sortOrder,
+            topTracksLimit: topTracksLimit,
+            topArtistsLimit: topArtistsLimit
         )
     }
 
