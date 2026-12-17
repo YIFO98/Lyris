@@ -202,7 +202,7 @@ struct DesktopLyricsView: View {
         case .solid:
             let fill = appearance.resolvedTint(artwork: model.artworkColor) ?? .black
             return fill.isLight ? .light : .dark
-        case .glass, .prism, .frosted:
+        case .prism, .frosted:
             return appearance.colorScheme(system: colorScheme)
         case .none:
             return colorScheme
@@ -417,23 +417,28 @@ struct DesktopLyricsContent: View {
         return VStack(alignment: horizontal, spacing: 3) {
             if appearance.showsTrackInfo, !trackInfo.isEmpty {
                 Text(trackInfo)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12, weight: textIsLight ? .medium : .semibold))
                     .foregroundStyle(style)
-                    .opacity(hidesTrackInfo ? 0 : 0.68)
+                    .opacity(hidesTrackInfo ? 0 : (textIsLight ? 0.72 : 0.78))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             ZStack {
                 VStack(alignment: horizontal, spacing: 4) {
-                    SweepText.make(primary, progress: isLyric ? sweep : nil, style: style)
-                        .font(primaryFont)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.42)
+                    SweepText.make(
+                        primary,
+                        progress: isLyric ? sweep : nil,
+                        style: style,
+                        dimmed: textIsLight ? SweepText.dimmed : 0.54
+                    )
+                    .font(primaryFont)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.42)
                     if appearance.secondLine != .none, !secondary.isEmpty {
                         Text(secondary)
                             .font(secondaryFont)
                             .foregroundStyle(style)
-                            .opacity(0.78)
+                            .opacity(textIsLight ? 0.80 : 0.84)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }

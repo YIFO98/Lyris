@@ -945,11 +945,6 @@ private struct DesktopLyricsSettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                if appearance.background == .glass && !Self.hasLiquidGlass {
-                    Text(tr("液态玻璃需要 macOS 26，当前系统会用磨砂代替。", "Liquid Glass needs macOS 26. This system uses Frosted instead."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 if appearance.background != .none {
                     LabeledContent(tr("通透 / 浓淡", "Clear / dense")) {
                         BackgroundLevelSlider(
@@ -971,7 +966,7 @@ private struct DesktopLyricsSettings: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    if appearance.background == .glass || appearance.background == .prism || appearance.background == .frosted || appearance.background == .solid {
+                    if appearance.background == .prism || appearance.background == .frosted || appearance.background == .solid {
                         Picker(tr("色调", "Tint"), selection: $preferences.appearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                                 Text(choice.title).tag(choice)
@@ -987,7 +982,7 @@ private struct DesktopLyricsSettings: View {
             } footer: {
                 SettingsNote(
                     tr("一根滑块管通透与浓淡：左边最通透，右边最实心。", "One slider for clear to dense: clearest on the left, most solid on the right."),
-                    details: tr("液态玻璃滑到最左几乎只剩一圈边光，往右玻璃越来越实，最后三成再加一层色调。系统是深色模式时盖在白色网页上若显灰，可在「更多调节」里把「玻璃深浅」切为浅色。", "At the far left, Liquid Glass is little more than a rim of light. It gets more solid to the right, and the last 30% adds a layer of tint. If it looks grey over a white web page while the system is in Dark Mode, set “Glass shade” to Light under More Adjustments.")
+                    details: tr("「光学玻璃」滑到最左通透轻盈、只留曲面棱镜边光，往右玻璃质感渐浓；在「更多调节」里可切换「玻璃深浅」或把「色调」设为「跟随封面」折射当前专辑。", "At the far left, Prism Glass stays crystal clear with a sculpted prismatic rim, growing richer to the right. Open More Adjustments to pick Glass shade or set Tint to Match cover for live album-art refraction.")
                 )
             }
 
@@ -1064,7 +1059,7 @@ private struct DesktopLyricsSettings: View {
     private func cardForm(preferences: Preferences) -> some View {
         @Bindable var preferences = preferences
         let card = preferences.cardAppearance
-        let cardUsesLevel = card.background == .glass || card.background == .prism || card.background == .frosted
+        let cardUsesLevel = card.background == .prism || card.background == .frosted
         return Form {
             Section {
                 Picker(tr("样式", "Style"), selection: $preferences.cardAppearance.background) {
@@ -1168,13 +1163,6 @@ private struct DesktopLyricsSettings: View {
         } set: { color in
             model.preferences.cardAppearance.tintColor = RGBAColor(color)
         }
-    }
-
-    private static var hasLiquidGlass: Bool {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) { return true }
-        #endif
-        return false
     }
 
     private func colorBinding(_ keyPath: WritableKeyPath<LyricsAppearance, RGBAColor>) -> Binding<Color> {

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import LyrisKit
 import Metal
 import QuartzCore
@@ -186,7 +187,9 @@ private final class PrismGlassMetalPipeline {
     let fallbackTexture: MTLTexture?
 
     private var cachedArtworkImageID: ObjectIdentifier?
-    private var cachedArtworkTexture: MTLTexture?
+    private var cachedSharpTexture: MTLTexture?
+    private var cachedFrostedTexture: MTLTexture?
+    private let ciContext: CIContext?
 
     private init() {
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -196,10 +199,12 @@ private final class PrismGlassMetalPipeline {
             self.pipelineState = nil
             self.samplerState = nil
             self.fallbackTexture = nil
+            self.ciContext = nil
             return
         }
         self.device = device
         self.commandQueue = queue
+        self.ciContext = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
 
         let samplerDesc = MTLSamplerDescriptor()
         samplerDesc.minFilter = .linear
@@ -239,12 +244,16 @@ private final class PrismGlassMetalPipeline {
         }
     }
 
-    /// Uploads the current album artwork once per unique `NSImage` instance.
-    func texture(for artwork: Artwork?) -> (MTLTexture, CGSize)? {
+    /// Uploads a lightly softened texture + a true CoreImage Gaussian-blurred
+    /// bokeh texture once per unique `NSImage` instance (eliminating discrete
+    /// multi-tap blur ghosting on high-contrast album typography).
+    func textures(for artwork: Artwork?) -> (sharp: MTLTexture, frosted: MTLTexture, size: CGSize)? {
         guard let device, let image = artwork?.image else { return nil }
         let id = ObjectIdentifier(image)
-        if cachedArtworkImageID == id, let cached = cachedArtworkTexture {
-            return (cached, CGSize(width: cached.width, height: cached.height))
+        if cachedArtworkImageID == id,
+           let sharp = cachedSharpTexture,
+           let frosted = cachedFrostedTexture {
+            return (sharp, frosted, CGSize(width: sharp.width, height: sharp.height))
         }
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil
@@ -257,6 +266,40 @@ private final class PrismGlassMetalPipeline {
         let scale = min(1.0, Double(maxSide) / Double(max(srcW, srcH)))
         let width = max(1, Int((Double(srcW) * scale).rounded()))
         let height = max(1, Int((Double(srcH) * scale).rounded()))
+
+        guard let sharp = makeTexture(from: cgImage, width: width, height: height, blurRadius: 2.0, device: device) else {
+            return nil
+        }
+        let frosted = makeTexture(from: cgImage, width: width, height: height, blurRadius: 28.0, device: device) ?? sharp
+
+        cachedArtworkImageID = id
+        cachedSharpTexture = sharp
+        cachedFrostedTexture = frosted
+        return (sharp, frosted, CGSize(width: width, height: height))
+    }
+
+    private func makeTexture(
+        from cgImage: CGImage,
+        width: Int,
+        height: Int,
+        blurRadius: Double,
+        device: MTLDevice
+    ) -> MTLTexture? {
+        let renderedCG: CGImage
+        if blurRadius > 0.1, let ciContext {
+            let base = CIImage(cgImage: cgImage)
+            let sx = CGFloat(width) / max(base.extent.width, 1)
+            let sy = CGFloat(height) / max(base.extent.height, 1)
+            let scaled = base.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            let extent = CGRect(x: 0, y: 0, width: width, height: height)
+            let blurred = scaled
+                .clampedToExtent()
+                .applyingGaussianBlur(sigma: blurRadius)
+                .cropped(to: extent)
+            renderedCG = ciContext.createCGImage(blurred, from: extent) ?? cgImage
+        } else {
+            renderedCG = cgImage
+        }
 
         let bytesPerRow = width * 4
         var raw = [UInt8](repeating: 0, count: height * bytesPerRow)
@@ -273,7 +316,7 @@ private final class PrismGlassMetalPipeline {
             return nil
         }
         ctx.interpolationQuality = .high
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(renderedCG, in: CGRect(x: 0, y: 0, width: width, height: height))
 
         let texDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba8Unorm,
@@ -289,9 +332,7 @@ private final class PrismGlassMetalPipeline {
             withBytes: raw,
             bytesPerRow: bytesPerRow
         )
-        cachedArtworkImageID = id
-        cachedArtworkTexture = texture
-        return (texture, CGSize(width: width, height: height))
+        return texture
     }
 
     // Native Metal port of the MIT-licensed optical bezel & specular model from
@@ -363,7 +404,9 @@ private final class PrismGlassMetalPipeline {
 
     static float3 sampleCover(
         float2 uv,
-        texture2d<float> tex,
+        texture2d<float> sharpTex,
+        texture2d<float> frostedTex,
+        float frostAmount,
         sampler s,
         float2 viewSize,
         float2 texSize
@@ -383,46 +426,16 @@ private final class PrismGlassMetalPipeline {
             fillUV.x = (uv.x - 0.5) * scaleX + 0.5;
         }
         fillUV = clamp(fillUV, float2(0.002), float2(0.998));
-        float3 c = tex.sample(s, fillUV).rgb;
-        // Soften contrast slightly so lyrics read clearly over bright album covers.
-        return c * 0.78 + float3(0.035, 0.032, 0.042);
-    }
-
-    // Smooth 9-tap frosted blur over the underlying texture/backdrop.
-    static float3 sampleFrosted(
-        float2 uv,
-        float blurRadiusUV,
-        texture2d<float> tex,
-        sampler s,
-        float2 viewSize,
-        float2 texSize
-    ) {
-        if (blurRadiusUV <= 0.0005) {
-            return sampleCover(uv, tex, s, viewSize, texSize);
-        }
-        constexpr float2 offsets[8] = {
-            float2( 1.0,  0.0),
-            float2(-1.0,  0.0),
-            float2( 0.0,  1.0),
-            float2( 0.0, -1.0),
-            float2( 0.707,  0.707),
-            float2(-0.707,  0.707),
-            float2( 0.707, -0.707),
-            float2(-0.707, -0.707)
-        };
-        float3 sum = sampleCover(uv, tex, s, viewSize, texSize) * 0.24;
-        float wOuter = 0.76 / 8.0;
-        for (int i = 0; i < 8; i++) {
-            float r = (i < 4) ? blurRadiusUV : blurRadiusUV * 1.45;
-            sum += sampleCover(uv + offsets[i] * r, tex, s, viewSize, texSize) * wOuter;
-        }
-        return sum;
+        float3 sharp = sharpTex.sample(s, fillUV).rgb;
+        float3 frosted = frostedTex.sample(s, fillUV).rgb;
+        return mix(sharp, frosted, clamp(frostAmount, 0.0, 1.0));
     }
 
     fragment float4 prismGlassFragment(
         VertexOut in [[stage_in]],
         constant Uniforms &u [[buffer(0)]],
         texture2d<float> backdropTex [[texture(0)]],
+        texture2d<float> frostedTex [[texture(1)]],
         sampler backdropSampler [[sampler(0)]]
     ) {
         float2 viewSize = max(u.sizeAndRadius.xy, float2(1.0));
@@ -516,55 +529,64 @@ private final class PrismGlassMetalPipeline {
         float3 warmCaustic = mix(float3(1.0, 0.72, 0.52), float3(0.45, 0.92, 0.88), clamp(0.5 + 0.5 * nx, 0.0, 1.0));
 
         if (hasBackdrop) {
-            // 1) Full refractive lens over album artwork / brand glow with 7-tap spectral dispersion.
+            // 1) Full refractive lens over Gaussian-bokeh album artwork / brand glow
+            // with 7-tap spectral chromatic dispersion along the curved optical bevel.
             float2 baseUV = in.uv - (dir * pull) / viewSize;
             float2 spreadUV = (dir * (pull * dispersion)) / viewSize;
-            float blurUV = (frostMix * 14.0) / max(min(viewSize.x, viewSize.y), 1.0);
+            // Blend gently toward the continuous Gaussian texture (keep rim refraction crisp).
+            float frostBlend = clamp(0.45 + frostMix * 0.55 - curveTerm * 0.25, 0.20, 1.0);
 
             float3 glass;
             if (length(spreadUV * viewSize) >= 0.35) {
-                float3 a = sampleFrosted(baseUV + spreadUV, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
-                float3 b = sampleFrosted(baseUV + spreadUV * 0.6667, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
-                float3 c = sampleFrosted(baseUV + spreadUV * 0.3333, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
-                float3 d = sampleFrosted(baseUV, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
-                float3 f = sampleFrosted(baseUV - spreadUV * 0.3333, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
-                float3 g = sampleFrosted(baseUV - spreadUV * 0.6667, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
-                float3 k = sampleFrosted(baseUV - spreadUV, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
+                float3 a = sampleCover(baseUV + spreadUV, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
+                float3 b = sampleCover(baseUV + spreadUV * 0.6667, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
+                float3 c = sampleCover(baseUV + spreadUV * 0.3333, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
+                float3 d = sampleCover(baseUV, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
+                float3 f = sampleCover(baseUV - spreadUV * 0.3333, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
+                float3 g = sampleCover(baseUV - spreadUV * 0.6667, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
+                float3 k = sampleCover(baseUV - spreadUV, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
                 glass = float3(
                     (a.r + b.r * 0.6667 + c.r * 0.3333) * 0.5,
                     (b.g * 0.3333 + c.g * 0.6667 + d.g + f.g * 0.6667 + g.g * 0.3333) / 3.0,
                     (f.b * 0.3333 + g.b * 0.6667 + k.b) * 0.5
                 );
             } else {
-                glass = sampleFrosted(baseUV, blurUV, backdropTex, backdropSampler, viewSize, u.extra.xy);
+                glass = sampleCover(baseUV, backdropTex, frostedTex, frostBlend, backdropSampler, viewSize, u.extra.xy);
             }
 
-            // Slight vibrancy lift through the glass lens.
-            float luma = dot(glass, float3(0.2126, 0.7152, 0.0722));
-            glass = max(mix(float3(luma), glass, 1.12), 0.0);
+            // Smoked-quartz perceptual luminance compression:
+            // Pure-white album covers compress smoothly into rich dark crystal so
+            // white UI labels, sliders, progress bars, and traffic lights stay razor-sharp,
+            // while saturated album colors stay jewel-like and luminous.
+            float rawLuma = dot(glass, float3(0.2126, 0.7152, 0.0722));
+            float targetLuma = 0.055 + 0.23 * (1.0 - exp(-rawLuma * 2.15));
+            float lumaScale = (rawLuma > 0.001) ? min(targetLuma / rawLuma, 1.15) : 1.0;
+            glass *= lumaScale;
+            float compLuma = dot(glass, float3(0.2126, 0.7152, 0.0722));
+            glass = max(mix(float3(compLuma), glass, 1.38), 0.0);
 
-            // Optional user tint veil for contrast.
+            // Subtle dark crystal grounding veil + optional user tint.
             if (u.tintRGBA.a > 0.001) {
                 glass = mix(glass, u.tintRGBA.rgb, u.tintRGBA.a * bodyTintOpacity);
             } else {
-                glass = mix(glass, float3(0.06, 0.055, 0.075), bodyTintOpacity * 0.45);
+                glass = mix(glass, float3(0.055, 0.052, 0.072), 0.14 + bodyTintOpacity * 0.34);
             }
 
-            // Top specular dome reflection.
-            float topRefl = (1.0 - smoothstep(-0.15, 0.65, ny)) * (1.0 - nx * 0.14) * (0.12 + 0.06 * hoverBoost);
+            // Subtle studio top dome sheen (restrained so titlebar & white labels stay crisp).
+            float topRefl = (1.0 - smoothstep(-0.20, 0.58, ny)) * (1.0 - nx * 0.12) * (0.075 + 0.045 * hoverBoost);
             glass += float3(1.0, 0.98, 0.96) * topRefl;
 
             // Inner bevel depth shadow.
-            float shadowFactor = innerBand * (up + left * 0.55 + right * 0.25 + down * 0.2) * innerShading * 0.72
-                               + deepBand * left * innerShading * 0.42
-                               + ring * (right * 0.6 + up * 0.4 + left * 0.35 + down * 0.25) * innerShading * 0.48;
-            glass *= max(0.45, 1.0 - shadowFactor);
+            float shadowFactor = innerBand * (up + left * 0.55 + right * 0.25 + down * 0.2) * innerShading * 0.68
+                               + deepBand * left * innerShading * 0.38
+                               + ring * (right * 0.55 + up * 0.38 + left * 0.32 + down * 0.22) * innerShading * 0.44;
+            glass *= max(0.48, 1.0 - shadowFactor);
 
             // Fresnel rim light + subtle prism dispersion glint + warm caustic bounce.
-            float rimGain = (rimLine * rimDir * 0.85 + fresnel * (0.45 + 0.55 * facing) * 0.62) * rimIntensity * (1.0 + 0.22 * hoverBoost);
-            float3 rimColor = mix(float3(1.0), mix(prismSpectrum, warmCaustic, 0.5), causticIntensity * (0.45 + 0.55 * away));
+            float rimGain = (rimLine * rimDir * 0.82 + fresnel * (0.45 + 0.55 * facing) * 0.58) * rimIntensity * (1.0 + 0.22 * hoverBoost);
+            float3 rimColor = mix(float3(1.0), mix(prismSpectrum, warmCaustic, 0.5), causticIntensity * (0.48 + 0.52 * away));
             glass += rimColor * rimGain;
-            glass += warmCaustic * (fresnel * away * causticIntensity * 0.35);
+            glass += warmCaustic * (fresnel * away * causticIntensity * 0.32);
 
             float3 outRGB = clamp(glass, 0.0, 1.0) * alphaMask;
             return float4(outRGB, alphaMask);
@@ -883,9 +905,10 @@ private final class PrismGlassMetalNSView: NSView {
         }
 
         let scale = Float(metalLayer.contentsScale)
-        let texturePair: (MTLTexture, CGSize)? = mode == .refractiveBackdrop ? pipeline.texture(for: artwork) : nil
-        let boundTexture = texturePair?.0 ?? fallback
-        let texSize = texturePair?.1 ?? CGSize(width: 1, height: 1)
+        let texBundle = mode == .refractiveBackdrop ? pipeline.textures(for: artwork) : nil
+        let boundSharp = texBundle?.sharp ?? fallback
+        let boundFrosted = texBundle?.frosted ?? fallback
+        let texSize = texBundle?.size ?? CGSize(width: 1, height: 1)
 
         var uniforms = PrismGlassUniforms(
             sizeAndRadius: SIMD4<Float>(
@@ -923,7 +946,8 @@ private final class PrismGlassMetalNSView: NSView {
 
         encoder.setRenderPipelineState(state)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<PrismGlassUniforms>.stride, index: 0)
-        encoder.setFragmentTexture(boundTexture, index: 0)
+        encoder.setFragmentTexture(boundSharp, index: 0)
+        encoder.setFragmentTexture(boundFrosted, index: 1)
         encoder.setFragmentSamplerState(sampler, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()

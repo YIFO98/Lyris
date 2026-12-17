@@ -160,20 +160,31 @@ enum IslandSize: String, CaseIterable, Identifiable {
 }
 
 enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
-    case artwork
     case prism
+    case artwork
     case brand
-    case glass
     case black
 
     var id: Self { self }
 
+    init?(stored: String) {
+        if stored == "glass" {
+            self = .prism
+        } else {
+            self.init(rawValue: stored)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(stored: raw) ?? .prism
+    }
+
     var title: String {
         switch self {
-        case .artwork: tr("封面渐变", "Cover gradient")
         case .prism: tr("光学玻璃", "Prism Glass")
+        case .artwork: tr("封面渐变", "Cover gradient")
         case .brand: tr("刘海光", "Notch glow")
-        case .glass: tr("液态玻璃", "Liquid Glass")
         case .black: tr("纯黑", "Black")
         }
     }
@@ -648,12 +659,12 @@ final class Preferences {
         }
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
-        // Round 5 had only the strength; 0% meant the plain system window.
+        // Round 5 had only the strength; 0% meant the plain translucent window.
         let storedBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
-        popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(rawValue:))
-            ?? (storedBackdrop == 0 ? .glass : .artwork)
+        popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(stored:))
+            ?? (storedBackdrop == 0 ? .prism : .artwork)
         popupBackdrop = storedBackdrop == 0 ? 1 : storedBackdrop
-        settingsStyle = defaults.string(forKey: Keys.settingsStyle).flatMap(PopupStyle.init(rawValue:)) ?? .artwork
+        settingsStyle = defaults.string(forKey: Keys.settingsStyle).flatMap(PopupStyle.init(stored:)) ?? .artwork
         settingsBackdrop = defaults.object(forKey: Keys.settingsBackdrop) as? Double ?? 1
         lyricFontName = defaults.string(forKey: Keys.lyricFontName) ?? ""
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
@@ -692,7 +703,7 @@ final class Preferences {
         scrollAdjustsVolume = defaults.object(forKey: Keys.scrollAdjustsVolume) as? Bool ?? true
         snapsToEdges = defaults.object(forKey: Keys.snapsToEdges) as? Bool ?? true
         islandBackdrop = defaults.string(forKey: Keys.islandBackdrop)
-            .flatMap(IslandBackdropStyle.init(rawValue:)) ?? .artwork
+            .flatMap(IslandBackdropStyle.init(stored:)) ?? .artwork
         islandNotchMode = defaults.string(forKey: Keys.islandNotchMode)
             .flatMap(IslandNotchMode.init(stored:)) ?? .automatic
         islandCompactHeart = defaults.string(forKey: Keys.islandCompactHeart)
@@ -802,34 +813,43 @@ final class Preferences {
 /// Backgrounds for the menu-bar window. All are dark, so its white text
 /// reads on every one.
 enum PopupStyle: String, CaseIterable, Identifiable {
+    /// Native Metal curved-bezel refracting optical glass lens over the cover.
+    case prism
     /// Colors of the cover, like the lyrics window.
     case artwork
-    /// Native Metal curved-bezel refracting glass lens over the cover.
-    case prism
     /// The app icon's coral, magenta and teal light.
     case brand
-    /// The system's own dark glass.
-    case glass
     case solid
 
     var id: Self { self }
 
+    init?(stored: String) {
+        if stored == "glass" {
+            self = .prism
+        } else {
+            self.init(rawValue: stored)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(stored: raw) ?? .prism
+    }
+
     var title: String {
         switch self {
-        case .artwork: tr("封面渐变", "Cover gradient")
         case .prism: tr("光学玻璃", "Prism Glass")
+        case .artwork: tr("封面渐变", "Cover gradient")
         case .brand: tr("刘海光", "Notch glow")
-        case .glass: tr("系统玻璃", "System glass")
         case .solid: tr("纯黑", "Black")
         }
     }
 
     var symbol: String {
         switch self {
-        case .artwork: "photo"
         case .prism: "circle.hexagongrid"
+        case .artwork: "photo"
         case .brand: "sparkles"
-        case .glass: "square.on.square.dashed"
         case .solid: "square.fill"
         }
     }

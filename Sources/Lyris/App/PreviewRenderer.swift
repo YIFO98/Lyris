@@ -163,7 +163,7 @@ enum PreviewRenderer {
 
         // A short line: the bar fits it instead of the full width.
         model.player.showPreview(track: track, position: 15, artwork: model.player.artwork)
-        for (name, background) in [("artwork", LyricsAppearance.Background.artwork), ("glass", .glass)] {
+        for (name, background) in [("artwork", LyricsAppearance.Background.artwork), ("prism", .prism)] {
             var appearance = LyricsAppearance()
             appearance.background = background
             appearance.showsArtwork = name == "artwork"
@@ -738,7 +738,7 @@ enum PreviewRenderer {
         // page in light and dark mode. Glass only draws through the window
         // server, so these are real screen captures.
         model.preferences.desktopFitsLyrics = false
-        for background in [LyricsAppearance.Background.glass, .frosted] {
+        for background in [LyricsAppearance.Background.prism, .frosted] {
             for dark in [false, true] {
                 for level in [0.0, 0.25, 0.5, 0.75, 1.0] {
                     var look = LyricsAppearance()
@@ -759,7 +759,7 @@ enum PreviewRenderer {
         // Dark mode with the shade set to light: white glass again.
         for level in [0.0, 0.25, 0.5] {
             var look = LyricsAppearance()
-            look.background = .glass
+            look.background = .prism
             look.frost = level
             look.shade = .light
             model.preferences.appearance = look
@@ -1247,7 +1247,7 @@ enum PreviewRenderer {
 
             VStack(spacing: 34) {
                 VStack(alignment: .leading, spacing: 8) {
-                    showcasePillTag("通透磨砂 / 液态玻璃材质 · 自动描边衬底防看不清 · 锁定后鼠标 100% 穿透")
+                    showcasePillTag("光学玻璃 / 通透毛玻璃材质 · 自动描边衬底防看不清 · 锁定后鼠标 100% 穿透")
                     Image(nsImage: glassBarImg)
                         .resizable()
                         .frame(width: 820, height: glassBarHeight)

@@ -5,12 +5,11 @@ import SwiftUI
 /// Look of the desktop lyrics.
 struct LyricsAppearance: Equatable, Codable {
     enum Background: String, Codable, CaseIterable, Identifiable {
+        /// Native Metal optical glass lens (curved bezel refraction, chromatic rim & Fresnel glint,
+        /// layered over macOS live WindowServer glass or refracting the live album cover).
+        case prism
         /// Colors of the cover in a soft mesh, like the lyrics window.
         case artwork
-        /// Liquid Glass on macOS 26, frosted material before that.
-        case glass
-        /// Native Metal optical glass lens (curved bezel refraction, chromatic rim & Fresnel glint).
-        case prism
         case frosted
         /// The app icon's coral, magenta and teal glow.
         case brand
@@ -19,11 +18,22 @@ struct LyricsAppearance: Equatable, Codable {
 
         var id: Self { self }
 
+        /// Seamless migration: older saved preferences referencing `"glass"` upgrade to `.prism`.
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            if raw == "glass" {
+                self = .prism
+            } else if let value = Self(rawValue: raw) {
+                self = value
+            } else {
+                self = .prism
+            }
+        }
+
         var title: String {
             switch self {
-            case .artwork: tr("封面渐变", "Cover gradient")
-            case .glass: tr("液态玻璃", "Liquid Glass")
             case .prism: tr("光学玻璃", "Prism Glass")
+            case .artwork: tr("封面渐变", "Cover gradient")
             case .frosted: tr("磨砂", "Frosted")
             case .brand: tr("刘海光", "Notch glow")
             case .solid: tr("纯色", "Solid")
@@ -163,7 +173,7 @@ struct LyricsAppearance: Equatable, Codable {
     static let fontSizeRange: ClosedRange<Double> = 16...56
     static let overallOpacityRange: ClosedRange<Double> = 0.2...1
 
-    var background: Background = .glass
+    var background: Background = .prism
     /// The one slider for glass and frosted: 0 is the clearest glass or
     /// the thinnest material, 1 a solid plate (`GlassLevel`, `FrostLevel`).
     var frost: Double = 0.25
@@ -272,7 +282,7 @@ struct LyricsAppearance: Equatable, Codable {
                 return AnyShapeStyle(Color.white)
             case .prism where tint == .artwork:
                 return AnyShapeStyle(Color.white)
-            case .glass, .prism, .frosted:
+            case .prism, .frosted:
                 return AnyShapeStyle(.primary)
             }
         }
@@ -290,13 +300,13 @@ struct LyricsAppearance: Equatable, Codable {
 
     /// What the main slider in Settings moves for this background: the
     /// glass or frost level, or the background opacity.
-    var usesLevelSlider: Bool { background == .glass || background == .prism || background == .frosted }
+    var usesLevelSlider: Bool { background == .prism || background == .frosted }
 
     /// The color scheme the background and automatic text follow: the
     /// chosen shade for glass and frost, the system's otherwise.
     func colorScheme(system: ColorScheme) -> ColorScheme {
         if background == .prism && tint == .artwork { return .dark }
-        guard background == .glass || background == .prism || background == .frosted else { return system }
+        guard background == .prism || background == .frosted else { return system }
         switch shade {
         case .system: return system
         case .light: return .light
@@ -320,7 +330,7 @@ struct LyricsAppearance: Equatable, Codable {
             case .none, .artwork, .brand: return true
             case .prism where tint == .artwork: return true
             case .solid: return !(resolvedTint(artwork: artwork) ?? .black).isLight
-            case .glass, .prism, .frosted: return colorScheme == .dark
+            case .prism, .frosted: return colorScheme == .dark
             }
         }
     }
@@ -330,20 +340,29 @@ struct LyricsAppearance: Equatable, Codable {
 /// half opacity, so the card stays readable on any window.
 struct CardAppearance: Equatable, Codable {
     enum Background: String, Codable, CaseIterable, Identifiable {
-        case artwork
-        case glass
         case prism
+        case artwork
         case frosted
         case brand
         case solid
 
         var id: Self { self }
 
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            if raw == "glass" {
+                self = .prism
+            } else if let value = Self(rawValue: raw) {
+                self = value
+            } else {
+                self = .prism
+            }
+        }
+
         var title: String {
             switch self {
-            case .artwork: tr("封面渐变", "Cover gradient")
-            case .glass: tr("液态玻璃", "Liquid Glass")
             case .prism: tr("光学玻璃", "Prism Glass")
+            case .artwork: tr("封面渐变", "Cover gradient")
             case .frosted: tr("磨砂", "Frosted")
             case .brand: tr("刘海光", "Notch glow")
             case .solid: tr("纯色", "Solid")
@@ -385,9 +404,8 @@ struct CardAppearance: Equatable, Codable {
     var lyrics: LyricsAppearance {
         var look = LyricsAppearance()
         switch background {
-        case .artwork: look.background = .artwork
-        case .glass: look.background = .glass
         case .prism: look.background = .prism
+        case .artwork: look.background = .artwork
         case .frosted: look.background = .frosted
         case .brand: look.background = .brand
         case .solid: look.background = .solid
@@ -468,8 +486,6 @@ struct LyricsBackground: View {
                     .clipShape(shape)
                     .opacity(appearance.backgroundOpacity)
                 shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
-            case .glass:
-                glass(shape: shape, tint: tint)
             case .prism:
                 prism(shape: shape, tint: tint)
             case .frosted:
@@ -483,46 +499,6 @@ struct LyricsBackground: View {
         }
         .opacity(appearance.background == .solid ? appearance.backgroundOpacity : 1)
         .allowsHitTesting(false)
-    }
-
-    /// One level from see-through to solid (`GlassLevel`): the glass fills
-    /// in along the slider, then a tint builds up. Always the regular glass,
-    /// never `.clear`, whose built-in dimming greys light windows; no white
-    /// haze and no window shadow under it either.
-    @ViewBuilder
-    private func glass(shape: RoundedRectangle, tint: Color?) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            let level = GlassLevel(appearance.frost)
-            let chosen = level.tintOpacity > 0 ? tint?.opacity(level.tintOpacity) : nil
-            ZStack {
-                Color.clear
-                    .glassEffect(Glass.regular.tint(chosen), in: shape)
-                    .opacity(level.layerOpacity)
-                // Automatic: a plain white or black layer. A white glass
-                // tint comes out grey, which is what this slider avoids.
-                if tint == nil && level.tintOpacity > 0 {
-                    shape.fill((colorScheme == .dark ? Color.black : Color.white).opacity(level.tintOpacity))
-                }
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            .white.opacity(level.rimOpacity * 1.6),
-                            .white.opacity(level.rimOpacity * 0.4),
-                            .white.opacity(level.rimOpacity),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
-            }
-        } else {
-            frosted(shape: shape, tint: tint)
-        }
-        #else
-        frosted(shape: shape, tint: tint)
-        #endif
     }
 
     /// Native Metal curved-bezel optical glass lens.
@@ -687,7 +663,12 @@ enum SweepText {
 
     /// `progress` nil gives plain text. Without `style` the text keeps the
     /// foreground style around it.
-    static func make(_ string: String, progress: Double?, style: AnyShapeStyle? = nil) -> Text {
+    static func make(
+        _ string: String,
+        progress: Double?,
+        style: AnyShapeStyle? = nil,
+        dimmed: Double = SweepText.dimmed
+    ) -> Text {
         let characters = Array(string)
         guard let progress, !characters.isEmpty else {
             let text = Text(verbatim: string)
