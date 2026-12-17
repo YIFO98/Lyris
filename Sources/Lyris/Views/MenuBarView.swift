@@ -69,13 +69,18 @@ struct MenuBarView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 11) {
             OpensWindowButton {
                 model.openLyricsWindow()
             } label: {
                 Label(tr("歌词窗口", "Lyrics"), systemImage: "quote.bubble")
             }
-            Spacer()
+            OpensWindowButton {
+                model.openHistorySettings()
+            } label: {
+                Label(tr("足迹", "History"), systemImage: "clock.arrow.circlepath")
+            }
+            Spacer(minLength: 4)
             PopupStyleMenu(model: model)
             OpensWindowButton {
                 model.openSettings()
@@ -112,12 +117,19 @@ struct PopupBackdrop: View {
                 Color.black.opacity(0.25)
                 ArtworkBackdrop(artwork: artwork, shade: 0.1)
                     .opacity(strength)
+            case .prism:
+                Color.black.opacity(0.24)
+                PrismGlassSurface(
+                    mode: .refractiveBackdrop,
+                    cornerRadius: 22,
+                    level: max(0.38, 1.0 - min(1, max(0.15, strength)) * 0.54),
+                    artwork: artwork
+                )
+                .opacity(max(0.35, strength))
             case .brand:
                 Color.black.opacity(0.25)
                 BrandBackdrop()
                     .opacity(strength)
-            case .glass:
-                Color.black.opacity(0.06 + 0.34 * min(1, max(0.15, strength)))
             case .solid:
                 Color(red: 0.07, green: 0.065, blue: 0.08)
             }

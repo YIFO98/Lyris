@@ -26,6 +26,7 @@ struct ConfigurationBackup: Codable {
         /// do not have it, so optional, like the two lookups below.
         var cardSize: [Double]?
         var islandCompactHeart: String?
+        var prismLensMotion: Bool?
     }
 
     struct DisplayAndControlsSection: Codable {
@@ -51,6 +52,7 @@ struct ConfigurationBackup: Codable {
         var lyricOffset: Double
         var findsLyricsByOtherName: Bool?
         var findsMusicArtworkOnline: Bool?
+        var recordsListeningHistory: Bool?
     }
 
     struct TranslationSection: Codable {
@@ -131,7 +133,8 @@ struct ConfigurationBackup: Codable {
                 islandSize: prefs.islandSize.rawValue,
                 islandFitsLyrics: prefs.islandFitsLyrics,
                 cardSize: [Double(prefs.cardSize.width), Double(prefs.cardSize.height)],
-                islandCompactHeart: prefs.islandCompactHeart.rawValue
+                islandCompactHeart: prefs.islandCompactHeart.rawValue,
+                prismLensMotion: prefs.prismLensMotion
             )
         }
 
@@ -158,7 +161,8 @@ struct ConfigurationBackup: Codable {
                 sweepLyrics: prefs.sweepLyrics,
                 lyricOffset: prefs.lyricOffset,
                 findsLyricsByOtherName: prefs.findsLyricsByOtherName,
-                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline
+                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline,
+                recordsListeningHistory: prefs.recordsListeningHistory
             )
         }
 
@@ -205,17 +209,17 @@ struct ConfigurationBackup: Codable {
         if selection.appearance, let section = appearance {
             prefs.appearance = section.appearance
             prefs.cardAppearance = section.cardAppearance
-            if let value = IslandBackdropStyle(rawValue: section.islandBackdrop) {
+            if let value = IslandBackdropStyle(stored: section.islandBackdrop) {
                 prefs.islandBackdrop = value
             }
             if let value = IslandNotchMode(stored: section.islandNotchMode) {
                 prefs.islandNotchMode = value
             }
-            if let value = PopupStyle(rawValue: section.popupStyle) {
+            if let value = PopupStyle(stored: section.popupStyle) {
                 prefs.popupStyle = value
             }
             prefs.popupBackdrop = min(max(section.popupBackdrop, 0.15), 1)
-            if let value = PopupStyle(rawValue: section.settingsStyle) {
+            if let value = PopupStyle(stored: section.settingsStyle) {
                 prefs.settingsStyle = value
             }
             prefs.settingsBackdrop = min(max(section.settingsBackdrop, 0.15), 1)
@@ -231,6 +235,9 @@ struct ConfigurationBackup: Codable {
             }
             if let raw = section.islandCompactHeart, let value = IslandCompactHeartStyle(rawValue: raw) {
                 prefs.islandCompactHeart = value
+            }
+            if let value = section.prismLensMotion {
+                prefs.prismLensMotion = value
             }
             applied.append(tr("外观与皮肤", "Appearance and skins"))
         }
@@ -269,6 +276,9 @@ struct ConfigurationBackup: Codable {
             }
             if let value = section.findsMusicArtworkOnline {
                 prefs.findsMusicArtworkOnline = value
+            }
+            if let value = section.recordsListeningHistory {
+                prefs.recordsListeningHistory = value
             }
             model.relayoutOverlays()
             applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))

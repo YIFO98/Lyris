@@ -160,18 +160,31 @@ enum IslandSize: String, CaseIterable, Identifiable {
 }
 
 enum IslandBackdropStyle: String, CaseIterable, Identifiable, Codable {
+    case prism
     case artwork
     case brand
-    case glass
     case black
 
     var id: Self { self }
 
+    init?(stored: String) {
+        if stored == "glass" {
+            self = .prism
+        } else {
+            self.init(rawValue: stored)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(stored: raw) ?? .prism
+    }
+
     var title: String {
         switch self {
+        case .prism: tr("光学玻璃", "Prism Glass")
         case .artwork: tr("封面渐变", "Cover gradient")
         case .brand: tr("刘海光", "Notch glow")
-        case .glass: tr("液态玻璃", "Liquid Glass")
         case .black: tr("纯黑", "Black")
         }
     }
@@ -370,6 +383,18 @@ final class Preferences {
     /// turns it on.
     var findsMusicArtworkOnline: Bool {
         didSet { defaults.set(findsMusicArtworkOnline, forKey: Keys.findsMusicArtworkOnline) }
+    }
+
+    /// Records qualified local plays (`>= 30s` or `>= 50%` of song length) under
+    /// `~/Library/Application Support/Lyris/History/` with zero network uploads.
+    var recordsListeningHistory: Bool {
+        didSet { defaults.set(recordsListeningHistory, forKey: Keys.recordsListeningHistory) }
+    }
+
+    /// Enables the magnifying liquid-glass sliding droplet & drag-to-scrub motion
+    /// on the Settings top tab bar and History range bar.
+    var prismLensMotion: Bool {
+        didSet { defaults.set(prismLensMotion, forKey: Keys.prismLensMotion) }
     }
 
     /// Automatically stores new translations inside `<Artist>/` subfolders.
@@ -640,12 +665,12 @@ final class Preferences {
         }
         showsTranslation = defaults.object(forKey: Keys.showsTranslation) as? Bool ?? true
         sweepLyrics = defaults.object(forKey: Keys.sweepLyrics) as? Bool ?? true
-        // Round 5 had only the strength; 0% meant the plain system window.
+        // Round 5 had only the strength; 0% meant the plain translucent window.
         let storedBackdrop = defaults.object(forKey: Keys.popupBackdrop) as? Double ?? 1
-        popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(rawValue:))
-            ?? (storedBackdrop == 0 ? .glass : .artwork)
+        popupStyle = defaults.string(forKey: Keys.popupStyle).flatMap(PopupStyle.init(stored:))
+            ?? (storedBackdrop == 0 ? .prism : .artwork)
         popupBackdrop = storedBackdrop == 0 ? 1 : storedBackdrop
-        settingsStyle = defaults.string(forKey: Keys.settingsStyle).flatMap(PopupStyle.init(rawValue:)) ?? .artwork
+        settingsStyle = defaults.string(forKey: Keys.settingsStyle).flatMap(PopupStyle.init(stored:)) ?? .artwork
         settingsBackdrop = defaults.object(forKey: Keys.settingsBackdrop) as? Double ?? 1
         lyricFontName = defaults.string(forKey: Keys.lyricFontName) ?? ""
         lyricOffset = defaults.double(forKey: Keys.lyricOffset)
@@ -684,7 +709,7 @@ final class Preferences {
         scrollAdjustsVolume = defaults.object(forKey: Keys.scrollAdjustsVolume) as? Bool ?? true
         snapsToEdges = defaults.object(forKey: Keys.snapsToEdges) as? Bool ?? true
         islandBackdrop = defaults.string(forKey: Keys.islandBackdrop)
-            .flatMap(IslandBackdropStyle.init(rawValue:)) ?? .artwork
+            .flatMap(IslandBackdropStyle.init(stored:)) ?? .artwork
         islandNotchMode = defaults.string(forKey: Keys.islandNotchMode)
             .flatMap(IslandNotchMode.init(stored:)) ?? .automatic
         islandCompactHeart = defaults.string(forKey: Keys.islandCompactHeart)
@@ -697,6 +722,8 @@ final class Preferences {
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
         findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
         findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? false
+        recordsListeningHistory = defaults.object(forKey: Keys.recordsListeningHistory) as? Bool ?? true
+        prismLensMotion = defaults.object(forKey: Keys.prismLensMotion) as? Bool ?? true
         appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
@@ -782,6 +809,8 @@ final class Preferences {
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
         static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
         static let findsMusicArtworkOnline = "v2.music.artworkLookup"
+        static let recordsListeningHistory = "v2.history.enabled"
+        static let prismLensMotion = "v2.prismLensMotion"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"
@@ -792,34 +821,47 @@ final class Preferences {
 /// Backgrounds for the menu-bar window. All are dark, so its white text
 /// reads on every one.
 enum PopupStyle: String, CaseIterable, Identifiable {
+    /// Native Metal curved-bezel refracting optical glass lens over the cover.
+    case prism
     /// Colors of the cover, like the lyrics window.
     case artwork
     /// The app icon's coral, magenta and teal light.
     case brand
-    /// The system's own dark glass.
-    case glass
     case solid
 
     var id: Self { self }
 
+    init?(stored: String) {
+        if stored == "glass" {
+            self = .prism
+        } else {
+            self.init(rawValue: stored)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(stored: raw) ?? .prism
+    }
+
     var title: String {
         switch self {
+        case .prism: tr("光学玻璃", "Prism Glass")
         case .artwork: tr("封面渐变", "Cover gradient")
         case .brand: tr("刘海光", "Notch glow")
-        case .glass: tr("系统玻璃", "System glass")
         case .solid: tr("纯黑", "Black")
         }
     }
 
     var symbol: String {
         switch self {
+        case .prism: "circle.hexagongrid"
         case .artwork: "photo"
         case .brand: "sparkles"
-        case .glass: "square.on.square.dashed"
         case .solid: "square.fill"
         }
     }
 
     /// Whether the strength slider applies.
-    var hasGlow: Bool { self == .artwork || self == .brand }
+    var hasGlow: Bool { self == .artwork || self == .prism || self == .brand }
 }

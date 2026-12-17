@@ -27,6 +27,7 @@ final class AppModel {
     let player = PlayerController()
     let displays = DisplayMonitor()
     let lyrics: LyricsController
+    let history: ListeningHistoryController
     let sharedTranslations: SharedTranslationController
     let spotify: SpotifyAccount
     let usage: UsageTracker
@@ -81,6 +82,10 @@ final class AppModel {
             usage: usage
         )
         lyrics = lyricsController
+        history = ListeningHistoryController(
+            directory: Self.dataDirectory.appendingPathComponent("History", isDirectory: true),
+            isEnabled: preferences.recordsListeningHistory
+        )
         sharedTranslations = SharedTranslationController(store: lyricsController.store) { [weak lyricsController] in
             lyricsController?.translationSettingsChanged()
         }
@@ -98,6 +103,14 @@ final class AppModel {
         trackChanges { [weak self] in
             guard let self else { return }
             self.player.sourcePreference = self.preferences.playerSource
+        }
+        history.start(isEnabled: preferences.recordsListeningHistory)
+        player.onLiveSnapshot = { [weak self] snapshot, source, uptime in
+            self?.history.observe(snapshot: snapshot, source: source, at: uptime)
+        }
+        trackChanges { [weak self] in
+            guard let self else { return }
+            self.history.setRecordingEnabled(self.preferences.recordsListeningHistory)
         }
         player.start()
         overlay = OverlayController(model: self)
@@ -634,6 +647,11 @@ final class AppModel {
 
     func openAboutSettings() {
         UserDefaults.standard.set("about", forKey: "v2.settings.selectedTab")
+        openSettings()
+    }
+
+    func openHistorySettings() {
+        UserDefaults.standard.set("history", forKey: "v2.settings.selectedTab")
         openSettings()
     }
 

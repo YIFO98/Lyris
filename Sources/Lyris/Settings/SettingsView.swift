@@ -12,6 +12,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case desktopLyrics
     case lyrics
     case translation
+    case history
     case controls
     case about
 
@@ -24,6 +25,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .desktopLyrics: tr("外观", "Appearance")
         case .lyrics: tr("歌词", "Lyrics")
         case .translation: tr("翻译", "Translation")
+        case .history: tr("足迹", "History")
         case .controls: tr("快捷键", "Shortcuts")
         case .about: tr("关于", "About")
         }
@@ -36,6 +38,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .desktopLyrics: "paintpalette"
         case .lyrics: "quote.bubble"
         case .translation: "character.bubble"
+        case .history: "clock.arrow.circlepath"
         case .controls: "keyboard"
         case .about: "info.circle"
         }
@@ -62,17 +65,26 @@ struct SettingsView: View {
                 .frame(height: 32)
                 .padding(.top, 2)
 
-                HStack(spacing: 6) {
-                    ForEach(SettingsTab.allCases) { tab in
-                        SettingsTabButton(
-                            tab: tab,
-                            selected: selectedTab == tab
-                        ) {
-                            selectedTab = tab
-                        }
+                PrismSlidingLensBar(
+                    options: Array(SettingsTab.allCases),
+                    selection: $selectedTab,
+                    cornerRadius: 10,
+                    spacing: 4,
+                    accent: BrandBackdrop.coral,
+                    commitsLiveWhileDragging: false
+                ) { tab, isSelected, isHovering in
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: isSelected ? .medium : .regular))
+                            .lineLimit(1)
                     }
+                    .foregroundStyle(isSelected ? Color.white : .white.opacity(isHovering ? 0.94 : 0.72))
+                    .padding(.vertical, 6)
                 }
-                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             }
 
@@ -87,13 +99,14 @@ struct SettingsView: View {
                 case .desktopLyrics: DesktopLyricsSettings(model: model)
                 case .lyrics: LyricsSettings(model: model)
                 case .translation: TranslationSettings(model: model)
+                case .history: ListeningHistorySettingsView(model: model)
                 case .controls: ControlsSettings(model: model)
                 case .about: AboutSettings(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 580, minHeight: 520)
+        .frame(minWidth: 620, minHeight: 520)
         .ignoresSafeArea(.container, edges: .top)
         .settingsTheme(model: model)
     }
@@ -103,42 +116,9 @@ struct SettingsView: View {
         [
             ("general", AnyView(GeneralSettings(model: model))),
             ("translation", AnyView(TranslationSettings(model: model))),
+            ("history", AnyView(ListeningHistorySettingsView(model: model))),
             ("about", AnyView(AboutSettings(model: model))),
         ]
-    }
-}
-
-private struct SettingsTabButton: View {
-    let tab: SettingsTab
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 17, weight: selected ? .semibold : .regular))
-                Text(tab.title)
-                    .font(.system(size: 11, weight: selected ? .medium : .regular))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(selected ? BrandBackdrop.coral : .white.opacity(hovering ? 0.92 : 0.72))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        selected
-                            ? BrandBackdrop.coral.opacity(0.18)
-                            : hovering ? Color.white.opacity(0.08) : Color.clear
-                    )
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .onHover { hovering = $0 }
     }
 }
 
@@ -289,6 +269,19 @@ private struct GeneralSettings: View {
             }
 
             Section {
+                Toggle(tr("光学透镜滑动动效", "Sliding optical lens motion"), isOn: Binding(
+                    get: { model.preferences.prismLensMotion },
+                    set: { model.preferences.prismLensMotion = $0 }
+                ))
+            } header: {
+                Text(tr("界面动效", "Interface motion"))
+            } footer: {
+                SettingsNote(
+                    tr("切换设置顶部标签与足迹时间范围时，开启透明光学水滴放大滑移和按住横拖；关闭则即时静态切换。", "Animates tab and history range switches with a magnifying liquid-glass droplet and drag-to-scrub; turn off for instant static switching.")
+                )
+            }
+
+            Section {
                 Picker(tr("跟着哪个 App", "Follow which app"), selection: Binding(
                     get: { model.preferences.playerSource },
                     set: { model.preferences.playerSource = $0 }
@@ -326,6 +319,29 @@ private struct GeneralSettings: View {
                 SettingsNote(
                     tr("默认关。Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色；打开后会到 Apple 的曲库里找。", "Off by default. Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors. Turn this on to look covers up in Apple’s catalogue."),
                     details: tr("不管开没开，Lyris 都会先向「音乐」App 多要两次（1 秒和 3 秒后）。打开这一项后，还是没有时才向 Apple 的 iTunes 搜索接口按歌名和歌手找这首歌的封面。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一首歌（同歌手、时长相差 2 秒以内）或同一张专辑才用。关着的时候不会为封面向 Apple 发送任何东西。", "On or off, Lyris first asks the Music app twice more (after 1 and 3 seconds). With this on, if there is still no cover, it asks Apple’s iTunes Search API for the song’s cover by title and artist. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same song (same artist, length within 2 seconds) or the same album. While this is off, nothing is sent to Apple for covers.")
+                )
+            }
+
+            Section {
+                Toggle(tr("记录本机听歌历史（100% 离线，不联网不上传）", "Record local listening history (100% offline, zero uploads)"), isOn: Binding(
+                    get: { model.preferences.recordsListeningHistory },
+                    set: { model.preferences.recordsListeningHistory = $0 }
+                ))
+                HStack {
+                    Button(tr("打开听歌足迹与统计…", "Open Listening History & Stats…")) {
+                        selectedTabFromGeneral()
+                    }
+                    Button(tr("在访达中查看原件", "Show Originals in Finder")) {
+                        model.history.revealInFinder()
+                    }
+                    Spacer()
+                }
+            } header: {
+                Text(tr("本机听歌历史", "Local listening history"))
+            } footer: {
+                SettingsNote(
+                    tr("一首歌实际播放满 30 秒（或短曲半首）才记 1 次，保存在本机 History 文件夹。", "Counts 1 play after 30s (or 50% of a short track), stored in your local History folder."),
+                    details: tr("Apple Music 与 Spotify 通用，每首歌一份人类可读的缩进 JSON 原件，绝不混入共享译文投稿包。在队列面板顶部切到「最近听过」还能当临时播放列表查看刚播过的歌。", "Works for both Apple Music and Spotify: one readable JSON file per song, never included in shared translation packs. Switch the Queue panel to “Recent” to see what just played.")
                 )
             }
 
@@ -409,6 +425,10 @@ private struct GeneralSettings: View {
         case .failed, .notInstalled: "exclamationmark.triangle"
         default: "circle.dotted"
         }
+    }
+
+    private func selectedTabFromGeneral() {
+        model.openHistorySettings()
     }
 }
 
@@ -907,11 +927,6 @@ private struct DesktopLyricsSettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                if appearance.background == .glass && !Self.hasLiquidGlass {
-                    Text(tr("液态玻璃需要 macOS 26，当前系统会用磨砂代替。", "Liquid Glass needs macOS 26. This system uses Frosted instead."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 if appearance.background != .none {
                     LabeledContent(tr("通透 / 浓淡", "Clear / dense")) {
                         BackgroundLevelSlider(
@@ -933,7 +948,7 @@ private struct DesktopLyricsSettings: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    if appearance.background == .glass || appearance.background == .frosted || appearance.background == .solid {
+                    if appearance.background == .prism || appearance.background == .frosted || appearance.background == .solid {
                         Picker(tr("色调", "Tint"), selection: $preferences.appearance.tint) {
                             ForEach(LyricsAppearance.ColorChoice.allCases) { choice in
                                 Text(choice.title).tag(choice)
@@ -949,7 +964,7 @@ private struct DesktopLyricsSettings: View {
             } footer: {
                 SettingsNote(
                     tr("一根滑块管通透与浓淡：左边最通透，右边最实心。", "One slider for clear to dense: clearest on the left, most solid on the right."),
-                    details: tr("液态玻璃滑到最左几乎只剩一圈边光，往右玻璃越来越实，最后三成再加一层色调。系统是深色模式时盖在白色网页上若显灰，可在「更多调节」里把「玻璃深浅」切为浅色。", "At the far left, Liquid Glass is little more than a rim of light. It gets more solid to the right, and the last 30% adds a layer of tint. If it looks grey over a white web page while the system is in Dark Mode, set “Glass shade” to Light under More Adjustments.")
+                    details: tr("「光学玻璃」滑到最左通透轻盈、只留曲面棱镜边光，往右玻璃质感渐浓；在「更多调节」里可切换「玻璃深浅」或把「色调」设为「跟随封面」折射当前专辑。", "At the far left, Prism Glass stays crystal clear with a sculpted prismatic rim, growing richer to the right. Open More Adjustments to pick Glass shade or set Tint to Match cover for live album-art refraction.")
                 )
             }
 
@@ -1026,7 +1041,7 @@ private struct DesktopLyricsSettings: View {
     private func cardForm(preferences: Preferences) -> some View {
         @Bindable var preferences = preferences
         let card = preferences.cardAppearance
-        let cardUsesLevel = card.background == .glass || card.background == .frosted
+        let cardUsesLevel = card.background == .prism || card.background == .frosted
         return Form {
             Section {
                 Picker(tr("样式", "Style"), selection: $preferences.cardAppearance.background) {
@@ -1096,7 +1111,7 @@ private struct DesktopLyricsSettings: View {
                 Text(tr("设置界面", "Settings window"))
             } footer: {
                 SettingsNote(
-                    tr("选择「系统玻璃」「封面渐变」或「刘海光」都可直接调节通透度；窗口右上角「皮肤」按钮也能随时切。", "System glass, Cover gradient and Notch glow can all be made more or less clear. The Skin button at the top right of the window switches at any time."),
+                    tr("选择「光学玻璃」「封面渐变」或「刘海光」都可直接调节通透度；窗口右上角「皮肤」按钮也能随时切。", "Prism Glass, Cover gradient and Notch glow can all be made more or less clear. The Skin button at the top right of the window switches at any time."),
                     details: tr("向左拖动更通透，可透出背后桌面与窗口；向右更厚实、文字对比更强。「纯黑」为固定深色底。", "Drag left for clearer, showing the desktop and windows behind; drag right for more solid, with stronger text contrast. Black is a fixed dark background.")
                 )
             }
@@ -1117,7 +1132,7 @@ private struct DesktopLyricsSettings: View {
             } footer: {
                 SettingsNote(
                     tr("弹窗底部的调色盘按钮也能随时换皮肤和透明度。", "The palette button at the bottom of the popup also changes the skin and opacity at any time."),
-                    details: tr("封面渐变跟歌词窗同款；刘海光是 Lyris 图标配色；系统玻璃是深色通透玻璃；纯黑最安静。", "Cover gradient matches the lyrics window; Notch glow uses the colors of the Lyris icon; System glass is a dark, clear glass; Black is the quietest.")
+                    details: tr("光学玻璃自带曲面折射与熏色水晶柔焦；封面渐变跟歌词窗同款；刘海光是 Lyris 图标配色；纯黑最安静。", "Prism Glass adds curved-bezel optics and smoked-crystal bokeh; Cover gradient matches the lyrics window; Notch glow uses the colors of the Lyris icon; Black is the quietest.")
                 )
             }
         }
@@ -1130,13 +1145,6 @@ private struct DesktopLyricsSettings: View {
         } set: { color in
             model.preferences.cardAppearance.tintColor = RGBAColor(color)
         }
-    }
-
-    private static var hasLiquidGlass: Bool {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) { return true }
-        #endif
-        return false
     }
 
     private func colorBinding(_ keyPath: WritableKeyPath<LyricsAppearance, RGBAColor>) -> Binding<Color> {

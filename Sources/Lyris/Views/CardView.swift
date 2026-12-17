@@ -43,9 +43,23 @@ struct CardView: View {
     // MARK: Shared
 
     private var appearance: LyricsAppearance { model.preferences.cardAppearance.lyrics }
-    private var onCover: Bool { appearance.background == .artwork || appearance.background == .brand }
+    private var onCover: Bool {
+        appearance.background == .artwork
+            || appearance.background == .brand
+            || (appearance.background == .prism && appearance.tint == .artwork)
+    }
     private var scheme: ColorScheme { onCover ? .dark : appearance.colorScheme(system: colorScheme) }
-    private var barTint: Color { onCover ? .white : model.artworkColor ?? .white }
+    /// High-contrast progress bar tint: uses the album accent only when it genuinely
+    /// contrasts with the card surface (dark accent on light glass, bright accent on dark glass),
+    /// otherwise crisp `.primary` ink so white album covers never make light-glass bars disappear.
+    private var barTint: Color {
+        if onCover { return .white }
+        if let color = model.artworkColor {
+            if scheme == .light && !color.isLight { return color }
+            if scheme == .dark && color.isLight { return color }
+        }
+        return .primary
+    }
 
     /// "队列" beside the card (above it when the card sits low), on the
     /// same background. A card tall enough shows the queue inside instead.
@@ -139,19 +153,20 @@ struct CardView: View {
     }
 
     private var caption: some View {
-        HStack(spacing: 6) {
+        let isLight = scheme == .light
+        return HStack(spacing: 6) {
             Group {
                 if let track = model.player.track {
                     let artistPart = track.artist.isEmpty ? "" : " · " + track.artist
                     Text(track.title)
-                        .fontWeight(.medium)
-                        .foregroundColor(.primary.opacity(0.74))
+                        .fontWeight(isLight ? .semibold : .medium)
+                        .foregroundColor(.primary.opacity(isLight ? 0.88 : 0.84))
                     + Text(artistPart)
                         .fontWeight(.regular)
-                        .foregroundColor(.primary.opacity(0.46))
+                        .foregroundColor(.primary.opacity(isLight ? 0.64 : 0.56))
                 } else {
                     Text("Lyris")
-                        .foregroundColor(.primary.opacity(0.6))
+                        .foregroundColor(.primary.opacity(isLight ? 0.72 : 0.64))
                 }
             }
             .font(.system(size: 11))
@@ -540,31 +555,38 @@ private struct CardLyricLines: View {
     /// Shown as the second line when the current line has no translation.
     var fallbackSecondLine: String?
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let isLight = colorScheme == .light
         TimelineView(model.lyricTimeline) { _ in
             let moment = model.moment()
             let fontName = model.preferences.lyricFontName
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 4) {
-                    SweepText.make(primary(moment), progress: model.sweep(moment))
-                        .font(LyricFont.font(family: fontName, size: primarySize, weight: .semibold))
-                        .lineLimit(primaryLines)
-                        .minimumScaleFactor(0.82)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SweepText.make(
+                        primary(moment),
+                        progress: model.sweep(moment),
+                        dimmed: isLight ? 0.54 : SweepText.dimmed
+                    )
+                    .font(LyricFont.font(family: fontName, size: primarySize, weight: .semibold))
+                    .lineLimit(primaryLines)
+                    .minimumScaleFactor(0.82)
+                    .fixedSize(horizontal: false, vertical: true)
                     let translation = moment.current == nil ? "" : model.secondLine(moment)
                     let secondary = translation.isEmpty ? (fallbackSecondLine ?? "") : translation
                     if showsSecondLine && moment.current == nil && model.lyrics.state == .notFound {
                         ManualSearchHint(model: model, size: translationSize)
-                            .opacity(0.78)
+                            .opacity(0.82)
                     } else if showsSecondLine && moment.current == nil && model.isUnsyncedLyrics {
                         UnsyncedLyricsActions(model: model, size: translationSize)
-                            .opacity(0.78)
+                            .opacity(0.82)
                     } else if showsSecondLine && !secondary.isEmpty {
-                        // Clean, light system sans-serif for the translation so a
-                        // heavy/display lyric font never turns the small card cluttered.
+                        // Clean system sans-serif for the translation; slightly firmer weight &
+                        // opacity on light glass so thin CJK strokes stay crisp and airy.
                         Text(secondary)
-                            .font(.system(size: translationSize, weight: .regular))
-                            .opacity(0.60)
+                            .font(.system(size: translationSize, weight: isLight ? .medium : .regular))
+                            .opacity(isLight ? 0.74 : 0.68)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }

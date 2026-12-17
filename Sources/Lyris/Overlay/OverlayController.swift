@@ -626,6 +626,7 @@ private struct OverlayMenu: ViewModifier {
             if style == .card, model.preferences.cardSize != CardGeometry.defaultPanelSize {
                 Button(tr("恢复默认大小", "Reset size")) { model.preferences.cardSize = CardGeometry.defaultPanelSize }
             }
+            Button(tr("听歌足迹与统计…", "Listening History & Stats…")) { model.openHistorySettings() }
             Button(tr("打开设置…", "Open Settings…")) { model.openSettings(for: style) }
             Divider()
             Button(tr("暂时隐藏歌词", "Hide lyrics for now")) { model.lyricsHiddenManually = true }

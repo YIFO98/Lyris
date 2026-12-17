@@ -770,6 +770,7 @@ struct PlaybackProgress: View {
     @State private var dragFraction: Double?
     @State private var hovering = false
     @Environment(\.rendersStatically) private var rendersStatically
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: player.isPlaying ? 0.25 : 1)) { _ in
@@ -802,16 +803,17 @@ struct PlaybackProgress: View {
                     ProgressBar(fraction: fraction, tint: tint)
                 }
                 if showsTimes {
+                    let timeOpacity = colorScheme == .light ? 0.74 : 0.64
                     HStack {
                         Text(TimeFormatter.string(fraction * duration))
-                            .opacity(0.6)
+                            .opacity(timeOpacity)
                         Spacer()
                         if let accessory {
                             accessory
                             Spacer()
                         }
                         Text("-" + TimeFormatter.string(max(0, duration - fraction * duration)))
-                            .opacity(0.6)
+                            .opacity(timeOpacity)
                     }
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                 }
@@ -827,23 +829,35 @@ struct ScrubTrack: View {
     let tint: Color
     let active: Bool
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let isLight = colorScheme == .light
         GeometryReader { proxy in
             let width = proxy.size.width
             let knob: CGFloat = 10
+            let height: CGFloat = active ? 5.5 : 3.5
             // The knob is an overlay so its size never stretches the bar.
             ZStack(alignment: .leading) {
-                Capsule().fill(tint.opacity(0.22))
                 Capsule()
-                    .fill(tint.opacity(0.9))
-                    .frame(width: max(active ? 5 : 3, width * fraction))
+                    .fill(tint.opacity(isLight ? 0.22 : 0.24))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isLight ? Color.black.opacity(0.09) : Color.white.opacity(0.10),
+                                lineWidth: 0.5
+                            )
+                    )
+                Capsule()
+                    .fill(tint.opacity(isLight ? 0.92 : 0.94))
+                    .frame(width: max(height, width * fraction))
             }
-            .frame(height: active ? 5 : 3)
+            .frame(height: height)
             .overlay(alignment: .leading) {
                 Circle()
                     .fill(tint)
                     .frame(width: knob, height: knob)
-                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    .shadow(color: .black.opacity(isLight ? 0.22 : 0.30), radius: 2, y: 1)
                     .offset(x: min(max(width * fraction - knob / 2, 0), width - knob))
                     .opacity(active ? 1 : 0)
             }
@@ -918,16 +932,27 @@ struct ProgressBar: View {
     let fraction: Double
     var tint: Color = .primary
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let isLight = colorScheme == .light
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(tint.opacity(0.2))
                 Capsule()
-                    .fill(tint.opacity(0.85))
-                    .frame(width: max(3, proxy.size.width * min(max(fraction, 0), 1)))
+                    .fill(tint.opacity(isLight ? 0.22 : 0.24))
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.08),
+                                lineWidth: 0.5
+                            )
+                    )
+                Capsule()
+                    .fill(tint.opacity(0.92))
+                    .frame(width: max(3.5, proxy.size.width * min(max(fraction, 0), 1)))
             }
         }
-        .frame(height: 3)
+        .frame(height: 3.5)
         .accessibilityElement()
         .accessibilityLabel(tr("播放进度", "Playback position"))
         .accessibilityValue("\(Int(min(max(fraction, 0), 1) * 100))%")

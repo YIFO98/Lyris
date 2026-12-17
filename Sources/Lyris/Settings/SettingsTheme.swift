@@ -23,14 +23,21 @@ struct SettingsBackdrop: View {
                     }
                 }
                 .opacity(strength)
+            case .prism:
+                SettingsGlassLayer(alpha: max(0.24, 0.34 + 0.66 * strength))
+                Color.black.opacity(0.10 + 0.16 * strength)
+                PrismGlassSurface(
+                    mode: .refractiveBackdrop,
+                    cornerRadius: 12,
+                    level: max(0.42, 1.0 - strength * 0.48),
+                    artwork: model.player.artwork
+                )
+                .opacity(strength)
             case .brand:
                 SettingsGlassLayer(alpha: max(0.22, 0.3 + 0.7 * strength))
                 Color.black.opacity(0.10 + 0.22 * strength)
                 BrandBackdrop()
                     .opacity(strength)
-            case .glass:
-                SettingsGlassLayer(alpha: strength)
-                Color.black.opacity(0.06 + 0.34 * strength)
             case .solid:
                 Color(red: 0.08, green: 0.075, blue: 0.09)
             }
@@ -87,6 +94,7 @@ private struct SettingsTheme: ViewModifier {
             .scrollContentBackground(.hidden)
             .tint(BrandBackdrop.coral)
             .environment(\.colorScheme, .dark)
+            .environment(\.prismLensMotionEnabled, model.preferences.prismLensMotion)
             .preferredColorScheme(.dark)
             .background {
                 SettingsBackdrop(model: model)

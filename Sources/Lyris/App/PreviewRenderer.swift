@@ -40,6 +40,7 @@ enum PreviewRenderer {
         ], source: "Preview")
         model.player.showPreview(track: track, position: 7, artwork: sampleArtwork())
         model.lyrics.showPreview(document, for: track)
+        seedPreviewHistory(on: model)
 
         // `LYRIS_PREVIEW_SET=accessibility`: no pictures; the windows stay
         // up for CI to read their accessibility trees.
@@ -162,7 +163,7 @@ enum PreviewRenderer {
 
         // A short line: the bar fits it instead of the full width.
         model.player.showPreview(track: track, position: 15, artwork: model.player.artwork)
-        for (name, background) in [("artwork", LyricsAppearance.Background.artwork), ("glass", .glass)] {
+        for (name, background) in [("artwork", LyricsAppearance.Background.artwork), ("prism", .prism)] {
             var appearance = LyricsAppearance()
             appearance.background = background
             appearance.showsArtwork = name == "artwork"
@@ -296,6 +297,64 @@ enum PreviewRenderer {
         checkSettingsWindow(to: folder)
     }
 
+    private static func seedPreviewHistory(on model: AppModel) {
+        let now = Date()
+        func sampleEntry(
+            title: String,
+            artist: String,
+            album: String,
+            source: PlayerSource,
+            plays: [(hoursAgo: Double, seconds: Double)]
+        ) -> ListeningHistoryStore.StoredEntry {
+            let key = ListeningTrackRecord.makeKey(title: title, artist: artist, source: source)
+            let events = plays.map {
+                ListeningPlayEvent(playedAt: now.addingTimeInterval(-$0.hoursAgo * 3600), listenedSeconds: $0.seconds)
+            }
+            let record = ListeningTrackRecord(
+                key: key,
+                title: title,
+                artist: artist,
+                album: album,
+                source: source,
+                durationSeconds: plays.first?.seconds ?? 210,
+                plays: events
+            )
+            let fakeURL = URL(fileURLWithPath: "/tmp").appendingPathComponent(ListeningTrackRecord.fileName(for: record))
+            return ListeningHistoryStore.StoredEntry(fileURL: fakeURL, record: record)
+        }
+
+        model.history.showPreview([
+            sampleEntry(
+                title: "晴天",
+                artist: "周杰伦",
+                album: "叶惠美",
+                source: .appleMusic,
+                plays: [(1.2, 269), (6.5, 269), (28, 269), (54, 269)]
+            ),
+            sampleEntry(
+                title: "Morning Light",
+                artist: "Lyris Preview",
+                album: "Aurora",
+                source: .spotify,
+                plays: [(0.4, 200), (14, 200), (48, 200)]
+            ),
+            sampleEntry(
+                title: "夜に駆ける",
+                artist: "YOASOBI",
+                album: "THE BOOK",
+                source: .spotify,
+                plays: [(3.0, 261), (36, 261)]
+            ),
+            sampleEntry(
+                title: "七里香",
+                artist: "周杰伦",
+                album: "七里香",
+                source: .appleMusic,
+                plays: [(5.0, 299), (72, 299)]
+            ),
+        ])
+    }
+
     /// Opens the real settings window and reports what the window server
     /// got: a title bar with its buttons, and the window's own tab bar
     /// drawn under them. Prints one SETTINGS-CHECK line and draws the whole
@@ -323,7 +382,9 @@ enum PreviewRenderer {
             ("settings-window-desktop", "desktopLyrics", savedStyle),
             ("settings-window-lyrics", "lyrics", savedStyle),
             ("settings-window-translation", "translation", savedStyle),
+            ("settings-window-history", "history", savedStyle),
             ("settings-window-controls", "controls", savedStyle),
+            ("settings-window-prism", "history", .prism),
             ("settings-window-brand", "general", .brand),
             ("settings-window-solid", "general", .solid),
         ]
@@ -677,7 +738,7 @@ enum PreviewRenderer {
         // page in light and dark mode. Glass only draws through the window
         // server, so these are real screen captures.
         model.preferences.desktopFitsLyrics = false
-        for background in [LyricsAppearance.Background.glass, .frosted] {
+        for background in [LyricsAppearance.Background.prism, .frosted] {
             for dark in [false, true] {
                 for level in [0.0, 0.25, 0.5, 0.75, 1.0] {
                     var look = LyricsAppearance()
@@ -698,7 +759,7 @@ enum PreviewRenderer {
         // Dark mode with the shade set to light: white glass again.
         for level in [0.0, 0.25, 0.5] {
             var look = LyricsAppearance()
-            look.background = .glass
+            look.background = .prism
             look.frost = level
             look.shade = .light
             model.preferences.appearance = look
@@ -1186,7 +1247,7 @@ enum PreviewRenderer {
 
             VStack(spacing: 34) {
                 VStack(alignment: .leading, spacing: 8) {
-                    showcasePillTag("通透磨砂 / 液态玻璃材质 · 自动描边衬底防看不清 · 锁定后鼠标 100% 穿透")
+                    showcasePillTag("光学玻璃 / 通透毛玻璃材质 · 自动描边衬底防看不清 · 锁定后鼠标 100% 穿透")
                     Image(nsImage: glassBarImg)
                         .resizable()
                         .frame(width: 820, height: glassBarHeight)

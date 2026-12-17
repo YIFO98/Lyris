@@ -89,6 +89,44 @@ final class GlassLevelTests: XCTestCase {
         XCTAssertEqual(FrostLevel(0).opacity, 0.5)
         XCTAssertEqual(FrostLevel(1).opacity, 1)
     }
+
+    func testPrismGlassOpticsBendsAtRimAndFlattensAtCenter() {
+        let clear = PrismGlassOptics(0)
+        let dense = PrismGlassOptics(1)
+
+        // Outer edge gets full refraction pull; inner bevel end drops smoothly to 0
+        // so lyric text in the center stays crisp and undistorted.
+        XCTAssertEqual(clear.bezelPull(atNormalizedDepth: 0), clear.refractionPull, accuracy: 0.001)
+        XCTAssertGreaterThan(clear.bezelPull(atNormalizedDepth: 0.25), clear.bezelPull(atNormalizedDepth: 0.75))
+        XCTAssertEqual(clear.bezelPull(atNormalizedDepth: 1), 0, accuracy: 0.001)
+
+        // Sliding from clear to dense increases frost/body tint while softening dispersion.
+        XCTAssertGreaterThan(dense.frostMix, clear.frostMix)
+        XCTAssertGreaterThan(dense.bodyTintOpacity, clear.bodyTintOpacity)
+        XCTAssertGreaterThan(clear.dispersion, dense.dispersion)
+        XCTAssertGreaterThan(clear.refractionPull, dense.refractionPull)
+    }
+
+    func testPrismLensSpringSettlesAndStretchesWithVelocity() {
+        var spring = PrismLensSpring(position: 0, velocity: 0)
+        var peakVelocity = 0.0
+        var settled = false
+        for _ in 0..<180 {
+            let stillMoving = spring.step(target: 320, omega: 20, zeta: 0.72, dt: 1.0 / 60.0)
+            peakVelocity = max(peakVelocity, abs(spring.velocity))
+            if !stillMoving {
+                settled = true
+                break
+            }
+        }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(spring.position, 320, accuracy: 0.5)
+        XCTAssertGreaterThan(peakVelocity, 500)
+
+        let stretch = PrismLensSpring.dropletStretch(velocityX: peakVelocity)
+        XCTAssertGreaterThan(stretch.scaleX, 1.08)
+        XCTAssertLessThan(stretch.scaleY, 1.0)
+    }
 }
 
 final class MusicUpNextTests: XCTestCase {
