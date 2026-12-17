@@ -391,6 +391,12 @@ final class Preferences {
         didSet { defaults.set(recordsListeningHistory, forKey: Keys.recordsListeningHistory) }
     }
 
+    /// Enables the magnifying liquid-glass sliding droplet & drag-to-scrub motion
+    /// on the Settings top tab bar and History range bar.
+    var prismLensMotion: Bool {
+        didSet { defaults.set(prismLensMotion, forKey: Keys.prismLensMotion) }
+    }
+
     /// Automatically stores new translations inside `<Artist>/` subfolders.
     var organizesArchiveByArtist: Bool {
         didSet { defaults.set(organizesArchiveByArtist, forKey: Keys.organizesArchiveByArtist) }
@@ -717,6 +723,7 @@ final class Preferences {
         findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
         findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? false
         recordsListeningHistory = defaults.object(forKey: Keys.recordsListeningHistory) as? Bool ?? true
+        prismLensMotion = defaults.object(forKey: Keys.prismLensMotion) as? Bool ?? true
         appLanguage = AppLanguage.stored
         // New shortcuts join saved ones once; later clears are respected.
         if let storedHotkeys, storedHotkeys != hotkeys {
@@ -803,6 +810,7 @@ final class Preferences {
         static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
         static let findsMusicArtworkOnline = "v2.music.artworkLookup"
         static let recordsListeningHistory = "v2.history.enabled"
+        static let prismLensMotion = "v2.prismLensMotion"
         // Read once for migration from the first 2.0 builds.
         static let legacyPresentationStyle = "v2.presentationStyle"
         static let legacyClickThrough = "v2.floatingClickThrough"

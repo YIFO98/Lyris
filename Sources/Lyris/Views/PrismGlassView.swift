@@ -159,6 +159,18 @@ struct PrismLensPill: View {
     }
 }
 
+private struct PrismLensMotionEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// Whether `PrismSlidingLensBar` plays the magnifying liquid-glass droplet glide & drag scrub.
+    var prismLensMotionEnabled: Bool {
+        get { self[PrismLensMotionEnabledKey.self] }
+        set { self[PrismLensMotionEnabledKey.self] = newValue }
+    }
+}
+
 /// Interactive sliding optical-crystal lens bar ported from `bilalgursen/liquid-glass`
 /// (`glass-lens.tsx` + `controls/glass/physics.ts`, MIT License).
 ///
@@ -180,6 +192,7 @@ struct PrismSlidingLensBar<Option: Hashable & Identifiable, LabelContent: View>:
     @State private var hoveredOption: Option?
     @State private var barSize: CGSize = .zero
     @Environment(\.rendersStatically) private var rendersStatically
+    @Environment(\.prismLensMotionEnabled) private var prismLensMotionEnabled
 
     var body: some View {
         let count = max(1, options.count)
@@ -187,6 +200,8 @@ struct PrismSlidingLensBar<Option: Hashable & Identifiable, LabelContent: View>:
 
         if rendersStatically {
             staticBar(selectedIndex: selectedIndex)
+        } else if !prismLensMotionEnabled {
+            instantBar(selectedIndex: selectedIndex)
         } else {
             GeometryReader { proxy in
                 let size = proxy.size
@@ -347,11 +362,15 @@ struct PrismSlidingLensBar<Option: Hashable & Identifiable, LabelContent: View>:
                             let maxX = max(minX, size.width - slotWidth / 2)
                             let clampedX = min(max(x, minX), maxX)
                             let idx = indexForX(clampedX, slotWidth: slotWidth, count: count)
-                            if options[idx] == selection {
-                                // Pressing on the active tab immediately swells it into a ready-to-drag droplet.
-                                controller.beginPress(slotWidth: slotWidth)
+                            let tapped = options[idx]
+                            if tapped != selection {
+                                // Commit selection immediately on mouseDown so single-click feels
+                                // instant (0ms wait) while launching the snappy optical droplet glide!
+                                selection = tapped
+                                let target = slotCenterX(index: idx, slotWidth: slotWidth)
+                                controller.slide(to: target, slotWidth: slotWidth)
                             } else {
-                                // Clicking another tab immediately swells & prepares to glide or scrub.
+                                // Pressing the active tab swells it smoothly, ready to scrub left/right.
                                 controller.beginPress(slotWidth: slotWidth)
                             }
                         },
@@ -407,6 +426,39 @@ struct PrismSlidingLensBar<Option: Hashable & Identifiable, LabelContent: View>:
             ForEach(options) { option in
                 label(option, true, false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func instantBar(selectedIndex: Int) -> some View {
+        HStack(spacing: spacing) {
+            ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                let isSelected = index == selectedIndex
+                let isHovering = hoveredOption == option
+                Button {
+                    selection = option
+                } label: {
+                    label(option, isSelected, isHovering)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background {
+                            if isSelected {
+                                PrismLensPill(cornerRadius: cornerRadius, accent: accent)
+                            } else if isHovering {
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                    .fill(Color.white.opacity(0.08))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { inside in
+                    if inside {
+                        hoveredOption = option
+                    } else if hoveredOption == option {
+                        hoveredOption = nil
+                    }
+                }
             }
         }
     }
@@ -524,18 +576,20 @@ private final class PrismSlidingLensController {
         let dt = max(1.0 / 120.0, min(now - lastTick, 1.0 / 24.0))
         lastTick = now
 
-        let omegaX = isDragging ? 34.0 : 20.0
-        let zetaX = isDragging ? 0.86 : 0.72
+        // Snappy click glide (omega 30, zeta 0.80) eliminates single-click lag while
+        // keeping silky direct-tracking drag physics (omega 36, zeta 0.86).
+        let omegaX = isDragging ? 36.0 : 30.0
+        let zetaX = isDragging ? 0.86 : 0.80
         let movingX = springX.step(target: targetX, omega: omegaX, zeta: zetaX, dt: dt)
 
-        let traveling = !isDragging && abs(springX.position - targetX) > slotWidth * 0.06
+        let traveling = !isDragging && abs(springX.position - targetX) > slotWidth * 0.14
         if wasTraveling && !traveling && !isPressedDown {
-            landingGlow = 0.85
+            landingGlow = 0.80
             wasTraveling = false
         }
 
         let wantClearLens = isPressedDown || isDragging || traveling
-        let movingPress = springPress.step(target: wantClearLens ? 1.0 : 0.0, omega: 18.0, zeta: 0.62, dt: dt)
+        let movingPress = springPress.step(target: wantClearLens ? 1.0 : 0.0, omega: 24.0, zeta: 0.74, dt: dt)
 
         if landingGlow > 0.005 {
             landingGlow = max(0, landingGlow - dt * 2.8)

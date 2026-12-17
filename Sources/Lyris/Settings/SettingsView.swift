@@ -269,6 +269,19 @@ private struct GeneralSettings: View {
             }
 
             Section {
+                Toggle(tr("光学透镜滑动动效", "Sliding optical lens motion"), isOn: Binding(
+                    get: { model.preferences.prismLensMotion },
+                    set: { model.preferences.prismLensMotion = $0 }
+                ))
+            } header: {
+                Text(tr("界面动效", "Interface motion"))
+            } footer: {
+                SettingsNote(
+                    tr("切换设置顶部标签与足迹时间范围时，开启透明光学水滴放大滑移和按住横拖；关闭则即时静态切换。", "Animates tab and history range switches with a magnifying liquid-glass droplet and drag-to-scrub; turn off for instant static switching.")
+                )
+            }
+
+            Section {
                 Picker(tr("跟着哪个 App", "Follow which app"), selection: Binding(
                     get: { model.preferences.playerSource },
                     set: { model.preferences.playerSource = $0 }

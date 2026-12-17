@@ -94,6 +94,7 @@ private struct SettingsTheme: ViewModifier {
             .scrollContentBackground(.hidden)
             .tint(BrandBackdrop.coral)
             .environment(\.colorScheme, .dark)
+            .environment(\.prismLensMotionEnabled, model.preferences.prismLensMotion)
             .preferredColorScheme(.dark)
             .background {
                 SettingsBackdrop(model: model)
