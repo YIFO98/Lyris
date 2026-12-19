@@ -12,6 +12,8 @@ struct IslandView: View {
     let model: AppModel
     let state: IslandState
 
+    @Environment(\.rendersStatically) private var rendersStatically
+
     private var display: DisplayDescriptor? { state.display }
     private var metrics: IslandMetrics { model.preferences.islandSize.metrics }
     private var notchHeight: CGFloat { display.map { IslandLayout.notchSize(on: $0).height } ?? 0 }
@@ -35,14 +37,27 @@ struct IslandView: View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                islandBackdropView(shape: shape, size: size)
-                    // The panel is sized for this shadow (IslandLayout.shadowMargin):
-                    // a larger one is cut off by the panel's edge in a straight line.
-                    .shadow(
-                        color: .black.opacity(state.isExpanded ? 0.34 : 0.18),
+                if model.preferences.islandBackdrop == .prism {
+                    // Draw outer shadow behind the glass (punched out inside) so
+                    // SwiftUI never rasterizes `.glassEffect` offscreen and the
+                    // drop shadow never greys out the transparent crystal interior.
+                    IslandOuterShadow(
+                        shape: shape,
+                        opacity: state.isExpanded ? 0.34 : 0.18,
                         radius: state.isExpanded ? IslandLayout.shadowRadius : 8,
                         y: state.isExpanded ? IslandLayout.shadowDrop : 3
                     )
+                    islandBackdropView(shape: shape, size: size)
+                } else {
+                    islandBackdropView(shape: shape, size: size)
+                        // The panel is sized for this shadow (IslandLayout.shadowMargin):
+                        // a larger one is cut off by the panel's edge in a straight line.
+                        .shadow(
+                            color: .black.opacity(state.isExpanded ? 0.34 : 0.18),
+                            radius: state.isExpanded ? IslandLayout.shadowRadius : 8,
+                            y: state.isExpanded ? IslandLayout.shadowDrop : 3
+                        )
+                }
                 Group {
                     if state.isExpanded {
                         expandedContent
@@ -52,14 +67,29 @@ struct IslandView: View {
                             .transition(.opacity)
                     }
                 }
+                .shadow(
+                    color: model.preferences.islandBackdrop == .prism ? .black.opacity(0.32) : .clear,
+                    radius: model.preferences.islandBackdrop == .prism ? 2 : 0,
+                    y: model.preferences.islandBackdrop == .prism ? 0.8 : 0
+                )
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .clipShape(shape)
             }
             .frame(width: size.width, height: size.height)
+            .offset(y: state.isDodging ? -(size.height + 16) : 0)
+            .scaleEffect(x: state.isDodging ? 0.94 : 1, y: state.isDodging ? 0.86 : 1, anchor: .top)
+            .opacity(state.isDodging ? 0 : 1)
+            .allowsHitTesting(!state.isDodging)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: state.isExpanded)
+        .animation(
+            state.isDodging
+                ? .spring(response: 0.24, dampingFraction: 0.88)
+                : .spring(response: 0.34, dampingFraction: 0.84),
+            value: state.isDodging
+        )
         .animation(.spring(response: 0.38, dampingFraction: 0.84), value: state.showsQueue)
         .animation(.spring(response: 0.42, dampingFraction: 0.8), value: model.preferences.islandSize)
         .animation(.spring(response: 0.5, dampingFraction: 0.86), value: lyricWidth)
@@ -72,6 +102,54 @@ struct IslandView: View {
         let style = model.preferences.islandBackdrop
         if style == .black {
             shape.fill(Color.black)
+        } else if style == .prism {
+            // Keep `.glassEffect` unclipped and unshadowed so macOS WindowServer
+            // renders true live optical refraction (just like Card & Desktop lyrics).
+            let hasHardwareNotch = display?.notch != nil
+            let blend = usesNotchBlend
+            let capEnd = max(0.16, min(0.72, notchHeight / max(size.height, 1)))
+            let fadeEnd = min(0.92, capEnd + (state.isExpanded ? 0.14 : 0.18))
+            let cornerRadius = state.isExpanded ? IslandLayout.expandedCornerRadius : IslandLayout.compactCornerRadius
+            ZStack {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *), !rendersStatically {
+                    Color.clear
+                        .glassEffect(Glass.regular, in: shape)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
+                #else
+                shape.fill(.ultraThinMaterial)
+                #endif
+
+                PrismGlassSurface(
+                    mode: .overlayRim,
+                    cornerRadius: cornerRadius,
+                    level: 0.25,
+                    tint: nil,
+                    artwork: model.player.artwork,
+                    flatTopCorners: true
+                )
+                .clipShape(shape)
+
+                if blend {
+                    // On notched MacBooks, melt the physical camera housing cleanly
+                    // into the crystal glass below; on external monitors without a
+                    // notch, keep only a light smoked top veil so the glass shines through.
+                    let topOpacity: Double = hasHardwareNotch ? 1.0 : 0.32
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(topOpacity), location: 0),
+                            .init(color: .black.opacity(topOpacity), location: capEnd),
+                            .init(color: .black.opacity(topOpacity * 0.28), location: (capEnd + fadeEnd) / 2),
+                            .init(color: .clear, location: fadeEnd),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .clipShape(shape)
+                }
+            }
         } else {
             let blend = usesNotchBlend
             let capEnd = max(0.16, min(0.78, notchHeight / max(size.height, 1)))
@@ -82,19 +160,10 @@ struct IslandView: View {
                     case .artwork:
                         Color.black
                         ArtworkBackdrop(artwork: model.player.artwork, shade: 0.08)
-                    case .prism:
-                        Color.black
-                        PrismGlassSurface(
-                            mode: .refractiveBackdrop,
-                            cornerRadius: state.isExpanded ? IslandLayout.expandedCornerRadius : IslandLayout.compactCornerRadius,
-                            level: 0.45,
-                            artwork: model.player.artwork,
-                            flatTopCorners: true
-                        )
                     case .brand:
                         Color.black
                         BrandBackdrop()
-                    case .black:
+                    case .black, .prism:
                         Color.black
                     }
                 }
@@ -102,7 +171,7 @@ struct IslandView: View {
 
                 if blend {
                     // Pure black across the physical camera housing height,
-                    // melting seamlessly into the cover gradient below.
+                    // melting seamlessly into the skin below.
                     LinearGradient(
                         stops: [
                             .init(color: .black, location: 0),
@@ -116,8 +185,6 @@ struct IslandView: View {
                     .clipShape(shape)
                 }
 
-                // A quiet rim. Nothing is drawn along the screen's edge;
-                // it only appears further down.
                 shape.stroke(
                     LinearGradient(
                         stops: [
@@ -477,6 +544,30 @@ extension Color {
         var alpha: CGFloat = 0
         color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         return Color(hue: hue, saturation: min(saturation, 0.6), brightness: max(brightness, 0.85))
+    }
+}
+
+/// Outer drop shadow for the flat-top Dynamic Island when using translucent
+/// Prism Glass: punches out the interior so the shadow never darkens the glass
+/// or forces `.glassEffect` into an offscreen raster layer.
+private struct IslandOuterShadow: View {
+    let shape: UnevenRoundedRectangle
+    var opacity: Double
+    var radius: CGFloat
+    var y: CGFloat
+
+    var body: some View {
+        shape
+            .fill(Color.black)
+            .shadow(color: .black.opacity(opacity), radius: radius, y: y)
+            .mask {
+                ZStack {
+                    Rectangle().padding(-(radius * 3 + abs(y)))
+                    shape.blendMode(.destinationOut)
+                }
+                .compositingGroup()
+            }
+            .allowsHitTesting(false)
     }
 }
 

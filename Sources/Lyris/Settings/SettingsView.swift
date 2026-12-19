@@ -658,9 +658,10 @@ private struct DisplaySettings: View {
             Section {
                 Picker(tr("默认样式", "Default style"), selection: $preferences.defaultStyle) {
                     ForEach(OverlayStyle.allCases) { style in
-                        Label(style.title, systemImage: style.symbol).tag(style)
+                        Text(style.title).tag(style)
                     }
                 }
+                .pickerStyle(.segmented)
                 ForEach(displays, id: \.id) { display in
                     Picker(selection: choice(for: display)) {
                         Text(tr("跟随默认（\(preferences.defaultStyle.title)）", "Use default (\(preferences.defaultStyle.title))")).tag(StyleChoice.followDefault)
@@ -738,6 +739,11 @@ private struct DisplaySettings: View {
                 }
                 .pickerStyle(.segmented)
                 .help(tr("鼠标悬停：移上去展开，移开收起。点击：点一下展开，再点一下空白处收起，移开也会收起。", "Hover: opens under the pointer and closes when it leaves. Click: one click opens it; a click on an empty part, or moving away, closes it."))
+                Toggle(tr("靠近菜单栏时自动让道", "Auto-dodge for menu bar icons"), isOn: $preferences.islandDodgesMenuBar)
+                    .help(tr(
+                        "鼠标沿顶部菜单栏左右靠近灵动岛时，灵动岛会自动向上滑隐并鼠标穿透，方便点到被挡住的图标；从下方移入歌词区照常展开。关闭后仍可随时按住 ⌥ 靠近顶栏临时让道。",
+                        "Slides the island out of the way and lets clicks pass through when you sweep along the menu bar toward it, so covered icons stay reachable. Moving up from below onto the lyrics opens it as usual. Even when off, holding ⌥ near the top bar dodges on demand."
+                    ))
                 Picker(tr("大小", "Size"), selection: $preferences.islandSize) {
                     ForEach(IslandSize.allCases) { size in
                         Text(size.title).tag(size)
@@ -1783,8 +1789,8 @@ private struct TranslationSettings: View {
     private var sharedLibrarySection: some View {
         @Bindable var shared = model.sharedTranslations
         let privacyPledge = tr(
-            "默认单向只读拉取、0 后台上传：一次性下载整包静态译文并在本机离线按歌词指纹匹配，绝不收集你的听歌记录、账号与本地文件；仅在你主动点击「一键投稿新译文…」并在弹窗点确认时，才会寄出不含歌词原句的 h1: 哈希增量译文。",
-            "One-way read-only pull by default with zero background uploads: downloads the static pack once and matches offline by lyric fingerprint, never collecting your listening history, accounts, or files. Only when you click “Contribute New Translations…” and confirm the preview does Lyris send h1:-hashed delta translations with zero lyric lines."
+            "默认单向只读拉取、0 后台上传：一次性下载整包静态译文并在本机离线按歌词指纹匹配，绝不收集你的听歌记录、账号与本地文件；仅在你主动点击「一键投稿脱敏译文」并在预览弹窗确认时，才会寄出不含歌词原句的 h1: 哈希脱敏增量译文。",
+            "One-way read-only pull by default with zero background uploads: downloads the static pack once and matches offline by lyric fingerprint, never collecting your listening history, accounts, or files. Only when you click “Contribute Sanitized Translations” and confirm the preview does Lyris send h1:-hashed sanitized delta translations with zero lyric lines."
         )
 
         Section {
@@ -1833,7 +1839,7 @@ private struct TranslationSettings: View {
             )
 
             HStack(spacing: 10) {
-                Button(tr("一键投稿新译文…", "Contribute New Translations…")) {
+                Button(tr("一键投稿脱敏译文", "Contribute Sanitized Translations")) {
                     shared.contributeNewTranslations()
                 }
                 .disabled(shared.isContributing || shared.isExporting)
@@ -1841,15 +1847,10 @@ private struct TranslationSettings: View {
                 if shared.isContributing {
                     ProgressView()
                         .controlSize(.small)
-                    Text(tr("正在筛查并提交增量译文…", "Checking and submitting new translations…"))
+                    Text(tr("正在筛查并脱敏打包…", "Checking and sanitizing new translations…"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-
-                Button(tr("导出我的脱敏译文贡献包…", "Export My Sanitized Translations…")) {
-                    shared.exportSanitizedTranslations()
-                }
-                .disabled(shared.isExporting || shared.isContributing)
 
                 Link(
                     tr("前往开源词库 ↗", "Open-Source Pack ↗"),
@@ -1874,15 +1875,33 @@ private struct TranslationSettings: View {
                 }
             }
 
+            if let stagedNotice = shared.stagedContributionNotice {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsAmberCallout(icon: "exclamationmark.triangle.fill", text: stagedNotice)
+                    if shared.stagedContributionURL != nil {
+                        Button(tr("在访达中显示该脱敏文件", "Reveal Sanitized File in Finder")) {
+                            shared.revealStagedContribution()
+                        }
+                    }
+                }
+            }
+
             if let contributeError = shared.contributeError {
                 SettingsAmberCallout(icon: "exclamationmark.triangle.fill", text: contributeError)
             }
 
             if let exportNote = shared.exportNote {
-                Text(exportNote)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(exportNote)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if shared.stagedContributionURL != nil {
+                        Button(tr("在访达中显示", "Reveal in Finder")) {
+                            shared.revealStagedContribution()
+                        }
+                    }
+                }
             }
 
             SettingsAmberCallout(icon: "lock.shield.fill", text: privacyPledge)
@@ -1892,8 +1911,8 @@ private struct TranslationSettings: View {
             SettingsNote(
                 privacyPledge,
                 details: tr(
-                    "本地已有的非系统译文永远保持优先，绝不会被共享词库覆盖；命中共享词库后直接按 0 消耗显示双语歌词，无需填写任何 API Key。点击「导出我的脱敏译文贡献包…」只会把非系统译文整理成静态 JSON：歌词原句换成哈希、不带原文，并剔除所有翻译时间（storedAt）、播放器来源（source）与接口地址；歌名和歌手仍在文件里。",
-                    "Your own non-system local translations always take priority and are never overwritten. Songs matched from the shared pack display bilingual lyrics at zero API cost without needing an API key. “Export My Sanitized Translations…” writes a static JSON of your non-system translations: original lines are replaced by hashes (no lyric text), and all timestamps (storedAt), player sources (source) and custom API endpoints are stripped. Song titles and artists stay in the file."
+                    "本地已有的非系统译文永远保持优先，绝不会被共享词库覆盖；命中共享词库后直接按 0 消耗显示双语歌词，无需填写任何 API Key。投稿全程自动脱敏（仅包含非系统译文，歌词原句全部转为 h1: 单向哈希、不带原文，并剔除翻译时间、播放器来源与接口地址；歌名与歌手保留用于匹配），纯内存直传不留本地文件；此前因兜底暂存的脱敏文件也会在投稿成功后自动移入废纸篓。",
+                    "Your own non-system local translations always take priority and are never overwritten. Songs matched from the shared pack display bilingual lyrics at zero API cost without needing an API key. All contributions are automatically sanitized (non-system translations only, original lyric lines replaced by one-way h1: hashes with zero lyric text, and all timestamps, player sources, and API endpoints stripped; song titles and artists stay for matching) and sent directly from memory without leaving local files; any previously staged fallback file is automatically moved to Trash once submitted."
                 )
             )
         }

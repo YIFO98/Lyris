@@ -14,6 +14,7 @@ final class SharedTranslationController {
         static let autoPull = "v2.translation.autoPullSharedPack"
         static let lastSyncSummary = "v2.translation.lastSharedSyncSummary"
         static let lastSyncAt = "v2.translation.lastSharedSyncAt"
+        static let stagedPath = "v2.translation.stagedContributionPath"
     }
 
     static let defaultExportFilename = "lyris-shared-translations.json"
@@ -64,6 +65,8 @@ final class SharedTranslationController {
     private(set) var contributeNote: String?
     private(set) var contributeError: String?
     private(set) var contributePRURL: URL?
+    private(set) var stagedContributionNotice: String?
+    private(set) var stagedContributionURL: URL?
 
     @ObservationIgnored private let store: LyricsStore
     @ObservationIgnored private let onDidImport: @MainActor () -> Void
@@ -209,6 +212,8 @@ final class SharedTranslationController {
         contributeNote = nil
         contributeError = nil
         contributePRURL = nil
+        stagedContributionNotice = nil
+        stagedContributionURL = nil
 
         let store = store
         let bundle = bundle
@@ -270,16 +275,12 @@ final class SharedTranslationController {
             case .cancel:
                 self.isContributing = false
                 return
-            case .webPortal:
-                await self.openPortalWithStagedDelta(deltaPack, configuredBase: configuredBase, reason: nil)
-                self.isContributing = false
-                return
             case .directSubmit:
                 break
             }
 
             do {
-                let payload = try deltaPack.encodedPrettyJSON()
+                let payload = try deltaPack.encodedCompactJSON()
                 guard payload.count <= Self.maxContributionBytes else {
                     throw SharedPackTransportError.payloadTooLarge
                 }
@@ -289,17 +290,21 @@ final class SharedTranslationController {
 
                 switch outcome {
                 case .accepted(let response):
+                    let trashedPrior = self.cleanupStagedContributionFiles()
+                    let cleanupSuffix = trashedPrior
+                        ? tr("（此前暂存的脱敏文件已移入废纸篓。）", " (Previously staged sanitized file moved to Trash.)")
+                        : ""
                     if response.status == "already_up_to_date" || (response.addedCount ?? deltaPack.entries.count) == 0 {
                         self.contributeNote = tr(
                             "服务端核对完成：这批译文已在最新共享词库中，无需重复建单。",
                             "Server check complete: these translations are already in the latest shared pack."
-                        )
+                        ) + cleanupSuffix
                     } else {
                         let count = response.addedCount ?? deltaPack.entries.count
                         self.contributeNote = tr(
                             "已一键提交 \(count) 首脱敏新译文到开源待审队列，审核合并后大家即可同步使用！",
                             "Submitted \(count) sanitized new translations to the open-source review queue!"
-                        )
+                        ) + cleanupSuffix
                     }
                     if let pr = response.prURL, let url = URL(string: pr), url.scheme == "https" {
                         self.contributePRURL = url
@@ -310,8 +315,8 @@ final class SharedTranslationController {
                         configuredBase: configuredBase,
                         portalOverride: portal,
                         reason: tr(
-                            "服务端已开启防刷人机验证：已为你生成这 \(deltaPack.entries.count) 首增量脱敏包并打开投稿验证页，拖入即可完成提交。",
-                            "Human verification is enabled to prevent spam: staged your \(deltaPack.entries.count)-song delta file and opened the verification page—drop it in to finish."
+                            "尚未上传（服务端要求人机验证）：已将这 \(deltaPack.entries.count) 首脱敏新译文保存到「下载/\(Self.defaultDeltaFilename)」并打开网页投稿页，拖入完成验证即可提交。",
+                            "Not uploaded yet (human verification required): saved your \(deltaPack.entries.count)-song sanitized delta to Downloads/\(Self.defaultDeltaFilename) and opened the web portal—drop it in to finish."
                         )
                     )
                 case .endpointUnavailable(let statusCode):
@@ -320,8 +325,8 @@ final class SharedTranslationController {
                         configuredBase: configuredBase,
                         portalOverride: SharedTranslationSourceResolver.repositoryWebURL,
                         reason: tr(
-                            "直连一键投稿网关暂未开启（HTTP \(statusCode)）：已在访达为你准备好这 \(deltaPack.entries.count) 首纯增量脱敏包（\(Self.defaultDeltaFilename)），可直接拖入开源仓库提交。",
-                            "One-click gateway is not active yet (HTTP \(statusCode)): revealed your \(deltaPack.entries.count)-song delta file (\(Self.defaultDeltaFilename)) in Finder, ready to submit."
+                            "尚未上传（直连一键投稿网关暂未开启，HTTP \(statusCode)）：已将这 \(deltaPack.entries.count) 首脱敏新译文保存到「下载/\(Self.defaultDeltaFilename)」，待网关开启后直接重按投稿，或手动提交到开源仓库。",
+                            "Not uploaded yet (one-click gateway not enabled, HTTP \(statusCode)): saved your \(deltaPack.entries.count)-song sanitized delta to Downloads/\(Self.defaultDeltaFilename). Click contribute again once enabled, or submit it manually."
                         )
                     )
                 }
@@ -337,7 +342,6 @@ final class SharedTranslationController {
 
     private enum ContributionChoice {
         case directSubmit
-        case webPortal
         case cancel
     }
 
@@ -375,19 +379,52 @@ final class SharedTranslationController {
             "Contribute \(delta.entries.count) sanitized new translations?"
         )
         alert.informativeText = tr(
-            "仅寄出共享词库尚未收录的新歌，歌词原句全部转为 h1: 单向哈希（0 句歌词原文、0 账号信息、0 时间戳与播放器来源），提交后进入开源词库待审 PR：\n\n\(previewText)",
-            "Sends only songs not yet in the shared pack, with every lyric line replaced by an h1: hash (zero original lyrics, zero account data, zero timestamps or player sources) into a review PR:\n\n\(previewText)"
+            "所有投稿默认自动脱敏，仅寄出共享词库尚未收录的新歌，歌词原句全部转为 h1: 单向哈希（0 句歌词原文、0 账号信息、0 时间戳与播放器来源），纯内存直传不留本地文件，提交后进入开源词库待审 PR：\n\n\(previewText)",
+            "All contributions are automatically sanitized and sent straight from memory (no local files left behind). Sends only songs not yet in the shared pack, with every lyric line replaced by an h1: hash (zero original lyrics, zero account data, zero timestamps or player sources) into a review PR:\n\n\(previewText)"
         )
         alert.addButton(withTitle: tr("确认一键投稿", "Submit Now"))
-        alert.addButton(withTitle: tr("打开网页验证页投稿", "Submit via Web Page"))
         alert.addButton(withTitle: tr("取消", "Cancel"))
         NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
-        switch response {
-        case .alertFirstButtonReturn: return .directSubmit
-        case .alertSecondButtonReturn: return .webPortal
-        default: return .cancel
+        return alert.runModal() == .alertFirstButtonReturn ? .directSubmit : .cancel
+    }
+
+    /// Moves any previously staged fallback contribution file written by Lyris
+    /// to the macOS Trash once a direct contribution succeeds.
+    @discardableResult
+    private func cleanupStagedContributionFiles() -> Bool {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let current = stagedContributionURL {
+            candidates.append(current)
         }
+        if let savedPath = defaults.string(forKey: Keys.stagedPath), !savedPath.isEmpty {
+            candidates.append(URL(fileURLWithPath: savedPath))
+        }
+        let legacyDir = fm.temporaryDirectory.appendingPathComponent("LyrisContributions", isDirectory: true)
+        let legacyFile = legacyDir.appendingPathComponent(Self.defaultDeltaFilename)
+        candidates.append(legacyFile)
+
+        var seen = Set<String>()
+        var trashedAny = false
+        for url in candidates {
+            let key = url.standardizedFileURL.path
+            guard seen.insert(key).inserted, fm.fileExists(atPath: key) else { continue }
+            if (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil {
+                trashedAny = true
+            }
+        }
+        if let contents = try? fm.contentsOfDirectory(atPath: legacyDir.path), contents.isEmpty {
+            try? fm.trashItem(at: legacyDir, resultingItemURL: nil)
+        }
+        stagedContributionURL = nil
+        stagedContributionNotice = nil
+        defaults.removeObject(forKey: Keys.stagedPath)
+        return trashedAny
+    }
+
+    func revealStagedContribution() {
+        guard let url = stagedContributionURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private func openPortalWithStagedDelta(
@@ -398,17 +435,24 @@ final class SharedTranslationController {
     ) async {
         do {
             let data = try delta.encodedPrettyJSON()
-            let folder = FileManager.default.temporaryDirectory
-                .appendingPathComponent("LyrisContributions", isDirectory: true)
+            let folder: URL
+            if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                folder = downloads
+            } else {
+                folder = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("LyrisContributions", isDirectory: true)
+            }
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let fileURL = folder.appendingPathComponent(Self.defaultDeltaFilename)
             try data.write(to: fileURL, options: .atomic)
+            stagedContributionURL = fileURL
+            defaults.set(fileURL.path, forKey: Keys.stagedPath)
             NSWorkspace.shared.activateFileViewerSelecting([fileURL])
             let targetURL = portalOverride ?? SharedTranslationSourceResolver.contributePortalURL(configuredBaseURL: configuredBase)
             NSWorkspace.shared.open(targetURL)
-            contributeNote = reason ?? tr(
-                "已在访达选中 \(delta.entries.count) 首增量脱敏包（\(Self.defaultDeltaFilename)）并打开网页投稿页，拖入即可完成提交。",
-                "Selected your \(delta.entries.count)-song sanitized delta pack (\(Self.defaultDeltaFilename)) in Finder and opened the contribution page."
+            stagedContributionNotice = reason ?? tr(
+                "尚未上传：已将 \(delta.entries.count) 首脱敏新译文保存到「\(folder.lastPathComponent)/\(Self.defaultDeltaFilename)」并打开网页投稿页。",
+                "Not uploaded yet: saved your \(delta.entries.count)-song sanitized delta to \(folder.lastPathComponent)/\(Self.defaultDeltaFilename) and opened the web portal."
             )
         } catch {
             contributeError = tr(
@@ -601,7 +645,12 @@ final class SharedTranslationController {
         if let message = decoded?.message, !message.isEmpty {
             throw SharedPackTransportError.serverMessage(message)
         }
-        throw SharedPackTransportError.httpStatus(http.statusCode)
+        let diagnostic = SharedPackTransportDiagnostic.describeUnexpectedHTTP(
+            statusCode: http.statusCode,
+            cfRay: http.value(forHTTPHeaderField: "cf-ray"),
+            body: data
+        )
+        throw SharedPackTransportError.serverMessage(diagnostic)
     }
 
     private func syncFromDefaultsIfNeeded() {

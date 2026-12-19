@@ -320,6 +320,12 @@ final class Preferences {
         didSet { defaults.set(islandTrigger.rawValue, forKey: Keys.islandTrigger) }
     }
 
+    /// Slides the island up and turns it click-through when the pointer sweeps
+    /// along the menu bar toward it, so covered status icons remain reachable.
+    var islandDodgesMenuBar: Bool {
+        didSet { defaults.set(islandDodgesMenuBar, forKey: Keys.islandDodgesMenuBar) }
+    }
+
     var islandSize: IslandSize {
         didSet { defaults.set(islandSize.rawValue, forKey: Keys.islandSize) }
     }
@@ -646,6 +652,7 @@ final class Preferences {
         showsOverFullScreenApps = defaults.bool(forKey: Keys.showsOverFullScreenApps)
         islandTrigger = defaults.string(forKey: Keys.islandTrigger)
             .flatMap(IslandTrigger.init(rawValue:)) ?? .hover
+        islandDodgesMenuBar = defaults.object(forKey: Keys.islandDodgesMenuBar) as? Bool ?? true
         islandSize = defaults.string(forKey: Keys.islandSize)
             .flatMap(IslandSize.init(rawValue:)) ?? .standard
         islandFitsLyrics = defaults.object(forKey: Keys.islandFitsLyrics) as? Bool ?? true
@@ -758,6 +765,7 @@ final class Preferences {
         static let placements = "v2.display.placements"
         static let showsOverFullScreenApps = "v2.showsOverFullScreenApps"
         static let islandTrigger = "v2.islandTrigger"
+        static let islandDodgesMenuBar = "v2.island.dodgesMenuBar"
         static let islandSize = "v2.island.size"
         static let islandFitsLyrics = "v2.island.fitsLyrics"
         static let desktopFitsLyrics = "v2.desktop.fitsLyrics"

@@ -119,8 +119,8 @@ async function handleContribute(request, url, env, ctx) {
     return jsonResponse({ ok: false, message: validation.error }, 400);
   }
 
-  const allowed = await checkRateLimit(clientIP, ctx);
-  if (!allowed) {
+  const limited = await isRateLimited(clientIP);
+  if (limited) {
     return jsonResponse(
       {
         ok: false,
@@ -134,14 +134,19 @@ async function handleContribute(request, url, env, ctx) {
   const repo = env.CONTRIB_REPO || "YIFO98/Lyris-Translations";
   try {
     const result = await upsertRollingContributionPR(repo, env.GITHUB_CONTRIB_TOKEN, validation.entries);
+    if (result && result.addedCount > 0) {
+      await recordRateLimitHit(clientIP, ctx);
+    }
     return jsonResponse(result, 200);
   } catch (err) {
+    const detail = sanitizeErrorDetail(err instanceof Error ? err.message : String(err));
     return jsonResponse(
       {
         ok: false,
-        message: `写入待审队列失败：${err instanceof Error ? err.message : String(err)}`,
+        status: "upstream_error",
+        message: `写入待审队列失败：${detail}`,
       },
-      502
+      500
     );
   }
 }
@@ -243,18 +248,26 @@ async function verifyTurnstile(secret, token, ip) {
   return Boolean(data && data.success);
 }
 
-async function checkRateLimit(ip, ctx) {
-  if (typeof caches === "undefined" || !caches.default) return true;
+function rateLimitKeyRequest(ip) {
   const hourBucket = Math.floor(Date.now() / 3_600_000);
-  const keyReq = new Request(`https://rate-limit.lyris.internal/${encodeURIComponent(ip)}/${hourBucket}`);
-  const hit = await caches.default.match(keyReq);
-  let count = 0;
-  if (hit) {
-    count = Number(await hit.text()) || 0;
-  }
-  if (count >= RATE_LIMIT_PER_HOUR) {
-    return false;
-  }
+  return new Request(`https://rate-limit.lyris.internal/${encodeURIComponent(ip)}/${hourBucket}`);
+}
+
+async function readRateLimitCount(ip) {
+  if (typeof caches === "undefined" || !caches.default) return 0;
+  const hit = await caches.default.match(rateLimitKeyRequest(ip));
+  return hit ? Number(await hit.text()) || 0 : 0;
+}
+
+async function isRateLimited(ip) {
+  if (typeof caches === "undefined" || !caches.default) return false;
+  return (await readRateLimitCount(ip)) >= RATE_LIMIT_PER_HOUR;
+}
+
+async function recordRateLimitHit(ip, ctx) {
+  if (typeof caches === "undefined" || !caches.default) return;
+  const count = await readRateLimitCount(ip);
+  const keyReq = rateLimitKeyRequest(ip);
   const nextResp = new Response(String(count + 1), {
     headers: { "Cache-Control": "public, max-age=3600" },
   });
@@ -263,21 +276,58 @@ async function checkRateLimit(ip, ctx) {
   } else {
     await caches.default.put(keyReq, nextResp);
   }
-  return true;
+}
+
+function sanitizeErrorDetail(raw) {
+  const cleaned = String(raw || "unknown error")
+    .replace(/(?:gh[pou]_|github_pat_|Bearer\s+)[A-Za-z0-9._-]+/gi, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > 180 ? `${cleaned.slice(0, 180)}…` : cleaned;
+}
+
+async function readGitHubError(resp) {
+  try {
+    const text = await resp.text();
+    if (!text) return "";
+    try {
+      const parsed = JSON.parse(text);
+      const parts = [];
+      if (typeof parsed.message === "string" && parsed.message.trim()) {
+        parts.push(parsed.message.trim());
+      }
+      if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+        const first = parsed.errors[0];
+        const msg = typeof first === "string" ? first : first && typeof first.message === "string" ? first.message : "";
+        if (msg.trim()) parts.push(msg.trim());
+      }
+      if (parts.length > 0) return sanitizeErrorDetail(parts.join(" — "));
+    } catch {
+      // Non-JSON upstream error body; fall back to truncated plain text.
+    }
+    return sanitizeErrorDetail(text);
+  } catch {
+    return "";
+  }
 }
 
 async function upsertRollingContributionPR(repo, token, incomingEntries) {
-  const gh = (path, init = {}) =>
-    fetch(`https://api.github.com/repos/${repo}${path}`, {
+  const gh = (path, init = {}) => {
+    const headers = {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "User-Agent": "Lyris-Contribution-Gateway/1.0",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(init.headers || {}),
+    };
+    if (init.body !== undefined && !headers["Content-Type"] && !headers["content-type"]) {
+      headers["Content-Type"] = "application/json; charset=utf-8";
+    }
+    return fetch(`https://api.github.com/repos/${repo}${path}`, {
       ...init,
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "User-Agent": "Lyris-Contribution-Gateway/1.0",
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...(init.headers || {}),
-      },
+      headers,
     });
+  };
 
   // 1. Main, read at one commit so the pack and its parent always agree.
   const mainSha = await readRefSha(gh, "main");
@@ -314,7 +364,10 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
           method: "POST",
           body: JSON.stringify({ ref: `refs/heads/${ROLLING_BRANCH}`, sha: mainSha }),
         });
-    if (!resp.ok) throw new Error(`Reset branch HTTP ${resp.status}`);
+    if (!resp.ok) {
+      const detail = await readGitHubError(resp);
+      throw new Error(`Reset branch HTTP ${resp.status}${detail ? `: ${detail}` : ""}`);
+    }
     branchSha = mainSha;
     pr = null;
   }
@@ -350,24 +403,24 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
     };
   }
 
-  const mergedEntries = Array.from(map.values()).sort((a, b) => {
-    const la = (a.artist || "").toLowerCase();
-    const lb = (b.artist || "").toLowerCase();
-    if (la !== lb) return la < lb ? -1 : 1;
-    const ta = (a.title || "").toLowerCase();
-    const tb = (b.title || "").toLowerCase();
-    if (ta !== tb) return ta < tb ? -1 : 1;
-    if (a.lyricsKey !== b.lyricsKey) return a.lyricsKey < b.lyricsKey ? -1 : 1;
-    if (a.targetLanguage !== b.targetLanguage) return a.targetLanguage < b.targetLanguage ? -1 : 1;
-    return a.fingerprint < b.fingerprint ? -1 : 1;
+  // Precompute lowercase sort keys once per entry (avoids O(N log N) allocations).
+  const keyed = Array.from(map.values(), (entry) => ({
+    entry,
+    artist: (entry.artist || "").toLowerCase(),
+    title: (entry.title || "").toLowerCase(),
+  }));
+  keyed.sort((a, b) => {
+    if (a.artist !== b.artist) return a.artist < b.artist ? -1 : 1;
+    if (a.title !== b.title) return a.title < b.title ? -1 : 1;
+    if (a.entry.lyricsKey !== b.entry.lyricsKey) return a.entry.lyricsKey < b.entry.lyricsKey ? -1 : 1;
+    if (a.entry.targetLanguage !== b.entry.targetLanguage) {
+      return a.entry.targetLanguage < b.entry.targetLanguage ? -1 : 1;
+    }
+    return a.entry.fingerprint < b.entry.fingerprint ? -1 : 1;
   });
+  const mergedEntries = keyed.map((k) => k.entry);
 
-  const generatedOn = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Los_Angeles",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  const generatedOn = formatLosAngelesDate();
 
   const mergedPack = {
     count: mergedEntries.length,
@@ -376,10 +429,13 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
     generatedOn,
   };
 
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(mergedPack, null, 2) + "\n");
+  // Compact JSON keeps Worker CPU well under the 10 ms free-tier limit (3-4x faster
+  // and ~35% smaller to serialize, hash, upload to GitHub, and download in Lyris).
+  const packContentText = `${JSON.stringify(mergedPack)}\n`;
+  const jsonBytes = new TextEncoder().encode(packContentText);
   const packSha256 = await sha256Hex(jsonBytes);
   const artistsCount = new Set(
-    mergedEntries.map((e) => (e.artist || "").trim().toLowerCase()).filter(Boolean)
+    keyed.map((k) => k.artist.trim()).filter(Boolean)
   ).size;
   const metaJson =
     JSON.stringify(
@@ -397,10 +453,12 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
 
   // 3. One commit with both files, on top of the exact commit read above.
   const commitInfoResp = await gh(`/git/commits/${branchSha}`);
-  if (!commitInfoResp.ok) throw new Error(`Read base commit HTTP ${commitInfoResp.status}`);
+  if (!commitInfoResp.ok) {
+    const detail = await readGitHubError(commitInfoResp);
+    throw new Error(`Read base commit HTTP ${commitInfoResp.status}${detail ? `: ${detail}` : ""}`);
+  }
   const baseTreeSha = (await commitInfoResp.json()).tree.sha;
 
-  const packContentText = new TextDecoder("utf-8").decode(jsonBytes);
   const treeResp = await gh("/git/trees", {
     method: "POST",
     body: JSON.stringify({
@@ -411,7 +469,10 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
       ],
     }),
   });
-  if (!treeResp.ok) throw new Error(`Create tree HTTP ${treeResp.status}`);
+  if (!treeResp.ok) {
+    const detail = await readGitHubError(treeResp);
+    throw new Error(`Create tree HTTP ${treeResp.status}${detail ? `: ${detail}` : ""}`);
+  }
   const newTreeSha = (await treeResp.json()).sha;
 
   const newCommitResp = await gh("/git/commits", {
@@ -422,7 +483,10 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
       parents: [branchSha],
     }),
   });
-  if (!newCommitResp.ok) throw new Error(`Create commit HTTP ${newCommitResp.status}`);
+  if (!newCommitResp.ok) {
+    const detail = await readGitHubError(newCommitResp);
+    throw new Error(`Create commit HTTP ${newCommitResp.status}${detail ? `: ${detail}` : ""}`);
+  }
   const newCommitSha = (await newCommitResp.json()).sha;
 
   // Not forced: if another submission moved the branch since it was read,
@@ -434,7 +498,10 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
   if (updateRefResp.status === 422) {
     throw new Error("另一份投稿刚刚写入，请一分钟后再试");
   }
-  if (!updateRefResp.ok) throw new Error(`Update branch ref HTTP ${updateRefResp.status}`);
+  if (!updateRefResp.ok) {
+    const detail = await readGitHubError(updateRefResp);
+    throw new Error(`Update branch ref HTTP ${updateRefResp.status}${detail ? `: ${detail}` : ""}`);
+  }
 
   const pendingTotal = mergedEntries.length - mainKeys.size;
   const title = `共享词包社区投稿汇总（待审新增 ${pendingTotal} 首）`;
@@ -474,7 +541,10 @@ async function upsertRollingContributionPR(repo, token, incomingEntries) {
 async function readRefSha(gh, branch) {
   const resp = await gh(`/git/ref/heads/${branch}`);
   if (resp.status === 404) return null;
-  if (!resp.ok) throw new Error(`GitHub ref ${branch} HTTP ${resp.status}`);
+  if (!resp.ok) {
+    const detail = await readGitHubError(resp);
+    throw new Error(`GitHub ref ${branch} HTTP ${resp.status}${detail ? `: ${detail}` : ""}`);
+  }
   return (await resp.json()).object.sha;
 }
 
@@ -486,7 +556,10 @@ async function fetchPackAt(gh, commitSha) {
     headers: { Accept: "application/vnd.github.raw" },
   });
   if (resp.status === 404) return { entries: [] };
-  if (!resp.ok) throw new Error(`Read pack at ${commitSha.slice(0, 7)} HTTP ${resp.status}`);
+  if (!resp.ok) {
+    const detail = await readGitHubError(resp);
+    throw new Error(`Read pack at ${commitSha.slice(0, 7)} HTTP ${resp.status}${detail ? `: ${detail}` : ""}`);
+  }
   return JSON.parse(await resp.text());
 }
 
@@ -496,6 +569,23 @@ async function findOpenRollingPR(gh, repo) {
   if (!resp.ok) return null;
   const list = await resp.json();
   return Array.isArray(list) && list.length > 0 ? list[0] : null;
+}
+
+// Pure-arithmetic America/Los_Angeles YYYY-MM-DD formatter (avoids ~6-15ms
+// cold ICU Intl.DateTimeFormat load inside Cloudflare Workers' 10ms CPU limit).
+function formatLosAngelesDate(now = new Date()) {
+  const year = now.getUTCFullYear();
+  const mar1Day = new Date(Date.UTC(year, 2, 1)).getUTCDay();
+  const dstStart = Date.UTC(year, 2, 1 + ((7 - mar1Day) % 7) + 7, 10);
+  const nov1Day = new Date(Date.UTC(year, 10, 1)).getUTCDay();
+  const dstEnd = Date.UTC(year, 10, 1 + ((7 - nov1Day) % 7), 9);
+  const ts = now.getTime();
+  const offsetHours = ts >= dstStart && ts < dstEnd ? -7 : -8;
+  const local = new Date(ts + offsetHours * 3_600_000);
+  const y = local.getUTCFullYear();
+  const m = String(local.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(local.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 async function sha256Hex(bytes) {

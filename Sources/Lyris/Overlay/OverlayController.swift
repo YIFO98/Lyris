@@ -15,6 +15,9 @@ final class IslandState {
         }
     }
     var isHovering = false
+    /// Temporarily slid up and click-through so covered menu bar icons can be
+    /// viewed and clicked without hiding the island permanently.
+    var isDodging = false
     /// Inline queue dropdown inside the expanded island.
     var showsQueue = false
     /// Display the island is on. Drives notch geometry in the view.
@@ -80,6 +83,7 @@ final class OverlayController {
         _ = preferences.islandSize
         _ = preferences.islandBackdrop
         _ = preferences.islandNotchMode
+        _ = preferences.islandDodgesMenuBar
         _ = preferences.showsOverFullScreenApps
 
         var wanted: [UInt32: (DisplayDescriptor, OverlayStyle)] = [:]
@@ -130,14 +134,21 @@ final class OverlayController {
         // (local monitor), so together they see every pointer move.
         // Button up is watched too: the island ignores a pointer that
         // arrives mid-drag, and looks again once the drag ends.
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.pointerMoved() }
+        let globalEvents: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+        ]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: globalEvents, handler: { [weak self] event in
+            let type = event.type
+            MainActor.assumeIsolated { self?.pointerMoved(eventType: type) }
         }) {
             mouseMonitors.append(global)
         }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.pointerMoved() }
+        let localEvents: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .flagsChanged,
+        ]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: localEvents, handler: { [weak self] event in
+            let type = event.type
+            MainActor.assumeIsolated { self?.pointerMoved(eventType: type) }
             return event
         }) {
             mouseMonitors.append(local)
@@ -151,11 +162,11 @@ final class OverlayController {
         mouseMonitors.removeAll()
     }
 
-    private func pointerMoved() {
+    private func pointerMoved(eventType: NSEvent.EventType? = nil) {
         let location = NSEvent.mouseLocation
         for overlay in overlays.values {
             switch overlay.style {
-            case .island: overlay.pointerMoved(to: location)
+            case .island: overlay.pointerMoved(to: location, eventType: eventType)
             case .desktopLyrics: overlay.lockedPointerMoved(to: location)
             default: break
             }
@@ -174,8 +185,12 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
     private var display: DisplayDescriptor?
     private var isApplyingLayout = false
     private var hoverTask: Task<Void, Never>?
-    /// Re-checks the pointer while the island takes clicks, in case the
-    /// move that took it away never reached Lyris.
+    /// Brief settle timer before the island glides back down after dodging.
+    private var dodgeReturnTask: Task<Void, Never>?
+    /// Menu-bar smart dodge state machine for this display's island.
+    private var menuBarDodge = IslandMenuBarDodge()
+    /// Re-checks the pointer while the island takes clicks or is dodging, in
+    /// case the move that took it away never reached Lyris.
     private var watchTask: Task<Void, Never>?
     /// Locked desktop lyrics taking clicks for a moment because ⌥ is held
     /// over them, so the unlock button can be reached.
@@ -274,11 +289,15 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     func close() {
         hoverTask?.cancel()
+        dodgeReturnTask?.cancel()
+        dodgeReturnTask = nil
+        menuBarDodge.reset()
         watchTask?.cancel()
         watchTask = nil
         snapTask?.cancel()
         island.isExpanded = false
         island.isHovering = false
+        island.isDodging = false
         hover.isHovering = false
         hover.showsQueue = false
         hover.cardSize = nil
@@ -296,6 +315,12 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     private func setContent(for newStyle: OverlayStyle) {
         guard newStyle != style else { return }
+        if style == .island, newStyle != .island {
+            dodgeReturnTask?.cancel()
+            dodgeReturnTask = nil
+            menuBarDodge.reset()
+            island.isDodging = false
+        }
         style = newStyle
         hover.showsQueue = false
         let root: AnyView
@@ -369,17 +394,85 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
 
     // MARK: Island hover
 
-    func pointerMoved(to location: NSPoint) {
+    func pointerMoved(to location: NSPoint, eventType: NSEvent.EventType? = nil) {
         guard style == .island, let display else { return }
         let metrics = model.preferences.islandSize.metrics
-        let area = IslandLayout.islandRect(
+        let lyricWidth = model.preferences.islandFitsLyrics ? island.lyricWidth : nil
+        let compactRect = IslandLayout.islandRect(
             on: display,
             metrics: metrics,
-            expanded: island.isExpanded,
-            showsQueue: island.showsQueue,
-            lyricWidth: model.preferences.islandFitsLyrics ? island.lyricWidth : nil
+            expanded: false,
+            showsQueue: false,
+            lyricWidth: lyricWidth
         )
-            .insetBy(dx: -4, dy: -4)
+        let currentRect = island.isExpanded
+            ? IslandLayout.islandRect(
+                on: display,
+                metrics: metrics,
+                expanded: true,
+                showsQueue: island.showsQueue,
+                lyricWidth: lyricWidth
+            )
+            : compactRect
+
+        let optionHeld = NSEvent.modifierFlags.contains(.option)
+        let anyButtonDown = (NSEvent.pressedMouseButtons & 3) != 0
+        let didClickDown = eventType == .leftMouseDown || eventType == .rightMouseDown
+        let didClickUp = eventType == .leftMouseUp || eventType == .rightMouseUp
+
+        let dodgeDecision = menuBarDodge.update(
+            location: location,
+            on: display,
+            compactRect: compactRect,
+            currentRect: currentRect,
+            expanded: island.isExpanded,
+            autoDodgeEnabled: model.preferences.islandDodgesMenuBar,
+            optionHeld: optionHeld,
+            buttonDown: anyButtonDown,
+            didClickDown: didClickDown,
+            didClickUp: didClickUp
+        )
+
+        if dodgeDecision.shouldDodge {
+            dodgeReturnTask?.cancel()
+            dodgeReturnTask = nil
+            hoverTask?.cancel()
+            if dodgeDecision.shouldCollapse || island.isExpanded {
+                island.isExpanded = false
+            }
+            if island.isHovering {
+                island.isHovering = false
+            }
+            if !island.isDodging {
+                island.isDodging = true
+            }
+            if !panel.ignoresMouseEvents {
+                panel.ignoresMouseEvents = true
+            }
+            watchPointer(while: true)
+            return
+        }
+
+        if island.isDodging {
+            // Keep click-through during the brief return settle window so small
+            // cursor jitter near the menu bar edge never causes flicker.
+            if !panel.ignoresMouseEvents {
+                panel.ignoresMouseEvents = true
+            }
+            if dodgeReturnTask == nil {
+                dodgeReturnTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard !Task.isCancelled, let self, !self.menuBarDodge.isDodging else { return }
+                    self.dodgeReturnTask = nil
+                    self.island.isDodging = false
+                    self.pointerMoved(to: NSEvent.mouseLocation)
+                }
+            }
+            watchPointer(while: true)
+            return
+        }
+
+        let area = currentRect.insetBy(dx: -4, dy: -4)
         // A file or a tab dragged past the island must not open it or land
         // on it: the panel is much larger than the island, and a panel that
         // takes clicks swallows the drop.
@@ -400,7 +493,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
             guard !island.isExpanded, model.preferences.islandTrigger == .hover else { return }
             hoverTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 180_000_000)
-                guard !Task.isCancelled, let self, self.island.isHovering else { return }
+                guard !Task.isCancelled, let self, self.island.isHovering, !self.island.isDodging else { return }
                 self.island.isExpanded = true
             }
         } else if island.isExpanded {
@@ -412,10 +505,9 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         }
     }
 
-    /// While the island takes clicks its whole panel does, transparent
-    /// parts included. Pointer moves normally end that, but they do not
-    /// always arrive (another app's drag session, for one), so look again a
-    /// few times a second until the pointer has left.
+    /// While the island takes clicks or is dodging its whole panel needs
+    /// periodic pointer + modifier checks in case another app's menu loop or
+    /// drag session swallows a global mouse event.
     private func watchPointer(while over: Bool) {
         guard over else {
             watchTask?.cancel()
@@ -425,7 +517,7 @@ final class DisplayOverlay: NSObject, NSWindowDelegate {
         guard watchTask == nil else { return }
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 140_000_000)
                 guard !Task.isCancelled, let self else { return }
                 guard self.style == .island else {
                     self.watchTask = nil
