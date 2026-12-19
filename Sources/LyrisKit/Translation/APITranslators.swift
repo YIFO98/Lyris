@@ -233,10 +233,19 @@ public struct CompatibleProvider: Equatable, Sendable {
         reasoning: .lowEffort
     )
 
+    /// https://developers.openai.com/api/docs/models/gpt-5.4-mini (checked 2026-12-19)
+    public static let openAI = CompatibleProvider(
+        name: "OpenAI",
+        baseURL: "https://api.openai.com/v1",
+        defaultModel: "gpt-5.4-mini",
+        jsonMode: .jsonSchema,
+        reasoning: .lowEffort
+    )
+
     /// Any other compatible service; the user fills in address and model.
     public static let custom = CompatibleProvider(
         name: tr("OpenAI 兼容接口", "OpenAI-compatible API"),
-        baseURL: "https://api.openai.com/v1",
+        baseURL: "",
         defaultModel: "",
         jsonMode: .jsonObject,
         reasoning: .unchanged
@@ -245,7 +254,7 @@ public struct CompatibleProvider: Equatable, Sendable {
 
 /// Any service that speaks the OpenAI Chat Completions format.
 public struct OpenAICompatibleTranslator: LyricsTranslator, LyricsExplainer {
-    public static let defaultBaseURL = CompatibleProvider.custom.baseURL
+    public static let defaultBaseURL = CompatibleProvider.openAI.baseURL
 
     private let client: HTTPClient
     private let apiKey: String
@@ -280,7 +289,7 @@ public struct OpenAICompatibleTranslator: LyricsTranslator, LyricsExplainer {
     public func explain(_ request: ExplanationRequest) async throws -> Explanation {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
         guard !model.isEmpty else { throw TranslationError.unavailable(tr("请填写模型名称", "Enter a model name")) }
-        guard let url = URL(string: baseURL + "/chat/completions") else {
+        guard let url = URL(string: baseURL + "/chat/completions"), url.scheme?.hasPrefix("http") == true else {
             throw TranslationError.unavailable(tr("接口地址不正确", "The API address is not valid"))
         }
         var body: [String: Any] = [
@@ -334,7 +343,7 @@ public struct OpenAICompatibleTranslator: LyricsTranslator, LyricsExplainer {
     public func translateReportingUsage(_ request: TranslationRequest) async throws -> TranslatedLines {
         guard !apiKey.isEmpty else { throw TranslationError.missingAPIKey }
         guard !model.isEmpty else { throw TranslationError.unavailable(tr("请填写模型名称", "Enter a model name")) }
-        guard let url = URL(string: baseURL + "/chat/completions") else {
+        guard let url = URL(string: baseURL + "/chat/completions"), url.scheme?.hasPrefix("http") == true else {
             throw TranslationError.unavailable(tr("接口地址不正确", "The API address is not valid"))
         }
         do {

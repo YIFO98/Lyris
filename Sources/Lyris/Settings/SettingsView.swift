@@ -1413,6 +1413,13 @@ private struct TranslationSettings: View {
                 )
             }
 
+            if engine == .system {
+                systemSection
+            } else {
+                apiSection(engine)
+                styleSection
+            }
+
             Section {
                 if TranslationTarget.baseLanguage(preferences.translationTarget) == "zh" {
                     let traditionalReader = ChineseScript.of(target: preferences.translationTarget) == .traditional
@@ -1437,13 +1444,6 @@ private struct TranslationSettings: View {
                     tr("和目标语言相同的歌、自带翻译的歌词不翻。", "Songs already in the target language, and lyrics that come with a translation, are not translated."),
                     details: tr("中文歌里夹着英文的也算中文。跳过的歌在歌词窗「…」里点「翻译这首」就能单独翻，之后这首一直翻，直到你点「这首恢复按语言设置」。", "Chinese songs with some English mixed in count as Chinese. For a skipped song, choose “Translate this song” in the lyrics window’s “…” menu to translate just that one; it keeps being translated until you choose “Follow language rules for this song again”.")
                 )
-            }
-
-            if engine == .system {
-                systemSection
-            } else {
-                apiSection(engine)
-                styleSection
             }
 
             sharedLibrarySection
@@ -1496,14 +1496,25 @@ private struct TranslationSettings: View {
     // MARK: Engine
 
     @ViewBuilder
+    private func baseURLField(for engine: TranslationEngine) -> some View {
+        let defaultURL = engine.compatibleProvider?.baseURL ?? ""
+        TextField(
+            tr("接口地址", "API address"),
+            text: baseURLBinding(for: engine),
+            prompt: Text(defaultURL.isEmpty ? tr("必填，如 https://example.com/v1", "Required, e.g. https://example.com/v1") : defaultURL)
+        )
+        // A song whose translation failed gets another go once
+        // the address or the model is corrected.
+        .onSubmit { model.lyrics.retryTranslationIfFailed() }
+    }
+
+    @ViewBuilder
     private func apiSection(_ engine: TranslationEngine) -> some View {
         @Bindable var preferences = model.preferences
+        let models = preferences.translationModelLists[engine.rawValue] ?? []
         Section {
-            if engine.compatibleProvider != nil {
-                TextField(tr("接口地址", "API address"), text: baseURLBinding(for: engine), prompt: Text(engine.compatibleProvider?.baseURL ?? ""))
-                    // A song whose translation failed gets another go once
-                    // the address or the model is corrected.
-                    .onSubmit { model.lyrics.retryTranslationIfFailed() }
+            if engine == .custom {
+                baseURLField(for: engine)
             }
             SecureField("API Key", text: $apiKey)
             LabeledContent(tr("模型", "Model")) {
@@ -1511,7 +1522,6 @@ private struct TranslationSettings: View {
                     TextField(tr("模型", "Model"), text: modelBinding(for: engine), prompt: Text(engine.defaultModel.isEmpty ? tr("必填", "Required") : engine.defaultModel))
                         .labelsHidden()
                         .onSubmit { model.lyrics.retryTranslationIfFailed() }
-                    let models = preferences.translationModelLists[engine.rawValue] ?? []
                     Menu {
                         ForEach(models, id: \.self) { name in
                             Button {
@@ -1534,6 +1544,9 @@ private struct TranslationSettings: View {
                     .help(models.isEmpty ? tr("先点「保存并测试」拿到可用模型", "Click “Save and Test” first to get the available models") : tr("这个 Key 能用的 \(models.count) 个模型", "\(models.count) models this key can use"))
                 }
             }
+            if engine.compatibleProvider != nil && engine != .custom {
+                baseURLField(for: engine)
+            }
             HStack {
                 Button(tr("保存并测试", "Save and Test")) { saveKey(for: engine, thenTest: true) }
                 Button(tr("只测试", "Test Only")) { test(engine) }
@@ -1551,6 +1564,11 @@ private struct TranslationSettings: View {
                     Spacer(minLength: 0)
                 }
                 .font(.callout)
+            } else if models.isEmpty {
+                Text(tr("填完 Key 点「保存并测试」，即可从「从列表选」切换可用模型。", "Enter your key and click “Save and Test” to load available models into “Choose from List”."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if SystemTranslator.isSupported {
                 Toggle(tr("先显示系统翻译，\(engine.shortName) 译好后替换", "Show system translation first, then replace it when \(engine.shortName) finishes"), isOn: $preferences.translationTwoStage)
@@ -1558,7 +1576,12 @@ private struct TranslationSettings: View {
         } header: {
             Text(engine.title)
         } footer: {
-            SettingsNote(tr("Key 存在钥匙串里。地址和模型留空用默认值。", "The key is stored in the Keychain. Leave the address and model empty for the defaults."), details: Self.footer(for: engine))
+            SettingsNote(
+                engine == .custom
+                    ? tr("Key 存在钥匙串里。需要填写接口地址和模型名。", "The key is stored in the Keychain. Enter the API address and model name.")
+                    : tr("Key 存在钥匙串里。地址和模型留空用默认值。", "The key is stored in the Keychain. Leave the address and model empty for the defaults."),
+                details: Self.footer(for: engine)
+            )
         }
     }
 
@@ -2061,7 +2084,8 @@ private struct TranslationSettings: View {
         case .deepSeek: URL(string: "https://platform.deepseek.com/api_keys")
         case .qwen: URL(string: "https://www.alibabacloud.com/help/en/model-studio/get-api-key")
         case .gemini: URL(string: "https://aistudio.google.com/apikey")
-        case .system, .openAI: nil
+        case .openAI: URL(string: "https://platform.openai.com/api-keys")
+        case .system, .custom: nil
         }
     }
 
@@ -2077,7 +2101,9 @@ private struct TranslationSettings: View {
         case .gemini:
             return tr("用 Google AI Studio 的 Key。默认 gemini-3.8-flash，Lyris 会把思考强度调到低。", "Use a key from Google AI Studio. Default gemini-3.8-flash; Lyris sets thinking to low. ") + common
         case .openAI:
-            return tr("OpenAI 或任何兼容它的服务，填对应的接口地址和模型名。", "OpenAI or any service compatible with it. Enter its API address and model name. ") + common
+            return tr("默认 gpt-5.4-mini（输入 $0.75 / 输出 $4.50 每百万 token），Lyris 会把思考强度调到低；填完 Key 点「保存并测试」即可从列表换模型。", "Default gpt-5.4-mini ($0.75 input / $4.50 output per 1M tokens); Lyris sets reasoning effort to low. Save and test your key to pick another model from the list. ") + common
+        case .custom:
+            return tr("任何兼容 OpenAI Chat Completions 的服务，填写对应的接口地址和模型名。", "Any service compatible with OpenAI Chat Completions. Enter its API address and model name. ") + tr("Key 存在钥匙串里。", "The key is stored in the Keychain.")
         case .system:
             return ""
         }
