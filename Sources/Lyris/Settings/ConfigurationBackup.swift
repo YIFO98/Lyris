@@ -36,6 +36,7 @@ struct ConfigurationBackup: Codable {
         var showsOverFullScreenApps: Bool
         var styleSwitchEverywhere: Bool
         var islandTrigger: String
+        var islandDodgesMenuBar: Bool?
         var snapsToEdges: Bool
         var desktopLyricsLocked: Bool
         var showsMenuBarLyrics: Bool
@@ -146,6 +147,7 @@ struct ConfigurationBackup: Codable {
                 showsOverFullScreenApps: prefs.showsOverFullScreenApps,
                 styleSwitchEverywhere: prefs.styleSwitchEverywhere,
                 islandTrigger: prefs.islandTrigger.rawValue,
+                islandDodgesMenuBar: prefs.islandDodgesMenuBar,
                 snapsToEdges: prefs.snapsToEdges,
                 desktopLyricsLocked: prefs.desktopLyricsLocked,
                 showsMenuBarLyrics: prefs.showsMenuBarLyrics,
@@ -252,6 +254,9 @@ struct ConfigurationBackup: Codable {
             prefs.styleSwitchEverywhere = section.styleSwitchEverywhere
             if let value = IslandTrigger(rawValue: section.islandTrigger) {
                 prefs.islandTrigger = value
+            }
+            if let value = section.islandDodgesMenuBar {
+                prefs.islandDodgesMenuBar = value
             }
             prefs.snapsToEdges = section.snapsToEdges
             prefs.desktopLyricsLocked = section.desktopLyricsLocked

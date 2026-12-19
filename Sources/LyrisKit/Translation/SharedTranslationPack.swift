@@ -128,6 +128,14 @@ public struct SharedTranslationPack: Codable, Equatable, Sendable {
         return data
     }
 
+    /// Compact, key-sorted UTF-8 JSON for lightweight HTTPS gateway submissions
+    /// (minimizes upload size and edge Worker JSON.parse CPU time).
+    public func encodedCompactJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
+
     /// Returns a format-2 pack holding only entries whose `(fingerprint, targetLanguage)`
     /// pair is not yet present in `existing`.
     public func delta(excluding existing: SharedTranslationPack?) -> SharedTranslationPack {
@@ -270,6 +278,61 @@ public struct SharedPackContributionResponse: Codable, Equatable, Sendable {
         self.prURL = prURL
         self.portalURL = portalURL
         self.message = message
+    }
+}
+
+/// Builds a concise, safe diagnostic string for unexpected non-JSON HTTP errors
+/// returned by the contribution gateway or an intermediate edge/proxy.
+public enum SharedPackTransportDiagnostic {
+    public static func describeUnexpectedHTTP(
+        statusCode: Int,
+        cfRay: String?,
+        body: Data
+    ) -> String {
+        var details: [String] = []
+        if let ray = cfRay?.trimmingCharacters(in: .whitespacesAndNewlines), !ray.isEmpty {
+            let shortRay = String(ray.prefix(32))
+            details.append("ray: \(shortRay)")
+        }
+        if let snippet = safeBodySnippet(from: body), !snippet.isEmpty {
+            details.append(snippet)
+        }
+        guard !details.isEmpty else {
+            return "HTTP \(statusCode)"
+        }
+        return "HTTP \(statusCode)（\(details.joined(separator: " · "))）"
+    }
+
+    private static func safeBodySnippet(from data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+        let slice = data.prefix(2048)
+        guard var text = String(data: slice, encoding: .utf8) else { return nil }
+
+        // If Cloudflare/proxy returned an HTML error page, prefer its <title>
+        // so the user sees "Error 1102" or "502 Bad Gateway" instead of markup.
+        if let titleRange = text.range(of: "<title>", options: .caseInsensitive),
+           let endRange = text.range(of: "</title>", options: .caseInsensitive, range: titleRange.upperBound..<text.endIndex) {
+            text = String(text[titleRange.upperBound..<endRange.lowerBound])
+        } else {
+            // Strip any HTML tags safely.
+            text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        }
+
+        // Collapse whitespace and strip anything that resembles a secret token.
+        text = text.replacingOccurrences(
+            of: "(?:gh[pou]_|github_pat_|Bearer\\s+)[A-Za-z0-9._-]+",
+            with: "[redacted]",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        let compact = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !compact.isEmpty else { return nil }
+        if compact.count <= 96 {
+            return compact
+        }
+        return String(compact.prefix(96)) + "…"
     }
 }
 

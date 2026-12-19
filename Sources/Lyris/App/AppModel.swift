@@ -655,6 +655,16 @@ final class AppModel {
         openSettings()
     }
 
+    func openAppearanceSettings() {
+        UserDefaults.standard.set("desktopLyrics", forKey: "v2.settings.selectedTab")
+        openSettings()
+    }
+
+    func openTranslationSettings() {
+        UserDefaults.standard.set("translation", forKey: "v2.settings.selectedTab")
+        openSettings()
+    }
+
     // MARK: Lyrics timing
 
     /// Playback position on the lyric timeline (calibration applied).

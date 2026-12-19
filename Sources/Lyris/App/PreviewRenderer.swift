@@ -561,11 +561,11 @@ enum PreviewRenderer {
         // The menu-bar window with shuffle, repeat and the volume slider.
         // Sliders and menus only draw in a real window.
         let popup = MenuBarView(model: model)
-            .frame(width: 340)
+            .frame(width: 368)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: 340, height: 560, alignment: .top)
+            .frame(width: 368, height: 610, alignment: .top)
             .background(Color(white: 0.16))
-        snapshot(popup, size: CGSize(width: 340, height: 560), to: folder.appendingPathComponent("popup-controls-window.png"))
+        snapshot(popup, size: CGSize(width: 368, height: 610), to: folder.appendingPathComponent("popup-controls-window.png"))
     }
 
     /// Round 8: the Spotify-style control bars, the queue list on the card
@@ -772,6 +772,26 @@ enum PreviewRenderer {
             screenCapture(view, size: size, dark: true, to: folder.appendingPathComponent("desktop-glass-dark-shade-light-\(Int(level * 100))-screen.png"))
         }
         model.preferences.desktopFitsLyrics = savedFits
+        // Real WindowServer glass check for Dynamic Island in Prism Glass mode.
+        let savedIslandBackdrop = model.preferences.islandBackdrop
+        let savedIslandNotchMode = model.preferences.islandNotchMode
+        model.preferences.islandBackdrop = .prism
+        model.preferences.islandNotchMode = .automatic
+        let extDisplay = DisplayDescriptor(
+            id: 2, name: "External",
+            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055),
+            notch: nil, isBuiltIn: false, hasMenuBar: true
+        )
+        let islandState = IslandState()
+        islandState.display = extDisplay
+        islandState.isExpanded = false
+        let islandPreview = IslandView(model: model, state: islandState)
+            .frame(width: 440, height: 120, alignment: .top)
+            .background(lightWindow)
+        screenCapture(islandPreview, size: CGSize(width: 440, height: 120), dark: true, to: folder.appendingPathComponent("island-prism-external-screen.png"))
+        model.preferences.islandBackdrop = savedIslandBackdrop
+        model.preferences.islandNotchMode = savedIslandNotchMode
         glassProbe(to: folder)
     }
 

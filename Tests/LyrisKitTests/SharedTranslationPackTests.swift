@@ -413,4 +413,47 @@ final class SharedTranslationPackTests: XCTestCase {
         XCTAssertTrue(SharedTranslationPack(formatVersion: 1, entries: []).isReadable)
         XCTAssertTrue(SharedTranslationPack(entries: []).isReadable)
     }
+
+    func testCompactJSONIsSmallerAndPreservesAllHashedEntries() throws {
+        let entry = SharedTranslationPack.Entry(
+            lyricsKey: "golden hour|zeta|182",
+            targetLanguage: "zh-Hans",
+            fingerprint: "abc1234567890",
+            title: "Golden Hour",
+            artist: "Zeta",
+            style: "natural",
+            translations: SharedLineKey.hashed(["Golden hour": "落日熔金", "First snow": "初雪"])
+        )
+        let pack = SharedTranslationPack(generatedOn: "2026-12-19", count: 1, entries: [entry])
+        let pretty = try pack.encodedPrettyJSON()
+        let compact = try pack.encodedCompactJSON()
+        XCTAssertLessThan(compact.count, pretty.count)
+        let decoded = try JSONDecoder().decode(SharedTranslationPack.self, from: compact)
+        XCTAssertEqual(decoded.entries, pack.entries)
+        XCTAssertNoThrow(try decoded.validateForContribution())
+    }
+
+    func testUnexpectedHTTPDiagnosticExtractsRayTitleAndRedactsTokens() {
+        let cfHTML = Data("<html><head><title>lyris.duyifo.com | 502: Bad gateway</title></head><body>Error 1102</body></html>".utf8)
+        let msg = SharedPackTransportDiagnostic.describeUnexpectedHTTP(
+            statusCode: 502,
+            cfRay: "8f1234567890abcd-SJC",
+            body: cfHTML
+        )
+        XCTAssertEqual(msg, "HTTP 502（ray: 8f1234567890abcd-SJC · lyris.duyifo.com | 502: Bad gateway）")
+
+        let leaked = Data("upstream rejected github_pat_11ABCDEF1234567890".utf8)
+        let safe = SharedPackTransportDiagnostic.describeUnexpectedHTTP(
+            statusCode: 502,
+            cfRay: nil,
+            body: leaked
+        )
+        XCTAssertFalse(safe.contains("github_pat_"))
+        XCTAssertTrue(safe.contains("[redacted]"))
+
+        XCTAssertEqual(
+            SharedPackTransportDiagnostic.describeUnexpectedHTTP(statusCode: 502, cfRay: nil, body: Data()),
+            "HTTP 502"
+        )
+    }
 }

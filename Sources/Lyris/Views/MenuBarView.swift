@@ -26,18 +26,20 @@ struct MenuBarView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 11) {
             MenuBarUpdateBanner(updater: model.updater) {
                 model.openAboutSettings()
             }
             PlayerStatusView(model: model)
             HairLine()
             PresentationControls(model: model)
+            QuickFeatureStrip(model: model)
             HideAndImmersiveRow(model: model)
             HairLine()
             footer
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(width: 368)
         // Its own height whatever the window offers, so the measurement
         // below is what the content needs, not what it was given.
@@ -47,16 +49,17 @@ struct MenuBarView: View {
         .background {
             PopupBackdrop(style: model.preferences.popupStyle, artwork: model.player.artwork, strength: model.preferences.popupBackdrop)
         }
-        .clipShape(shape)
         .overlay {
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [.white.opacity(0.24), .white.opacity(0.08)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.8
-            )
+            if model.preferences.popupStyle != .prism {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.24), .white.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+            }
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()
@@ -69,7 +72,7 @@ struct MenuBarView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 14) {
             OpensWindowButton {
                 model.openLyricsWindow()
             } label: {
@@ -81,13 +84,13 @@ struct MenuBarView: View {
                 Label(tr("足迹", "History"), systemImage: "clock.arrow.circlepath")
             }
             Spacer(minLength: 4)
-            PopupStyleMenu(model: model)
             OpensWindowButton {
                 model.openSettings()
             } label: {
-                Label(tr("设置", "Settings"), systemImage: "gear")
+                Label(tr("更多设置", "Settings"), systemImage: "gear")
             }
             .keyboardShortcut(",", modifiers: .command)
+            .help(tr("皮肤微调、AI 翻译、灵动岛、快捷键与更新", "Skins, AI translation, Island, shortcuts & updates"))
             Button {
                 NSApp.terminate(nil)
             } label: {
@@ -109,8 +112,10 @@ struct PopupBackdrop: View {
     let style: PopupStyle
     let artwork: Artwork?
     let strength: Double
+    @Environment(\.rendersStatically) private var rendersStatically
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         ZStack {
             switch style {
             case .artwork:
@@ -118,14 +123,28 @@ struct PopupBackdrop: View {
                 ArtworkBackdrop(artwork: artwork, shade: 0.1)
                     .opacity(strength)
             case .prism:
-                Color.black.opacity(0.24)
+                let clamped = min(1, max(0.15, strength))
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *), !rendersStatically {
+                    Color.clear
+                        .glassEffect(Glass.regular, in: shape)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
+                #else
+                shape.fill(.ultraThinMaterial)
+                #endif
+                // Subtle density veil controlled by the opacity slider; keep it
+                // light enough that live behind-window refraction reads clearly.
+                Color.black.opacity(0.08 + 0.24 * clamped)
+                    .clipShape(shape)
                 PrismGlassSurface(
-                    mode: .refractiveBackdrop,
+                    mode: .overlayRim,
                     cornerRadius: 22,
-                    level: max(0.38, 1.0 - min(1, max(0.15, strength)) * 0.54),
+                    level: max(0.18, 0.48 - clamped * 0.24),
                     artwork: artwork
                 )
-                .opacity(max(0.35, strength))
+                .clipShape(shape)
             case .brand:
                 Color.black.opacity(0.25)
                 BrandBackdrop()
@@ -134,39 +153,339 @@ struct PopupBackdrop: View {
                 Color(red: 0.07, green: 0.065, blue: 0.08)
             }
         }
+        .clipShape(style == .prism ? AnyShape(Rectangle()) : AnyShape(shape))
     }
 }
 
-/// The look of the menu-bar window, changed right where it shows.
-private struct PopupStyleMenu: View {
+/// Two symmetrical quick-access control tiles for the highlights most new
+/// users would otherwise miss inside Settings: active surface skins (including
+/// Prism Glass) and bilingual lyric translation, each ending with a direct jump
+/// to the corresponding Settings tab.
+private struct QuickFeatureStrip: View {
     let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SkinQuickMenu(model: model)
+            TranslationQuickMenu(model: model)
+        }
+    }
+}
+
+private struct QuickTileButtonStyle: ButtonStyle {
+    var active = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Tile(configuration: configuration, active: active)
+    }
+
+    private struct Tile: View {
+        let configuration: Configuration
+        let active: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+            let fill = configuration.isPressed ? 0.17 : hovering ? 0.13 : (active ? 0.095 : 0.065)
+            configuration.label
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6.5)
+                .frame(maxWidth: .infinity)
+                .background(shape.fill(.white.opacity(fill)))
+                .overlay(shape.strokeBorder(.white.opacity(hovering ? 0.2 : 0.11), lineWidth: 0.5))
+                .contentShape(shape)
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+    }
+}
+
+/// Unified skin switcher for the menu-bar popover: switches the active floating
+/// surface's skin directly (Island / Card / Desktop lyrics), keeps the popup's
+/// own backdrop tucked cleanly in a submenu, and links straight into Appearance.
+private struct SkinQuickMenu: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var activeSurfaces: [OverlayStyle] {
+        let displays = model.displays.displays
+        var seen: [OverlayStyle] = []
+        for display in displays {
+            let style = model.style(for: display)
+            if style != .hidden, !seen.contains(style) {
+                seen.append(style)
+            }
+        }
+        if displays.isEmpty, model.preferences.defaultStyle != .hidden {
+            seen.append(model.preferences.defaultStyle)
+        }
+        return seen
+    }
+
+    /// Explicit target label shown on the left side of the quick tile so the
+    /// user always knows which surface's skin is being switched.
+    private var tileTitle: String {
+        let surfaces = activeSurfaces
+        if surfaces.count == 1, let only = surfaces.first {
+            switch only {
+            case .island: return tr("灵动岛", "Island")
+            case .card: return tr("小卡片", "Card")
+            case .desktopLyrics: return tr("桌面词", "Desktop")
+            case .hidden: return tr("弹窗", "Popup")
+            }
+        }
+        if surfaces.isEmpty {
+            return tr("弹窗", "Popup")
+        }
+        return tr("多屏皮肤", "Skins")
+    }
+
+    private var currentSkinLabel: String {
+        let prefs = model.preferences
+        let surfaces = activeSurfaces
+        if surfaces.count > 1 {
+            return tr("各屏", "Split")
+        }
+        switch surfaces.first {
+        case .island:
+            switch prefs.islandBackdrop {
+            case .prism: return tr("光学玻璃", "Prism")
+            case .artwork: return tr("封面渐变", "Cover")
+            case .brand: return tr("刘海光", "Glow")
+            case .black: return tr("纯黑", "Black")
+            }
+        case .card:
+            switch prefs.cardAppearance.background {
+            case .prism: return tr("光学玻璃", "Prism")
+            case .artwork: return tr("封面渐变", "Cover")
+            case .frosted: return tr("磨砂", "Frosted")
+            case .brand: return tr("刘海光", "Glow")
+            case .solid: return tr("纯色", "Solid")
+            }
+        case .desktopLyrics:
+            switch prefs.appearance.background {
+            case .prism: return tr("光学玻璃", "Prism")
+            case .artwork: return tr("封面渐变", "Cover")
+            case .frosted: return tr("磨砂", "Frosted")
+            case .brand: return tr("刘海光", "Glow")
+            case .solid: return tr("纯色", "Solid")
+            case .none: return tr("无背景", "None")
+            }
+        case .hidden, nil:
+            switch prefs.popupStyle {
+            case .prism: return tr("光学玻璃", "Prism")
+            case .artwork: return tr("封面渐变", "Cover")
+            case .brand: return tr("刘海光", "Glow")
+            case .solid: return tr("纯黑", "Black")
+            }
+        }
+    }
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        let surfaces = activeSurfaces
+        Menu {
+            if surfaces.count == 1, let only = surfaces.first {
+                surfaceSkinPicker(for: only, preferences: preferences)
+                Divider()
+                popupBackdropSubmenu(preferences: preferences)
+            } else if surfaces.count > 1 {
+                ForEach(surfaces) { surface in
+                    Menu(tr("\(surface.title)皮肤", "\(surface.title) skin")) {
+                        surfaceSkinPicker(for: surface, preferences: preferences)
+                    }
+                }
+                popupBackdropSubmenu(preferences: preferences)
+            } else {
+                popupBackdropInline(preferences: preferences)
+            }
+            Divider()
+            Button {
+                if let only = surfaces.first, only == .card || only == .desktopLyrics {
+                    model.openSettings(for: only)
+                } else {
+                    model.openAppearanceSettings()
+                }
+                dismiss()
+            } label: {
+                Label(tr("透明度、字体与全部外观…", "Opacity, fonts & Appearance…"), systemImage: "slider.horizontal.3")
+            }
+            if surfaces.contains(.island) {
+                Button {
+                    model.openSettings(for: .island)
+                    dismiss()
+                } label: {
+                    Label(tr("灵动岛手感与尺寸…", "Island layout & behavior…"), systemImage: "capsule.tophalf.filled")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "paintpalette")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.84))
+                Text(tileTitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 4)
+                Text(currentSkinLabel)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(QuickTileButtonStyle(active: true))
+        .menuIndicator(.hidden)
+        .help(tr("快速切换当前皮肤，或进入外观页精调透明度与字体", "Switch the active skin, or open Appearance for opacity and fonts"))
+    }
+
+    @ViewBuilder
+    private func surfaceSkinPicker(for surface: OverlayStyle, preferences: Preferences) -> some View {
+        @Bindable var preferences = preferences
+        switch surface {
+        case .island:
+            Picker(tr("灵动岛皮肤", "Island skin"), selection: $preferences.islandBackdrop) {
+                ForEach(IslandBackdropStyle.allCases) { backdrop in
+                    Text(backdrop.title).tag(backdrop)
+                }
+            }
+            .pickerStyle(.inline)
+        case .card:
+            Picker(tr("小卡片皮肤", "Card skin"), selection: $preferences.cardAppearance.background) {
+                ForEach(CardAppearance.Background.allCases) { bg in
+                    Text(bg.title).tag(bg)
+                }
+            }
+            .pickerStyle(.inline)
+        case .desktopLyrics:
+            Picker(tr("桌面歌词皮肤", "Desktop lyrics skin"), selection: $preferences.appearance.background) {
+                ForEach(LyricsAppearance.Background.allCases) { bg in
+                    Text(bg.title).tag(bg)
+                }
+            }
+            .pickerStyle(.inline)
+        case .hidden:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func popupBackdropSubmenu(preferences: Preferences) -> some View {
+        Menu(tr("弹窗背景（\(preferences.popupStyle.title)）", "Popup background (\(preferences.popupStyle.title))")) {
+            popupBackdropInline(preferences: preferences)
+        }
+    }
+
+    @ViewBuilder
+    private func popupBackdropInline(preferences: Preferences) -> some View {
+        @Bindable var preferences = preferences
+        Picker(tr("弹窗背景", "Popup background"), selection: $preferences.popupStyle) {
+            ForEach(PopupStyle.allCases) { style in
+                Label(style.title, systemImage: style.symbol).tag(style)
+            }
+        }
+        .pickerStyle(.inline)
+        if preferences.popupStyle != .solid {
+            Picker(tr("透明度 / 浓淡", "Opacity / density"), selection: $preferences.popupBackdrop) {
+                Text(tr("浓 (100%)", "Dense (100%)")).tag(1.0)
+                Text(tr("中 (70%)", "Medium (70%)")).tag(0.7)
+                Text(tr("淡 (40%)", "Light (40%)")).tag(0.4)
+                Text(tr("极透 (20%)", "Sheer (20%)")).tag(0.2)
+            }
+            .pickerStyle(.inline)
+        }
+    }
+}
+
+/// Quick bilingual translation tile in the menu-bar popover: toggles lyric
+/// translation display, switches translation engines, and jumps straight to
+/// the Translation tab in Settings.
+private struct TranslationQuickMenu: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var statusText: String {
+        let prefs = model.preferences
+        guard prefs.showsTranslation else { return tr("已关", "Off") }
+        guard prefs.translationEnabled else { return tr("仅存档", "Saved") }
+        switch prefs.translationEngine {
+        case .system: return tr("系统", "System")
+        case .claude: return "Claude"
+        case .deepSeek: return "DeepSeek"
+        case .qwen: return tr("通义", "Qwen")
+        case .gemini: return "Gemini"
+        case .openAI: return "OpenAI"
+        }
+    }
 
     var body: some View {
         @Bindable var preferences = model.preferences
         Menu {
-            Picker(tr("背景", "Background"), selection: $preferences.popupStyle) {
-                ForEach(PopupStyle.allCases) { style in
-                    Label(style.title, systemImage: style.symbol).tag(style)
+            Toggle(tr("显示双语译文", "Show translations"), isOn: $preferences.showsTranslation)
+            Toggle(
+                tr("自动翻译新歌", "Auto-translate new songs"),
+                isOn: Binding(
+                    get: { preferences.translationEnabled },
+                    set: {
+                        preferences.translationEnabled = $0
+                        model.lyrics.translationSettingsChanged()
+                    }
+                )
+            )
+            Divider()
+            Picker(
+                tr("翻译引擎", "Translation engine"),
+                selection: Binding(
+                    get: { preferences.translationEngine },
+                    set: {
+                        preferences.translationEngine = $0
+                        model.lyrics.translationSettingsChanged()
+                    }
+                )
+            ) {
+                ForEach(TranslationEngine.allCases) { engine in
+                    Text(engine.title).tag(engine)
                 }
             }
             .pickerStyle(.inline)
-            if preferences.popupStyle != .solid {
-                Picker(tr("透明度 / 浓淡", "Opacity / density"), selection: $preferences.popupBackdrop) {
-                    Text(tr("浓 (100%)", "Dense (100%)")).tag(1.0)
-                    Text(tr("中 (70%)", "Medium (70%)")).tag(0.7)
-                    Text(tr("淡 (40%)", "Light (40%)")).tag(0.4)
-                    Text(tr("极透 (20%)", "Sheer (20%)")).tag(0.2)
-                }
-                .pickerStyle(.inline)
+            Divider()
+            Button {
+                model.openTranslationSettings()
+                dismiss()
+            } label: {
+                Label(tr("目标语言、AI 密钥与翻译设置…", "Languages, API keys & Translation…"), systemImage: "character.bubble")
             }
         } label: {
-            Label(tr("外观", "Skin"), systemImage: "paintpalette")
+            HStack(spacing: 3.5) {
+                Image(systemName: "character.bubble")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(preferences.showsTranslation ? 0.84 : 0.48))
+                Text(tr("翻译", "Translate"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(preferences.showsTranslation ? 0.92 : 0.65))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 2)
+                Text(statusText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(preferences.showsTranslation ? 0.6 : 0.42))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
         }
         .menuStyle(.button)
-        .buttonStyle(QuietButtonStyle())
+        .buttonStyle(QuickTileButtonStyle(active: preferences.showsTranslation))
         .menuIndicator(.hidden)
-        .fixedSize()
-        .help(tr("换弹窗背景", "Change popup background"))
+        .help(tr("开关双语歌词、切换免费系统翻译或 AI 引擎", "Toggle bilingual lyrics or switch between free system and AI translation"))
     }
 }
 
