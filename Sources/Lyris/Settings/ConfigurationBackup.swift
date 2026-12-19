@@ -96,7 +96,7 @@ struct ConfigurationBackup: Codable {
     static let currentFormatVersion = 1
 
     private static let credentialAccounts: [KeychainStore.Account] = [
-        .claude, .deepSeek, .qwen, .gemini, .openAI,
+        .claude, .deepSeek, .qwen, .gemini, .openAI, .custom,
     ]
 
     var formatVersion: Int = Self.currentFormatVersion

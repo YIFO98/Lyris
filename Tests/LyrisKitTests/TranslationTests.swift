@@ -414,6 +414,38 @@ final class CompatibleProviderTests: XCTestCase {
         XCTAssertEqual(gemini["model"] as? String, "gemini-3.8-flash")
         XCTAssertEqual((gemini["response_format"] as? [String: Any])?["type"] as? String, "json_schema")
         XCTAssertEqual(gemini["reasoning_effort"] as? String, "low")
+
+        let openAI = OpenAICompatibleTranslator(apiKey: "k", model: "", provider: .openAI).requestBody(for: request)
+        XCTAssertEqual(openAI["model"] as? String, "gpt-5.4-mini")
+        XCTAssertEqual((openAI["response_format"] as? [String: Any])?["type"] as? String, "json_schema")
+        XCTAssertEqual(openAI["reasoning_effort"] as? String, "low")
+    }
+
+    func testOpenAIPresetBaseURLAndPricing() async throws {
+        let client = RecordingHTTPClient(json: answer)
+        _ = try await OpenAICompatibleTranslator(apiKey: "k", model: "", baseURL: "", provider: .openAI, client: client)
+            .translate(request)
+        XCTAssertEqual(
+            client.requests.first?.url.absoluteString,
+            "https://api.openai.com/v1/chat/completions"
+        )
+        XCTAssertEqual(CompatibleProvider.openAI.name, "OpenAI")
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-5.4-mini"), ModelPrice(inputPerMillion: 0.75, outputPerMillion: 4.50))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-5.5"), ModelPrice(inputPerMillion: 5.00, outputPerMillion: 30.00))
+        XCTAssertEqual(TranslationIdentity.serviceName(of: "openai:https://api.openai.com/v1|gpt-5.4-mini"), "OpenAI")
+    }
+
+    func testCustomProviderRejectsEmptyBaseURL() async {
+        let client = RecordingHTTPClient(json: answer)
+        let translator = OpenAICompatibleTranslator(apiKey: "k", model: "my-model", baseURL: "", provider: .custom, client: client)
+        do {
+            _ = try await translator.translate(request)
+            XCTFail("Expected invalid base URL error")
+        } catch TranslationError.unavailable {
+            XCTAssertTrue(client.requests.isEmpty)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
     }
 
     func testPresetBaseURLIsUsedWhenFieldIsEmpty() async throws {

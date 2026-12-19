@@ -42,6 +42,7 @@ public enum ModelPricing {
         ("DeepSeek", URL(string: "https://api-docs.deepseek.com/quick_start/pricing")!),
         (tr("通义千问", "Qwen"), URL(string: "https://www.alibabacloud.com/help/en/model-studio/model-pricing")!),
         ("Gemini", URL(string: "https://aistudio.google.com/docs/pricing")!),
+        ("OpenAI", URL(string: "https://developers.openai.com/api/docs/pricing")!),
         ("Claude", URL(string: "https://platform.claude.com/docs/en/about-claude/pricing")!),
     ]
 
@@ -82,6 +83,9 @@ public enum ModelPricing {
         Entry(prefix: "claude-sonnet-5-5", price: .init(inputPerMillion: 2, outputPerMillion: 10)),
         // Prompts of 100K tokens or fewer, which covers any song.
         Entry(prefix: "claude-haiku-5-5", price: .init(inputPerMillion: 0.10, outputPerMillion: 0.50)),
+        // https://developers.openai.com/api/docs/models/gpt-5.4-mini (checked 2026-12-19)
+        Entry(prefix: "gpt-5.5", price: .init(inputPerMillion: 5.00, outputPerMillion: 30.00)),
+        Entry(prefix: "gpt-5.4-mini", price: .init(inputPerMillion: 0.75, outputPerMillion: 4.50)),
     ]
 
     /// The list price of `model` on `date`, or nil when it is not known.

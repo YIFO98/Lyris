@@ -10,6 +10,7 @@ enum KeychainStore {
         case qwen = "qwen-api-key"
         case gemini = "gemini-api-key"
         case openAI = "openai-api-key"
+        case custom = "custom-openai-api-key"
         case spotify = "spotify-refresh-token"
 
         var label: String {

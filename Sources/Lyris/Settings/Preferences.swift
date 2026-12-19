@@ -84,6 +84,7 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
     case qwen
     case gemini
     case openAI
+    case custom
 
     var id: Self { self }
 
@@ -94,7 +95,8 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
         case .deepSeek: "DeepSeek"
         case .qwen: tr("通义千问", "Qwen")
         case .gemini: "Gemini"
-        case .openAI: tr("其他 OpenAI 兼容接口", "Other OpenAI-compatible API")
+        case .openAI: "OpenAI"
+        case .custom: tr("其他 OpenAI 兼容接口", "Other OpenAI-compatible API")
         }
     }
 
@@ -102,7 +104,7 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
     var shortName: String {
         switch self {
         case .system: tr("系统翻译", "System translation")
-        case .openAI: tr("OpenAI 兼容接口", "OpenAI-compatible API")
+        case .custom: tr("OpenAI 兼容接口", "OpenAI-compatible API")
         default: title
         }
     }
@@ -114,7 +116,8 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
         case .deepSeek: .deepSeek
         case .qwen: .qwen
         case .gemini: .gemini
-        case .openAI: .custom
+        case .openAI: .openAI
+        case .custom: .custom
         }
     }
 
@@ -134,6 +137,7 @@ enum TranslationEngine: String, CaseIterable, Identifiable {
         case .qwen: .qwen
         case .gemini: .gemini
         case .openAI: .openAI
+        case .custom: .custom
         }
     }
 }

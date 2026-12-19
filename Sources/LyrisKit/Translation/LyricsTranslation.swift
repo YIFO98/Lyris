@@ -483,7 +483,7 @@ public enum TranslationIdentity {
         if host.hasSuffix("deepseek.com") { return CompatibleProvider.deepSeek.name }
         if host.contains("dashscope") || host.hasSuffix("aliyuncs.com") { return CompatibleProvider.qwen.name }
         if host.hasSuffix("googleapis.com") { return CompatibleProvider.gemini.name }
-        if host.hasSuffix("openai.com") { return "OpenAI" }
+        if host.hasSuffix("openai.com") { return CompatibleProvider.openAI.name }
         return host
     }
 

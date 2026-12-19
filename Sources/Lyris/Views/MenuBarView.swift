@@ -421,6 +421,7 @@ private struct TranslationQuickMenu: View {
         case .qwen: return tr("通义", "Qwen")
         case .gemini: return "Gemini"
         case .openAI: return "OpenAI"
+        case .custom: return tr("兼容", "Custom")
         }
     }
 
