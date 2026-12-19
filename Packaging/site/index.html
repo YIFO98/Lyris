@@ -532,6 +532,12 @@
       transform: translate3d(-50%, -12px, 0);
     }
 
+    .live-island.is-dodging {
+      opacity: 0.22;
+      pointer-events: none;
+      transform: translate3d(-50%, -86%, 0);
+    }
+
     .live-island[data-heart-mode="title"]:not(.is-expanded) {
       width: 372px;
     }
@@ -880,7 +886,41 @@
       border-top: 1px solid rgba(255, 255, 255, 0.11);
       padding-top: 8px;
       display: grid;
-      gap: 3px;
+      gap: 4px;
+    }
+
+    .queue-mode-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 0.5px solid rgba(255, 255, 255, 0.08);
+      margin: 0 auto 3px;
+    }
+
+    .queue-mode-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.56);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 580;
+      padding: 2.5px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .queue-mode-btn:hover {
+      color: rgba(255, 255, 255, 0.90);
+    }
+
+    .queue-mode-btn.active {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
     }
 
     .exp-queue-row {
@@ -2176,7 +2216,7 @@
     .frosted-card {
       background: var(--glass-surface);
       border-radius: 22px;
-      padding: 42px 36px 38px;
+      padding: 36px 32px 32px;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
@@ -2215,9 +2255,13 @@
 
     .card-quiet-foot {
       margin-top: auto;
-      padding-top: 26px;
+      padding-top: 24px;
       font-size: 13px;
       color: var(--text-tertiary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
     }
 
     .card-quiet-foot a,
@@ -2296,6 +2340,37 @@
       -webkit-backdrop-filter: blur(22px);
       border: 0.5px solid rgba(255, 255, 255, 0.11);
       overflow: hidden;
+    }
+
+    .install-details.changelog-details {
+      margin-bottom: 14px;
+    }
+
+    .changelog-list {
+      margin: 12px 0 6px;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+    }
+
+    .changelog-list li {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px;
+      align-items: baseline;
+    }
+
+    .changelog-ver {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 650;
+      color: var(--coral-champagne);
+      background: rgba(255, 118, 74, 0.14);
+      border: 0.5px solid rgba(255, 146, 112, 0.28);
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
     }
 
     .install-details summary {
@@ -2507,6 +2582,10 @@
       .live-island.is-hidden {
         display: none;
       }
+      .live-island.is-dodging {
+        transform: translate3d(0, -18px, 0);
+        opacity: 0.26;
+      }
       .macos-menubar {
         height: auto;
       }
@@ -2646,8 +2725,8 @@
         </span>
         <div class="ed-seg-group" role="group">
           <button type="button" class="ed-seg-btn active" data-dl-mat="liquid">
-            <span class="zh-only">通透毛玻璃</span>
-            <span class="en-only">Translucent</span>
+            <span class="zh-only">光学玻璃</span>
+            <span class="en-only">Prism Glass</span>
           </button>
           <button type="button" class="ed-seg-btn" data-dl-mat="frosted">
             <span class="zh-only">柔光磨砂</span>
@@ -2786,9 +2865,15 @@
         </div>
 
         <div class="mc-queue-section">
-          <div class="mc-queue-title">
-            <span class="zh-only">待播队列 · 点击切歌体验</span>
-            <span class="en-only">UP NEXT · CLICK TO SWITCH TRACK</span>
+          <div class="queue-mode-bar" role="group" aria-label="Queue or recent history">
+            <button type="button" class="queue-mode-btn js-queue-mode active" data-qmode="upcoming">
+              <span class="zh-only">待播</span>
+              <span class="en-only">Up Next</span>
+            </button>
+            <button type="button" class="queue-mode-btn js-queue-mode" data-qmode="recent">
+              <span class="zh-only">最近听过</span>
+              <span class="en-only">Recent</span>
+            </button>
           </div>
           <div class="js-queue-container" style="display:grid;gap:3px;"></div>
         </div>
@@ -2956,7 +3041,19 @@
             </div>
           </div>
 
-          <div class="exp-queue js-queue-container"></div>
+          <div class="exp-queue">
+            <div class="queue-mode-bar" role="group" aria-label="Queue or recent history">
+              <button type="button" class="queue-mode-btn js-queue-mode active" data-qmode="upcoming">
+                <span class="zh-only">待播</span>
+                <span class="en-only">Up Next</span>
+              </button>
+              <button type="button" class="queue-mode-btn js-queue-mode" data-qmode="recent">
+                <span class="zh-only">最近听过</span>
+                <span class="en-only">Recent</span>
+              </button>
+            </div>
+            <div class="js-queue-container" style="display:grid;gap:3px;"></div>
+          </div>
         </div>
       </div>
 
@@ -3007,6 +3104,11 @@
             <span class="zh-only" id="expand-pill-zh">展开控播</span>
             <span class="en-only" id="expand-pill-en">Expand</span>
           </button>
+          <span class="micro-sep"></span>
+          <button type="button" class="island-expand-pill" id="island-dodge-pill" title="模拟鼠标靠近顶部菜单栏时自动滑隐穿透">
+            <span class="zh-only" id="dodge-pill-zh">模拟让道</span>
+            <span class="en-only" id="dodge-pill-en">Auto-Dodge</span>
+          </button>
         </div>
       </div>
     </header>
@@ -3025,8 +3127,8 @@
           </h1>
 
           <p class="hero-subtitle">
-            <span class="zh-only">贴合刘海的灵动岛、四形态磁吸小卡片、通透悬浮桌面歌词与 <span class="js-pack-num">170+</span> 首开源精翻词库，免费开源，零隐私上传。</span>
-            <span class="en-only">Notch-blended Dynamic Island, 4-layout magnetic mini card, translucent floating lyrics, and <span class="js-pack-num">170+</span> open-source poetic translations — free and zero telemetry.</span>
+            <span class="zh-only">灵动岛智能让道、原生 Metal 光学玻璃、四形态磁吸小卡片、离线听歌足迹，以及 OpenAI 等多模型整首翻译与 <span class="js-pack-num">280+</span> 首开源精翻词库——免费开源，零隐私上传。</span>
+            <span class="en-only">Menu-bar auto-dodging Dynamic Island, native Metal Prism Glass, 4-layout magnetic card, offline listening history, plus whole-song AI translation (OpenAI, Claude, Gemini…) &amp; <span class="js-pack-num">280+</span> shared poetic lyrics — free and zero telemetry.</span>
           </p>
 
           <div class="hero-cta-row">
@@ -3072,8 +3174,8 @@
                   <span class="en-only">4-Form Card</span>
                 </button>
                 <button type="button" class="hud-tab" data-shot="3" role="tab" aria-selected="false">
-                  <span class="zh-only"><span class="js-pack-num">170+</span> 共享精翻词库</span>
-                  <span class="en-only"><span class="js-pack-num">170+</span> Lyrics Pack</span>
+                  <span class="zh-only"><span class="js-pack-num">280+</span> 共享精翻词库</span>
+                  <span class="en-only"><span class="js-pack-num">280+</span> Lyrics Pack</span>
                 </button>
               </div>
 
@@ -3115,8 +3217,8 @@
               <span class="en-only">Five Surfaces, Per Display</span>
             </h2>
             <p class="card-prose">
-              <span class="zh-only">贴合刘海黑顶溶彩的灵动岛、可调浓淡的悬浮桌面歌词、四形态自由缩放小卡片与菜单栏歌词。每块屏幕各选各的，全屏看视频一秒自动让开。</span>
-              <span class="en-only">Notch-blended Dynamic Island, density-tunable floating lyrics, 4-layout resizable magnetic card, and menu-bar scroll — independent per display and auto-hiding over fullscreen video.</span>
+              <span class="zh-only">灵动岛、四形态自由缩放小卡片、悬浮桌面歌词、沉浸全屏与菜单栏实时歌词。每块屏幕各选各的（默认样式四段直显），防桌面透明浮层误判全屏，真全屏视频一秒自动让开。</span>
+              <span class="en-only">Dynamic Island, 4-layout resizable mini card, floating lyrics, immersive full screen, and menu-bar lyrics. Independent per display with a 4-segment picker, avoiding false hides on transparent HUD overlays.</span>
             </p>
             <div class="card-quiet-foot">
               <button type="button" class="card-quiet-action" id="card-summon-both-btn">
@@ -3129,34 +3231,88 @@
           <article class="frosted-card">
             <span class="card-num">02</span>
             <h2 class="card-title">
-              <span class="zh-only"><span class="js-pack-num">170+</span> 首开源诗意词库</span>
-              <span class="en-only"><span class="js-pack-num">170+</span> Poetic Lyrics Pack</span>
+              <span class="zh-only">原生 Metal 光学玻璃</span>
+              <span class="en-only">Native Metal Prism Glass</span>
             </h2>
             <p class="card-prose">
-              <span class="zh-only">支持系统离线翻译与自接大模型押韵精翻。内置 <span class="js-pack-num">170+</span> 首开源共享双语词库，Spotify 与 Apple Music 跨平台 0 消耗共用。</span>
-              <span class="en-only">Supports offline system translation and custom LLM poetic verse, plus <span class="js-pack-num">170+</span> shared bilingual lyrics matched across Spotify &amp; Apple Music at zero token cost.</span>
+              <span class="zh-only">灵动岛、弹窗与设置窗真透底折射，融合 CoreImage 高斯柔焦与熏色水晶感知控亮；纯白封面下文字和对比度自适应进度条依然清晰锐利。设置顶栏与足迹栏配有可选透明滑动透镜。</span>
+              <span class="en-only">Live translucent refraction on the Island, popup, and Settings, pairing Gaussian bokeh with smoked-quartz luminance control and contrast-aware progress bars — plus an optional sliding magnifying lens.</span>
             </p>
             <div class="card-quiet-foot">
-              <a href="https://github.com/YIFO98/Lyris-Translations" target="_blank" rel="noopener noreferrer">
-                <span class="zh-only">浏览 Lyris-Translations 词库 ↗</span>
-                <span class="en-only">Browse Lyris-Translations ↗</span>
-              </a>
+              <span class="zh-only">Metal 实时渲染 · 浅色背景清晰可读</span>
+              <span class="en-only">Real-time Metal · Crisp on Light Covers</span>
             </div>
           </article>
 
           <article class="frosted-card">
             <span class="card-num">03</span>
             <h2 class="card-title">
+              <span class="zh-only">灵动岛菜单栏智能让道</span>
+              <span class="en-only">Menu-Bar Auto-Dodge</span>
+            </h2>
+            <p class="card-prose">
+              <span class="zh-only">鼠标沿顶部菜单栏左右靠近灵动岛时，自动上滑隐藏并鼠标穿透，打开下拉菜单期间持续让道；从下方移入照常展开。按住 <code>⌥</code> 随时临时让道。菜单栏弹窗集成「皮肤 / 翻译」双快捷卡。</span>
+              <span class="en-only">Sweeping along the top menu bar smoothly slides the Island up and click-through (holding during menus), while approaching from below expands normally. Hold <code>⌥</code> anytime to dodge on demand.</span>
+            </p>
+            <div class="card-quiet-foot">
+              <button type="button" class="card-quiet-action" id="card-dodge-demo-btn">
+                <span class="zh-only">试玩顶部灵动岛智能让道 ↗</span>
+                <span class="en-only">Try Island Auto-Dodge ↗</span>
+              </button>
+            </div>
+          </article>
+
+          <article class="frosted-card">
+            <span class="card-num">04</span>
+            <h2 class="card-title">
+              <span class="zh-only">本机离线听歌足迹</span>
+              <span class="en-only">Offline Listening History</span>
+            </h2>
+            <p class="card-prose">
+              <span class="zh-only">Apple Music 与 Spotify 通用，每首歌一份可读 JSON 存本机 <code>History/</code>，0 联网；播满 30 秒或短曲半首才记 1 次。队列支持「待播 ｜ 最近听过」，足迹页含按时长排行歌手、搜索分页、四格式导出与废纸篓按范围清理。</span>
+              <span class="en-only">One readable JSON per song under local <code>History/</code>, zero network. Counts plays after 30 s or 50% duration. Features Queue “Recent” tab, duration-ranked Top Artists, paginated search, 4-format export &amp; Trash clearing.</span>
+            </p>
+            <div class="card-quiet-foot">
+              <span class="zh-only">纯本机原件 · 访达删完点刷新重算</span>
+              <span class="en-only">Local JSON · Finder Delete &amp; Refresh</span>
+            </div>
+          </article>
+
+          <article class="frosted-card">
+            <span class="card-num">05</span>
+            <h2 class="card-title">
+              <span class="zh-only">整首翻译与 <span class="js-pack-num">280+</span> 共享词库</span>
+              <span class="en-only">Context AI &amp; <span class="js-pack-num">280+</span> Shared Pack</span>
+            </h2>
+            <p class="card-prose">
+              <span class="zh-only">免费离线系统翻译，或自接 OpenAI（默认 <code>gpt-5.4-mini</code>）、Claude、DeepSeek、通义千问、Gemini 与兼容接口；整首一次带上下文翻译、右键逐句解读、本地存档 0 重复扣费。支持纯内存一键投稿脱敏新译文。</span>
+              <span class="en-only">Free offline system translation or OpenAI (<code>gpt-5.4-mini</code>), Claude, DeepSeek, Qwen, Gemini &amp; custom endpoints. Whole-song context translation, line explanations, local caching, and zero-residue one-click contributions.</span>
+            </p>
+            <div class="card-quiet-foot">
+              <a href="https://github.com/YIFO98/Lyris-Translations" target="_blank" rel="noopener noreferrer">
+                <span class="zh-only">浏览共享词库 ↗</span>
+                <span class="en-only">Browse Pack ↗</span>
+              </a>
+              <a href="./contribute.html">
+                <span class="zh-only">网页投稿入口 ↗</span>
+                <span class="en-only">Web Contribute ↗</span>
+              </a>
+            </div>
+          </article>
+
+          <article class="frosted-card">
+            <span class="card-num">06</span>
+            <h2 class="card-title">
               <span class="zh-only">零打扰，零隐私收集</span>
               <span class="en-only">Zero Intrusion, Zero Telemetry</span>
             </h2>
             <p class="card-prose">
-              <span class="zh-only">纯本机进程通讯，退出播放器绝不后台唤醒；词库整包离线指纹匹配，不上传任何听歌记录；内置国内直连 Ed25519 签名自动更新。</span>
-              <span class="en-only">Pure local PID-targeted IPC never relaunches quit players. Whole-pack offline lyric-fingerprint matching with zero telemetry and Ed25519-signed updates.</span>
+              <span class="zh-only">纯本机 PID 进程通讯，退出播放器绝不后台唤醒；词库仅存 <code>h1:</code> 单向哈希整包离线匹配；配置按模块导入导出（API Key 默认不导出）；内置国内直连 Ed25519 签名自动更新。</span>
+              <span class="en-only">PID-targeted local IPC never relaunches quit players. Whole-pack offline <code>h1:</code> hash matching, modular config backup (keys excluded by default), and Ed25519-signed direct updates.</span>
             </p>
             <div class="card-quiet-foot">
-              <span class="zh-only">318 项测试通过 · Ed25519 数字签名</span>
-              <span class="en-only">318 Unit Tests · Ed25519 Verified</span>
+              <span class="zh-only">351 项测试通过 · Ed25519 数字签名</span>
+              <span class="en-only">351 Unit Tests · Ed25519 Verified</span>
             </div>
           </article>
         </div>
@@ -3187,7 +3343,40 @@
           </div>
         </div>
 
-        <!-- Single Discreet Collapsible Install & SHA-256 Details -->
+        <!-- Compact Recent Changelog + Install & SHA-256 Details -->
+        <details class="install-details changelog-details">
+          <summary>
+            <span class="zh-only">近期版本更新亮点（v2.2.0 – v2.2.2）</span>
+            <span class="en-only">Recent Release Highlights (v2.2.0 – v2.2.2)</span>
+            <span class="details-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="details-body">
+            <ul class="changelog-list">
+              <li>
+                <span class="changelog-ver">v2.2.2</span>
+                <span>
+                  <span class="zh-only">新增独立 <code>OpenAI</code> 翻译引擎预设（默认 <code>gpt-5.4-mini</code>、官方 Key 入口与内置单价），保留独立兼容接口；重构「设置 › 翻译」布局，API Key 与模型切换紧贴引擎选择器。</span>
+                  <span class="en-only">Added a dedicated <code>OpenAI</code> preset (default <code>gpt-5.4-mini</code>, console link &amp; built-in pricing) alongside the separate custom endpoint; moved API Key &amp; model picker right below the engine selector.</span>
+                </span>
+              </li>
+              <li>
+                <span class="changelog-ver">v2.2.1</span>
+                <span>
+                  <span class="zh-only">灵动岛菜单栏智能让道与 <code>⌥</code> 临时让道；真透底光学玻璃修复；菜单栏弹窗快捷「皮肤 / 翻译」双卡与默认样式四段直显；一键投稿精简为纯内存直传（零本地残留），共享词库扩至 280 首。</span>
+                  <span class="en-only">Island menu-bar auto-dodge with <code>⌥</code> override; true live translucent Prism Glass; popup Skin/Translate quick tiles and 4-segment default style picker; zero-residue one-click contributions; 280-song shared pack.</span>
+                </span>
+              </li>
+              <li>
+                <span class="changelog-ver">v2.2.0</span>
+                <span>
+                  <span class="zh-only">纯本机离线听歌历史、队列「最近听过」与统计导出；原生 Metal 光学玻璃与可选滑动放大透镜；浅色玻璃进度条对比度优化；修复桌面透明浮层误判全屏导致副屏不显示的问题。</span>
+                  <span class="en-only">100% offline listening history, Queue “Recent” tab &amp; stats/export; native Metal Prism Glass with optional sliding lens; sharper light-glass progress tint; fixed multi-display false fullscreen hide.</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+        </details>
+
         <details class="install-details">
           <summary>
             <span class="zh-only">安装提示与 SHA-256 校验信息</span>
@@ -3210,7 +3399,7 @@
               </li>
             </ol>
             <div class="sha-line">
-              <span class="sha-code"><span id="rel-version">v2.1.0</span> · SHA-256: <span id="rel-sha256">44a6b0acee9506137695d66f15f9b26d77c79955074d60e12dff60f85d35677b</span></span>
+              <span class="sha-code"><span id="rel-version">v2.2.2</span> · SHA-256: <span id="rel-sha256">17e5ed96441fe810282759e7ac7da36ba63916e5e94356f2687b9e92a1249250</span></span>
               <button type="button" class="copy-sha-link" id="copy-sha-btn">
                 <span class="zh-only">复制校验值</span>
                 <span class="en-only">Copy SHA-256</span>
@@ -3225,6 +3414,10 @@
             <a href="./Lyris-latest.zip">
               <span class="zh-only">国内直连下载</span>
               <span class="en-only">Direct Download</span>
+            </a>
+            <a href="./contribute.html">
+              <span class="zh-only">投稿脱敏译文</span>
+              <span class="en-only">Contribute</span>
             </a>
             <a href="https://github.com/YIFO98/Lyris" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="https://github.com/YIFO98/Lyris/releases" target="_blank" rel="noopener noreferrer">Releases</a>
@@ -3537,7 +3730,14 @@
         lineProgress: 0.62,
         customMain: '',
         customSub: '',
-        menubarBilingual: true
+        menubarBilingual: true,
+        queueMode: 'upcoming',
+        islandDodging: false,
+        recentHistory: [
+          { idx: 0, plays: 5, agoZh: '刚刚', agoEn: 'just now' },
+          { idx: 2, plays: 3, agoZh: '12 分钟前', agoEn: '12m ago' },
+          { idx: 1, plays: 2, agoZh: '28 分钟前', agoEn: '28m ago' }
+        ]
       };
 
       var island = document.getElementById('live-island');
@@ -3558,8 +3758,43 @@
       }
 
       function renderQueues() {
+        var isEn = currentLang() === 'en';
+        document.querySelectorAll('.js-queue-mode').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-qmode') === state.queueMode);
+        });
         document.querySelectorAll('.js-queue-container').forEach(function (box) {
           box.innerHTML = '';
+          if (state.queueMode === 'recent') {
+            state.recentHistory.forEach(function (entry) {
+              var song = DEMO_SONGS[entry.idx];
+              if (!song) return;
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'exp-queue-row' + (entry.idx === state.songIdx ? ' is-current' : '');
+
+              var titleDiv = document.createElement('div');
+              titleDiv.style.minWidth = '0';
+              titleDiv.style.overflow = 'hidden';
+              titleDiv.style.textOverflow = 'ellipsis';
+              titleDiv.style.whiteSpace = 'nowrap';
+              titleDiv.innerHTML = (entry.idx === state.songIdx ? '▶ ' : '↺ ') + song.title + ' <span class="artist">· ' + song.artist + '</span>';
+
+              var metaDiv = document.createElement('div');
+              metaDiv.className = 'exp-queue-meta';
+              var countTxt = isEn ? (entry.plays + '×') : (entry.plays + ' 次');
+              var agoTxt = isEn ? entry.agoEn : entry.agoZh;
+              metaDiv.innerHTML = '<span style="color:rgba(255,188,154,0.88);">' + countTxt + '</span><span>' + agoTxt + '</span>';
+
+              btn.appendChild(titleDiv);
+              btn.appendChild(metaDiv);
+              btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                selectSong(entry.idx);
+              });
+              box.appendChild(btn);
+            });
+            return;
+          }
           DEMO_SONGS.forEach(function (song, idx) {
             var btn = document.createElement('button');
             btn.type = 'button';
@@ -3586,6 +3821,14 @@
           });
         });
       }
+
+      document.querySelectorAll('.js-queue-mode').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.queueMode = btn.getAttribute('data-qmode') || 'upcoming';
+          renderQueues();
+        });
+      });
 
       function syncAllSurfaces() {
         var song = DEMO_SONGS[state.songIdx];
@@ -3673,7 +3916,17 @@
       }
 
       function selectSong(idx) {
-        state.songIdx = (idx + DEMO_SONGS.length) % DEMO_SONGS.length;
+        var nextIdx = (idx + DEMO_SONGS.length) % DEMO_SONGS.length;
+        state.songIdx = nextIdx;
+        var existing = state.recentHistory.find(function (item) { return item.idx === nextIdx; });
+        if (existing) {
+          existing.plays += 1;
+          existing.agoZh = '刚刚';
+          existing.agoEn = 'just now';
+          state.recentHistory = [existing].concat(state.recentHistory.filter(function (item) { return item.idx !== nextIdx; }));
+        } else {
+          state.recentHistory.unshift({ idx: nextIdx, plays: 1, agoZh: '刚刚', agoEn: 'just now' });
+        }
         state.lineIdx = 0;
         state.liked = DEMO_SONGS[state.songIdx].liked;
         state.lineProgress = 0.24;
@@ -3789,8 +4042,27 @@
       var expandPill = document.getElementById('island-toggle-pill');
       var expandZh = document.getElementById('expand-pill-zh');
       var expandEn = document.getElementById('expand-pill-en');
+      var dodgePill = document.getElementById('island-dodge-pill');
+      var dodgeZh = document.getElementById('dodge-pill-zh');
+      var dodgeEn = document.getElementById('dodge-pill-en');
       var pinnedExpanded = false;
       var hoverLockUntil = 0;
+
+      function syncDodgeLabels() {
+        var d = !!state.islandDodging;
+        island.classList.toggle('is-dodging', d);
+        if (dodgeZh) dodgeZh.textContent = d ? '恢复显示' : '模拟让道';
+        if (dodgeEn) dodgeEn.textContent = d ? 'Restore' : 'Auto-Dodge';
+      }
+
+      function setIslandDodging(dodging) {
+        state.islandDodging = !!dodging;
+        if (state.islandDodging) {
+          pinnedExpanded = false;
+          setIslandExpanded(false);
+        }
+        syncDodgeLabels();
+      }
 
       function syncIslandExpandLabels() {
         var open = island.classList.contains('is-expanded');
@@ -3799,6 +4071,10 @@
       }
 
       function setIslandExpanded(open) {
+        if (open && state.islandDodging) {
+          state.islandDodging = false;
+          syncDodgeLabels();
+        }
         island.classList.toggle('is-expanded', !!open);
         syncIslandExpandLabels();
       }
@@ -3824,10 +4100,19 @@
 
       expandPill.addEventListener('click', function () {
         island.classList.remove('is-hidden');
+        setIslandDodging(false);
         dockBtnIsland.classList.add('is-active');
         pinnedExpanded = !island.classList.contains('is-expanded');
         setIslandExpanded(pinnedExpanded);
       });
+
+      if (dodgePill) {
+        dodgePill.addEventListener('click', function () {
+          island.classList.remove('is-hidden');
+          dockBtnIsland.classList.add('is-active');
+          setIslandDodging(!state.islandDodging);
+        });
+      }
 
       document.getElementById('island-collapse-btn').addEventListener('click', function (e) {
         e.stopPropagation();
@@ -3848,6 +4133,7 @@
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-heart-pick') || 'beside';
           island.classList.remove('is-hidden');
+          setIslandDodging(false);
           dockBtnIsland.classList.add('is-active');
           island.setAttribute('data-heart-mode', mode);
           state.liked = true;
@@ -4075,8 +4361,9 @@
       /* Wire Top Live Surface Dock Pills */
       dockBtnIsland.addEventListener('click', function () {
         var hidden = island.classList.contains('is-hidden');
-        if (hidden) {
+        if (hidden || state.islandDodging) {
           island.classList.remove('is-hidden');
+          setIslandDodging(false);
           dockBtnIsland.classList.add('is-active');
         } else {
           pinnedExpanded = !island.classList.contains('is-expanded');
@@ -4412,8 +4699,8 @@
           src: './assets/showcase-island.webp',
           w: 1960,
           h: 1280,
-          zh: '紧贴刘海屏与外接显示器顶边，纯黑上沿无缝溶入专辑流光，展开即可控播与查看队列。',
-          en: 'Flush against MacBook notches & external displays: pure black top melting into album glow with inline Up Next queue.',
+          zh: '紧贴刘海屏与外接显示器顶边，真透底光学玻璃与菜单栏智能让道，展开即可切换「待播 ｜ 最近听过」。',
+          en: 'Flush against MacBook notches & external displays with true Prism Glass, menu-bar auto-dodge, and inline “Up Next | Recent” queue.',
           tryZh: '展开顶部灵动岛 ↗',
           tryEn: 'Expand Live Island ↗'
         },
@@ -4421,8 +4708,8 @@
           src: './assets/showcase-glass.webp',
           w: 1960,
           h: 1200,
-          zh: '一根滑块无级调节背景浓淡，盖在浅色网页与文档上依然清晰可读，锁定后鼠标 100% 无感穿透。',
-          en: 'One slider tunes backdrop density — stays legible over bright white documents with 100% click-through lock.',
+          zh: '原生光学玻璃搭配浓淡滑块，浅色网页与纯白封面下文字和进度条依然清晰锐利，锁定后鼠标 100% 无感穿透。',
+          en: 'Native Prism Glass with density tuning — stays legible over bright documents & white covers with 100% click-through lock.',
           tryZh: '在屏幕上试拖桌面歌词 ↗',
           tryEn: 'Try Draggable Lyrics ↗'
         },
@@ -4430,8 +4717,8 @@
           src: './assets/showcase-cards-menubar.webp',
           w: 1960,
           h: 1240,
-          zh: '拖拽四边与四角即可在横条、紧凑、双排与大封面队列卡片间无级变形，配合顶部菜单栏双语跟随歌词。',
-          en: 'Freely drag & resize across 4 magnetic card forms, paired with live bilingual lyrics in the macOS menu bar.',
+          zh: '拖拽四边与四角即可在横条、紧凑、双排与大封面队列卡片间无级变形，配合菜单栏双语歌词与「皮肤 / 翻译」双快捷卡。',
+          en: 'Freely drag & resize across 4 magnetic card forms, paired with menu-bar live lyrics and quick Skin / Translate tiles.',
           tryZh: '在屏幕上试拖磁吸小卡片 ↗',
           tryEn: 'Try Resizable Mini Card ↗'
         },
@@ -4439,8 +4726,8 @@
           src: './assets/showcase-translation-update.webp',
           w: 2456,
           h: 1352,
-          zh: '一键同步 170+ 首 0 消耗开源精翻词库，本机离线指纹匹配，内置国内直连 Ed25519 数字签名自动更新。',
-          en: 'Sync 170+ zero-token poetic translations offline by lyric fingerprint, with Ed25519-signed direct auto-updates.',
+          zh: '内置 OpenAI（gpt-5.4-mini）、Claude、DeepSeek、千问、Gemini 整首上下文翻译与 280+ 首共享精翻词库，支持纯内存一键投稿与 Ed25519 签名更新。',
+          en: 'Whole-song context translation (OpenAI, Claude, DeepSeek, Qwen, Gemini) & 280+ shared lyrics pack, zero-residue contributions, and Ed25519 auto-updates.',
           tryZh: '切歌试听双语精翻 ↻',
           tryEn: 'Switch Demo Track ↻'
         }
@@ -4510,6 +4797,19 @@
         toggleMiniCard(true);
       });
 
+      var cardDodgeBtn = document.getElementById('card-dodge-demo-btn');
+      if (cardDodgeBtn) {
+        cardDodgeBtn.addEventListener('click', function () {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          island.classList.remove('is-hidden');
+          dockBtnIsland.classList.add('is-active');
+          setIslandDodging(true);
+          setTimeout(function () {
+            if (state.islandDodging) setIslandDodging(false);
+          }, 2600);
+        });
+      }
+
       function openLightbox(index) {
         activeShotIndex = (index + shots.length) % shots.length;
         updateStage(activeShotIndex);
@@ -4562,6 +4862,8 @@
         btnZh.classList.toggle('active', normalized === 'zh');
         btnEn.classList.toggle('active', normalized === 'en');
         try { localStorage.setItem('lyris-site-lang', normalized); } catch (_) {}
+        syncDodgeLabels();
+        renderQueues();
         updateStage(activeShotIndex);
       }
 

@@ -58,6 +58,8 @@
       font-size: 14px;
     }
     .dropzone {
+      display: block;
+      width: 100%;
       border: 1.5px dashed rgba(255, 235, 214, 0.24);
       border-radius: 16px;
       padding: 28px 20px;
@@ -146,7 +148,7 @@
   <main class="wrap">
     <div class="eyebrow">Lyris Shared Poetic Pack · Format v2</div>
     <h1>投稿我的脱敏新译文</h1>
-    <p class="lead">无需注册 GitHub、无需命令行。拖入 Lyris 导出的脱敏贡献包（<code>lyris-new-translations-v2.json</code> 或 <code>lyris-shared-translations.json</code>），系统会自动过滤已有曲目并送入开源待审队列。</p>
+    <p class="lead"><code>Lyris 2.2.1+</code> 已支持在软件「设置 › 翻译」里纯内存一键直传投稿（不留本地文件）。本页面供离线导出的脱敏贡献包（<code>lyris-new-translations-v2.json</code> 或 <code>lyris-shared-translations.json</code>）补充使用，自动过滤已有曲目并送入开源待审队列。</p>
 
     <label class="dropzone" id="dropzone">
       <input type="file" id="fileInput" accept=".json,application/json" hidden>
@@ -246,13 +248,13 @@
         return;
       }
       if (pack.formatVersion !== 2 || !Array.isArray(pack.entries)) {
-        setStatus("仅支持 Lyris 2.1.1+ 导出的 formatVersion = 2 脱敏哈希词包。");
+        setStatus("仅支持 Lyris 2.1.1+ / 2.2.x 导出的 formatVersion = 2 脱敏哈希词包。");
         return;
       }
       for (const e of pack.entries) {
         for (const k of Object.keys(e.translations || {})) {
           if (!HASH_RE.test(k)) {
-            setStatus("检测到旧版未哈希歌词原句，请升级至 Lyris 2.1.1+ 重新导出。");
+            setStatus("检测到旧版未哈希歌词原句，请升级至最新版 Lyris 重新导出。");
             return;
           }
         }
