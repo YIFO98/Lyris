@@ -14,12 +14,14 @@ public actor LyricsStore {
 
     /// How long a "not found" answer is trusted before asking again.
     public static let notFoundLifetime: TimeInterval = 3 * 24 * 60 * 60
-    /// Bumped when provider lookup improves so stale "not found" or unsynced
-    /// entries re-query automatically without clearing synced lyrics or translations.
-    public static let currentLookupRevision = 5
+    /// Bumped when provider lookup improves so stale "not found", unsynced, or
+    /// unverified instrumental entries re-query automatically without clearing
+    /// synced lyrics or translations.
+    public static let currentLookupRevision = 8
 
     private let cacheDirectory: URL
     private let manualDirectory: URL
+    private let manualBackupDirectory: URL
     private var translationDirectory: URL
     private var groupByArtist: Bool
     /// Song and language → file URLs of its stored translations, built on
@@ -46,6 +48,7 @@ public actor LyricsStore {
     public init(rootDirectory: URL, translationDirectory: URL? = nil, groupByArtist: Bool = false) {
         cacheDirectory = rootDirectory.appendingPathComponent("Cache", isDirectory: true)
         manualDirectory = rootDirectory.appendingPathComponent("Manual", isDirectory: true)
+        manualBackupDirectory = rootDirectory.appendingPathComponent("ManualBackups", isDirectory: true)
         self.translationDirectory = translationDirectory ?? Self.defaultTranslationDirectory(in: rootDirectory)
         self.groupByArtist = groupByArtist
     }
@@ -64,7 +67,8 @@ public actor LyricsStore {
         guard let record = cacheRecord(for: key)?.record else { return nil }
         let revision = record.lookupRevision ?? 1
         if let document = record.document {
-            if document.kind == .unsynced, revision < Self.currentLookupRevision {
+            if (document.kind == .unsynced || document.kind == .instrumental),
+               revision < Self.currentLookupRevision {
                 return nil
             }
             return .document(document)
@@ -74,12 +78,92 @@ public actor LyricsStore {
         return .notFound(checkedAt: record.storedAt)
     }
 
-    /// `title` and `artist` only name the file, so it can be found in Finder.
+    /// Reads an edition-scoped cache entry. Studio tracks reject legacy bare-key
+    /// files whose readable title carries non-empty recording qualifiers (such as
+    /// Live, Remix, JP Ver., or Instrumental) or whose pre-rev-8 filename was
+    /// truncated (`…`) without a stored title, while explicit edition tracks fall
+    /// back read-only to a pre-rev-8 bare-key synced record ONLY when its stored
+    /// or readable title confirms the exact same qualifiers.
+    /// When `aliasesEnabled` or `supplementalEnabled` is true and the cached
+    /// miss / plain / unmarked-instrumental entry was recorded with that source
+    /// disabled, returns `nil` so the newly enabled source gets one re-check.
+    public func cachedEntry(
+        for key: String,
+        legacyBaseKey: String?,
+        expectedEditionQualifiers: Set<String>,
+        aliasesEnabled: Bool = false,
+        supplementalEnabled: Bool = false,
+        sourceTitle: String? = nil,
+        sourceArtist: String? = nil,
+        now: Date = Date()
+    ) -> CachedEntry? {
+        func evaluate(_ record: CacheRecord) -> CachedEntry? {
+            let revision = record.lookupRevision ?? 1
+            let newSourceAvailable = (aliasesEnabled && record.triedAliases == false)
+                || (supplementalEnabled && record.triedSupplemental == false)
+            if let document = record.document {
+                if (document.kind == .unsynced || document.kind == .instrumental),
+                   revision < Self.currentLookupRevision {
+                    return nil
+                }
+                if newSourceAvailable {
+                    if document.kind == .unsynced {
+                        return nil
+                    }
+                    if document.kind == .instrumental, !expectedEditionQualifiers.contains("instrumental") {
+                        return nil
+                    }
+                }
+                return .document(document)
+            }
+            if newSourceAvailable {
+                return nil
+            }
+            guard revision >= Self.currentLookupRevision,
+                  now.timeIntervalSince(record.storedAt) < Self.notFoundLifetime else { return nil }
+            return .notFound(checkedAt: record.storedAt)
+        }
+
+        if expectedEditionQualifiers.isEmpty, !key.contains("|ed:") {
+            guard let matched = cacheRecord(
+                for: key,
+                matchingQualifiers: [],
+                sourceTitle: sourceTitle,
+                sourceArtist: sourceArtist
+            ) else { return nil }
+            return evaluate(matched.record)
+        }
+        if let matched = cacheRecord(for: key, sourceTitle: sourceTitle, sourceArtist: sourceArtist) {
+            return evaluate(matched.record)
+        }
+        guard let legacyBaseKey,
+              legacyBaseKey != key,
+              !expectedEditionQualifiers.isEmpty,
+              let legacy = cacheRecord(
+                  for: legacyBaseKey,
+                  matchingQualifiers: expectedEditionQualifiers,
+                  sourceTitle: sourceTitle,
+                  sourceArtist: sourceArtist
+              ) else {
+            return nil
+        }
+        let revision = legacy.record.lookupRevision ?? 1
+        guard revision < Self.currentLookupRevision,
+              let document = legacy.record.document,
+              document.kind == .synced else {
+            return nil
+        }
+        return .document(document)
+    }
+
+    /// Preserve the original credits to disambiguate recordings sharing a frozen key.
     public func storeProviderResult(
         _ result: LyricsLookupResult,
         for key: String,
         title: String? = nil,
         artist: String? = nil,
+        triedAliases: Bool? = nil,
+        triedSupplemental: Bool? = nil,
         now: Date = Date()
     ) {
         let document: LyricsDocument?
@@ -91,11 +175,52 @@ public actor LyricsStore {
             key: key,
             storedAt: now,
             document: document,
-            lookupRevision: Self.currentLookupRevision
+            lookupRevision: Self.currentLookupRevision,
+            title: title,
+            artist: artist,
+            triedAliases: triedAliases,
+            triedSupplemental: triedSupplemental
         )
-        let name = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "json")
-        let previous = cacheRecord(for: key)?.url
+        let hasArtist = Self.keyHasArtist(key)
+        let baseName = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "json")
+        let incomingQualifiers = title.map { MusicLibraryMatcher.recordingQualifiers(forTitle: $0) } ?? []
+        let isBareStudioWrite = !key.contains("|ed:") && incomingQualifiers.isEmpty
+        // Tag truncated bare-studio cache writes with `orig` so new studio hits
+        // or negative caches never overwrite an unverifiable pre-rev-8 truncated
+        // cache JSON on disk.
+        var tags: [String] = []
+        if isBareStudioWrite,
+           StoredFileName.isTruncatedTitle(in: baseName, hasArtist: hasArtist, sourceTitle: title) {
+            tags.append("orig")
+        }
+        // A legacy JSON without full artist metadata can have the same
+        // shortened label as a solo recording. Leave that file in place.
+        if StoredFileName.isTruncatedArtist(in: baseName, hasArtist: hasArtist, sourceArtist: artist) {
+            tags.append("credits2")
+        }
+        let previous: URL?
+        if isBareStudioWrite {
+            previous = cacheRecord(
+                for: key,
+                matchingQualifiers: [],
+                sourceTitle: title,
+                sourceArtist: artist,
+                includingManualCopies: true
+            )?.url
+        } else {
+            previous = cacheRecord(for: key, sourceTitle: title, sourceArtist: artist, includingManualCopies: true)?.url
+        }
+        let guests = TextNormalizer.guestCreditKeys(title: title ?? "", artist: artist ?? "")
+        let guestTag = guests.isEmpty ? nil : "g-" + StoredFileName.hash(of: guests.joined(separator: "\u{1F}"))
+        let name = StoredFileName.make(title: title, artist: artist, tags: tags,
+                                       disambiguator: guestTag, key: key, extension: "json")
         let url = cacheDirectory.appendingPathComponent(name)
+        if fileManager.fileExists(atPath: url.path),
+           previous.map({ $0.standardizedFileURL == url.standardizedFileURL || isSameFile($0, url) }) != true {
+            // A different or unidentifiable record already occupies this name.
+            // Never replace it merely because it shares a short filename key.
+            return
+        }
         guard write(try? encoder.encode(record), to: url) else { return }
         noteWritten(url, for: key, in: cacheDirectory)
         if let previous, previous.standardizedFileURL != url.standardizedFileURL, !isSameFile(previous, url) {
@@ -103,11 +228,88 @@ public actor LyricsStore {
         }
     }
 
-    private func cacheRecord(for key: String) -> (url: URL, record: CacheRecord)? {
-        for url in candidates(for: key, in: cacheDirectory) {
+    /// Only called when a fresh alias lookup returned a local manual draft.
+    /// Do not persist a copy of that draft under the original recording.
+    func invalidateProviderCache(for track: Track) {
+        guard !Task.isCancelled else { return }
+        let key = track.editionStorageKey
+        let match: Set<String>? = key == track.lyricsKey ? [] : nil
+        if let entry = cacheRecord(for: key, matchingQualifiers: match,
+                                   sourceTitle: track.title, sourceArtist: track.artist, includingManualCopies: true) {
+            // A local alias import may supersede a missed search or a stale
+            // copy of itself. It does not invalidate an independent synced result.
+            if let doc = entry.record.document, doc.kind == .synced,
+               doc.source != LyricsDocument.manualSource { return }
+            remove(entry.url, in: cacheDirectory)
+        }
+    }
+
+    private static func keyHasArtist(_ key: String) -> Bool {
+        let pieces = key.components(separatedBy: "|")
+        guard pieces.count >= 2 else { return true }
+        return !pieces[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func cacheRecord(
+        for key: String,
+        matchingQualifiers expectedQualifiers: Set<String>? = nil,
+        sourceTitle: String? = nil,
+        sourceArtist: String? = nil,
+        includingManualCopies: Bool = false
+    ) -> (url: URL, record: CacheRecord)? {
+        let hasArtist = Self.keyHasArtist(key)
+        let ordered = candidates(for: key, in: cacheDirectory).sorted { lhs, rhs in
+            let leftOrig = StoredFileName.hasTag("orig", in: lhs.lastPathComponent)
+            let rightOrig = StoredFileName.hasTag("orig", in: rhs.lastPathComponent)
+            if leftOrig != rightOrig { return leftOrig }
+            return lhs.lastPathComponent < rhs.lastPathComponent
+        }
+        for url in ordered {
             guard let data = try? Data(contentsOf: url),
                   let record = try? decoder.decode(CacheRecord.self, from: data),
                   record.key == key else { continue }
+            // A provider cache can contain a copy borrowed from a manual
+            // import in older versions. Only Manual/ is authoritative, even
+            // when falling back to a bare key for a Live or language edition.
+            if !includingManualCopies, record.document?.source == LyricsDocument.manualSource { continue }
+            if record.artist?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+               StoredFileName.isTruncatedArtist(in: url.lastPathComponent, hasArtist: hasArtist,
+                                                sourceArtist: sourceArtist) { continue }
+            let legacy = StoredFileName.legacyParts(in: url.lastPathComponent, hasArtist: hasArtist,
+                                                   artist: sourceArtist ?? "")
+            if sourceArtist != nil || sourceTitle != nil {
+                let requested = TextNormalizer.guestCreditKeys(title: sourceTitle ?? "", artist: sourceArtist ?? "")
+                let saved = TextNormalizer.guestCreditKeys(title: record.title ?? legacy?.title ?? "",
+                                                           artist: record.artist ?? legacy?.artist ?? "")
+                if requested != saved { continue }
+            }
+            if let expectedQualifiers {
+                let isTruncatedLegacy = record.title == nil
+                    && StoredFileName.isTruncatedTitle(
+                        in: url.lastPathComponent,
+                        hasArtist: hasArtist,
+                        sourceTitle: sourceTitle
+                    )
+                if isTruncatedLegacy {
+                    // Legacy pre-rev-8 filename lost its suffix to byte/char truncation
+                    // and carries no stored title: fail closed rather than guessing edition.
+                    continue
+                }
+                let recordedTitle = record.title ?? legacy?.title
+                if expectedQualifiers.isEmpty {
+                    // Studio tracks reject legacy files whose title explicitly names another edition,
+                    // while still accepting hash-only filenames (`recordedTitle == nil`).
+                    if let recordedTitle,
+                       !MusicLibraryMatcher.recordingQualifiers(forTitle: recordedTitle).isEmpty {
+                        continue
+                    }
+                } else {
+                    guard let recordedTitle,
+                          MusicLibraryMatcher.recordingQualifiers(forTitle: recordedTitle) == expectedQualifiers else {
+                        continue
+                    }
+                }
+            }
             return (url, record)
         }
         return nil
@@ -125,48 +327,320 @@ public actor LyricsStore {
 
     // MARK: Manual lyrics
 
+    // A key is enough for compatibility reads, but it does not identify
+    // which of several files belongs to a caller. Never grant a receipt here.
     public func manualDocument(for key: String) -> LyricsDocument? {
-        for url in manualCandidateURLs(for: key) {
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            let document = LRCParser.parse(text, source: LyricsDocument.manualSource)
-            if !document.lines.isEmpty { return document }
+        for candidate in manualCandidates(for: key) {
+            let name = candidate.url.lastPathComponent
+            let hasArtist = Self.keyHasArtist(candidate.key)
+            if !StoredFileName.hasTag("suffix", in: name),
+               StoredFileName.isTruncatedTitle(in: name, hasArtist: hasArtist) { continue }
+            if !StoredFileName.hasTag("credits3", in: name),
+               StoredFileName.isTruncatedArtist(in: name, hasArtist: hasArtist) { continue }
+            if let document = readManual(candidate.url, ownedKey: nil) { return document }
         }
         return nil
     }
 
-    /// Saved as `Title - Artist [hash].lrc`, replacing an earlier import.
+    private func readManual(_ url: URL, ownedKey: String?) -> LyricsDocument? {
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var document = LRCParser.parse(text, source: LyricsDocument.manualSource)
+        guard !document.lines.isEmpty else { return nil }
+        if let ownedKey {
+            document.manualOrigin = .init(file: url, key: ownedKey, bytes: data)
+        }
+        return document
+    }
+
+    // Keep the frozen lookup key at the end of the filename. The extra
+    // tag distinguishes guest lineups even when the readable label is cut.
+    private static func manualTag(key: String, title: String, artist: String) -> String {
+        let guests = TextNormalizer.guestCreditKeys(title: title, artist: artist)
+        return "m1-" + StoredFileName.hash(of: ([key] + guests).joined(separator: "\u{1F}"))
+    }
+
+    private static func matchesManual(
+        _ url: URL, key: String, title: String, artist: String, legacyEdition: Bool = false
+    ) -> Bool {
+        let name = url.lastPathComponent
+        let hasArtist = keyHasArtist(key)
+        let tag = StoredFileName.manualTag(in: name)
+        if let tag, StoredFileName.hasTag("credits3", in: name) {
+            guard !legacyEdition, tag == manualTag(key: key, title: title, artist: artist) else { return false }
+            if StoredFileName.hasTag("suffix", in: name) { return true }
+            // Older credits3 tags could miss a guest in a dash suffix.
+            // A clipped artist is fine only when the title still confirms the credit.
+            guard !StoredFileName.isTruncatedTitle(in: name, hasArtist: hasArtist, sourceTitle: title),
+                  let parts = StoredFileName.legacyParts(in: name, hasArtist: hasArtist, artist: artist)
+            else { return false }
+            return tag == manualTag(key: key, title: parts.title, artist: artist)
+        }
+
+        // Both early m1 and credits2 could lose a guest. A shortened
+        // label cannot establish whether an apparently solo tag is correct.
+        let titleCut = StoredFileName.isTruncatedTitle(in: name, hasArtist: hasArtist, sourceTitle: title)
+        let artistCut = StoredFileName.isTruncatedArtist(in: name, hasArtist: hasArtist, sourceArtist: artist)
+        // An old non-empty tag may still describe only one of two guests.
+        guard !artistCut, !titleCut else { return false }
+        if let tag, StoredFileName.hasTag("credits2", in: name) {
+            // A previous build omitted nested guests. Check the tag against
+            // the visible credits too, before either reading or replacing.
+            guard !legacyEdition, tag == manualTag(key: key, title: title, artist: artist),
+                  let parts = StoredFileName.legacyParts(in: name, hasArtist: hasArtist, artist: artist)
+            else { return false }
+            return tag == manualTag(key: key, title: parts.title, artist: parts.artist)
+        }
+        if let tag {
+            guard !legacyEdition else { return false }
+            let oldEmpty = "m1-" + StoredFileName.hash(of: key)
+            guard tag == oldEmpty || tag == manualTag(key: key, title: title, artist: artist) else { return false }
+        }
+        let expected = MusicLibraryMatcher.recordingQualifiers(forTitle: title)
+        let wantedGuests = TextNormalizer.guestCreditKeys(title: title, artist: artist)
+        guard let parts = StoredFileName.legacyParts(in: name, hasArtist: hasArtist, artist: artist) else {
+            // Hash-only files contain no readable guest information. A compact
+            // "Lead, Guest" credit can survive in the frozen artist key, but
+            // "Lead feat. Guest" and title-only guests do not. In that case
+            // neither borrow nor supersede an unidentified original.
+            guard name == StoredFileName.hash(of: key) + ".lrc",
+                  expected.isEmpty || key.contains("|ed:") else { return false }
+            if wantedGuests.isEmpty { return true }
+            let cast = TextNormalizer.recordingCreditNames(title: title, artist: artist)
+            let pieces = key.components(separatedBy: "|")
+            return pieces.count >= 3 && !artist.isEmpty && pieces[1] == cast.map(TextNormalizer.matchKey).joined()
+        }
+        if !key.contains("|ed:"),
+           MusicLibraryMatcher.recordingQualifiers(forTitle: parts.title) != expected { return false }
+        let oldGuests = TextNormalizer.guestCreditKeys(title: parts.title, artist: parts.artist)
+        guard oldGuests == wantedGuests else { return false }
+        // A short suffix alone is not proof of ownership.
+        let expectedName = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "lrc")
+        if StoredFileName.extractedTitle(from: name, hasArtist: false)
+            == StoredFileName.extractedTitle(from: expectedName, hasArtist: false) { return true }
+        return TextNormalizer.matchKey(parts.title) == TextNormalizer.matchKey(title)
+            && TextNormalizer.matchKey(parts.artist) == TextNormalizer.matchKey(artist)
+    }
+
+    public func manualDocument(for track: Track) -> LyricsDocument? {
+        let key = track.editionStorageKey
+        let base = track.lyricsKey
+        var recovered: URL?
+        for lookupKey in key == base ? [key] : [key, base] {
+            for item in manualCandidates(for: lookupKey) {
+                guard Self.matchesManual(item.url, key: item.key, title: track.title,
+                                         artist: track.artist, legacyEdition: lookupKey != key) else {
+                    if item.key == key, recovered == nil, Self.isStaleCreditLabel(item.url, for: track) {
+                        recovered = item.url
+                    }
+                    continue
+                }
+                // Nearby durations and unverified legacy aliases are display-only.
+                let owned = item.key == key && Self.isDirectImport(item.url, for: track)
+                if let doc = readManual(item.url, ownedKey: owned ? key : nil) { return doc }
+            }
+        }
+        // Never give a recovered label an ownership receipt or let it
+        // shadow a fresh import. Saving ignores this display-only fallback.
+        return recovered.flatMap { readManual($0, ownedKey: nil) }
+    }
+
+    private static func isStaleCreditLabel(_ url: URL, for track: Track) -> Bool {
+        let name = url.lastPathComponent
+        let key = track.editionStorageKey
+        let hasArtist = keyHasArtist(key)
+        guard StoredFileName.hasTag("credits2", in: name), let tag = StoredFileName.manualTag(in: name),
+              tag != manualTag(key: key, title: track.title, artist: track.artist),
+              !StoredFileName.isTruncatedArtist(in: name, hasArtist: hasArtist, sourceArtist: track.artist),
+              !StoredFileName.isTruncatedTitle(in: name, hasArtist: hasArtist, sourceTitle: track.title),
+              !TextNormalizer.guestCreditKeys(title: track.title, artist: track.artist).isEmpty else { return false }
+        return name == StoredFileName.make(title: track.title, artist: track.artist, tags: [tag, "credits2"],
+                                           key: key, extension: "lrc")
+    }
+
+    private static func isDirectImport(_ url: URL, for track: Track) -> Bool {
+        let name = url.lastPathComponent
+        if !StoredFileName.hasTag("credits3", in: name) {
+            let hasArtist = keyHasArtist(track.editionStorageKey)
+            guard !StoredFileName.isTruncatedArtist(in: name, hasArtist: hasArtist, sourceArtist: track.artist),
+                  !StoredFileName.isTruncatedTitle(in: name, hasArtist: hasArtist, sourceTitle: track.title) else {
+                return false
+            }
+        }
+        if let tag = StoredFileName.manualTag(in: name) {
+            // A pre-upgrade empty tag with newly recognized guests is
+            // display-only. New imports use the verified guest descriptor.
+            return tag == manualTag(key: track.editionStorageKey, title: track.title, artist: track.artist)
+        }
+        let expected = StoredFileName.make(title: track.title, artist: track.artist,
+                                           tags: [], key: track.editionStorageKey, extension: "lrc")
+        return name == expected && !StoredFileName.isLegacy(name)
+    }
+
+    private func manualFiles(for key: String) -> [URL] {
+        candidates(for: key, in: manualDirectory).filter { url in
+            guard url.pathExtension.lowercased() == "lrc",
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            else { return false }
+            return values.isRegularFile == true && values.isSymbolicLink != true
+        }.sorted {
+            let leftCurrent = StoredFileName.hasTag("credits3", in: $0.lastPathComponent)
+                || StoredFileName.hasTag("credits2", in: $0.lastPathComponent)
+            let rightCurrent = StoredFileName.hasTag("credits3", in: $1.lastPathComponent)
+                || StoredFileName.hasTag("credits2", in: $1.lastPathComponent)
+            if leftCurrent != rightCurrent { return leftCurrent }
+            let left = StoredFileName.manualTag(in: $0.lastPathComponent) != nil
+            let right = StoredFileName.manualTag(in: $1.lastPathComponent) != nil
+            if left != right { return left }
+            return $0.lastPathComponent < $1.lastPathComponent
+        }
+    }
+
+    private func manualCandidates(for key: String) -> [(key: String, url: URL)] {
+        var result = manualFiles(for: key).map { (key, $0) }
+        let pieces = key.components(separatedBy: "|")
+        guard (pieces.count == 3 || pieces.count == 4), !pieces[0].isEmpty,
+              let seconds = Int(pieces[2]), seconds > 0, seconds <= Int.max - 3 else { return result }
+        let suffix = pieces.count == 4 ? "|" + pieces[3] : ""
+        for delta in [-1, 1, -2, 2, -3, 3] where seconds + delta > 0 {
+            let nearby = [pieces[0], pieces[1], String(seconds + delta)].joined(separator: "|") + suffix
+            result += manualFiles(for: nearby).map { (nearby, $0) }
+        }
+        return result
+    }
+
+    /// Saved as `Title - Artist [recording·hash].lrc`, backing up every overwritten or
+    /// superseded prior manual draft into `ManualBackups/` under its own unique
+    /// `.bak` filename so no user draft is ever lost. Any failure to read any
+    /// affected existing draft, create `ManualBackups/`, or write any backup
+    /// aborts the save before touching `Manual/`.
     public func saveManualLyrics(_ lrc: String, for key: String, title: String? = nil, artist: String? = nil) throws {
         try fileManager.createDirectory(at: manualDirectory, withIntermediateDirectories: true)
-        let name = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "lrc")
-        let previous = candidates(for: key, in: manualDirectory)
+        // Include the full recording's credit descriptor without changing
+        // the legacy on-disk key or the bytes inside the user's LRC.
+        nameIndexes[manualDirectory] = nil
+        let hasArtist = Self.keyHasArtist(key)
+        let baseName = StoredFileName.make(title: title, artist: artist, tags: [], key: key, extension: "lrc")
+        let incomingTitle = title ?? ""
+        let incomingArtist = artist ?? ""
+        let qualifiers = MusicLibraryMatcher.recordingQualifiers(forTitle: incomingTitle)
+        let isStudio = !key.contains("|ed:") && qualifiers.isEmpty
+        var tags: [String] = []
+        let titleCut = StoredFileName.isTruncatedTitle(in: baseName, hasArtist: hasArtist, sourceTitle: title)
+        if isStudio && titleCut { tags.append("orig") }
+        if title != nil && (isStudio || key.contains("|ed:")) {
+            tags.append(Self.manualTag(key: key, title: incomingTitle, artist: incomingArtist))
+            // Only shortened labels need a distinct post-fix namespace.
+            // The previous candidate may already occupy the exact solo path.
+            let artistCut = StoredFileName.isTruncatedArtist(in: baseName, hasArtist: hasArtist, sourceArtist: artist)
+            tags.append(titleCut || artistCut ? "credits3" : "credits2")
+            // Keep the original key and leave any ambiguous old path untouched.
+            if titleCut { tags.append("suffix") }
+        }
+        let name = StoredFileName.make(title: title, artist: artist, tags: tags, key: key, extension: "lrc")
+        let files = manualFiles(for: key)
+        let previous = files.filter {
+            Self.matchesManual($0, key: key, title: incomingTitle, artist: incomingArtist)
+        }
         let destination = manualDirectory.appendingPathComponent(name)
-        try Data(lrc.utf8).write(to: destination, options: .atomic)
+        if fileManager.fileExists(atPath: destination.path),
+           !previous.contains(where: { $0 == destination.standardizedFileURL || isSameFile($0, destination) }) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        let incomingData = Data(lrc.utf8)
+
+        // Collect EVERY existing draft that will be overwritten or removed,
+        // deduplicated by identity, and read all of them before mutating disk.
+        var affectedExisting: [URL] = []
+        func appendAffected(_ url: URL) {
+            guard fileManager.fileExists(atPath: url.path) else { return }
+            let std = url.standardizedFileURL
+            if affectedExisting.contains(where: { $0.standardizedFileURL == std || isSameFile($0, std) }) {
+                return
+            }
+            affectedExisting.append(std)
+        }
+        for url in previous { appendAffected(url) }
+        appendAffected(destination)
+        // An explicitly named copy of the exact legacy file belongs to
+        // its backup set. Never grant it read/remove rights from a prefix.
+        // Once that original has been replaced, the copies stand alone.
+        if previous.contains(where: { $0.lastPathComponent == baseName }) {
+            for url in files where StoredFileName.isNamedCopy(url.lastPathComponent, of: baseName) {
+                appendAffected(url)
+            }
+        }
+
+        var pendingBackups: [(source: URL, data: Data)] = []
+        for existingURL in affectedExisting {
+            let existingData = try Data(contentsOf: existingURL)
+            if existingData != incomingData {
+                pendingBackups.append((existingURL, existingData))
+            }
+        }
+        if !pendingBackups.isEmpty {
+            try fileManager.createDirectory(at: manualBackupDirectory, withIntermediateDirectories: true)
+            for item in pendingBackups {
+                let backupURL = manualBackupDirectory.appendingPathComponent(item.source.lastPathComponent + ".bak")
+                if fileManager.fileExists(atPath: backupURL.path) {
+                    let properties = try backupURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    guard properties.isRegularFile == true, properties.isSymbolicLink != true else {
+                        throw CocoaError(.fileWriteFileExists)
+                    }
+                    let prior = try Data(contentsOf: backupURL)
+                    if prior == item.data { continue }
+                    let history = manualBackupDirectory.appendingPathComponent("Earlier", isDirectory: true)
+                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    try fileManager.createDirectory(at: history, withIntermediateDirectories: true)
+                    try prior.write(to: history.appendingPathComponent(backupURL.lastPathComponent), options: .atomic)
+                }
+                try item.data.write(to: backupURL, options: .atomic)
+            }
+        }
+        try incomingData.write(to: destination, options: .atomic)
         noteWritten(destination, for: key, in: manualDirectory)
         for url in previous where url.standardizedFileURL != destination.standardizedFileURL && !isSameFile(url, destination) {
             remove(url, in: manualDirectory)
         }
     }
 
-    public func removeManualLyrics(for key: String) {
-        for url in manualCandidateURLs(for: key) {
-            remove(url, in: manualDirectory)
-        }
+    /// A frozen key alone never authorizes removal. Re-read the chosen file
+    /// and verify its complete contents before moving it to recoverable storage.
+    @discardableResult
+    public func removeManualLyrics(for track: Track, displaying document: LyricsDocument) -> Bool {
+        guard document.canRemoveManualLyrics, let selected = document.manualOrigin,
+              selected.key == track.editionStorageKey else { return false }
+        nameIndexes[manualDirectory] = nil
+        // A directory scan can spell a literal ";" as "%3B". Compare the actual
+        // path bytes once, without decoding literal percent escapes or following links.
+        guard let current = manualDocument(for: track)?.manualOrigin,
+              current.key == selected.key, current.bytes == selected.bytes,
+              current.file.path.utf8.elementsEqual(selected.file.path.utf8) else { return false }
+        return archiveRemovedManual(current.file)
     }
 
-    /// Finds manual LRC files for `key`, tolerating a 1–3 second duration
-    /// difference so an LRC imported while playing in Spotify also matches
-    /// the same recording in Apple Music (and vice versa).
-    private func manualCandidateURLs(for key: String) -> [URL] {
-        let exact = candidates(for: key, in: manualDirectory)
-        if !exact.isEmpty { return exact }
-        let pieces = key.components(separatedBy: "|")
-        guard pieces.count == 3, !pieces[0].isEmpty, let seconds = Int(pieces[2]) else { return [] }
-        for delta in [-1, 1, -2, 2, -3, 3] where seconds + delta > 0 {
-            let nearbyKey = "\(pieces[0])|\(pieces[1])|\(seconds + delta)"
-            let matches = candidates(for: nearbyKey, in: manualDirectory)
-            if !matches.isEmpty { return matches }
+    /// Internal callers without a UI can request removal of this exact
+    /// recording only. A nearby, legacy-alias or borrowed file is read-only.
+    @discardableResult
+    func removeManualLyrics(for track: Track) -> Bool {
+        nameIndexes[manualDirectory] = nil
+        guard let current = manualDocument(for: track) else { return false }
+        return removeManualLyrics(for: track, displaying: current)
+    }
+
+    private func archiveRemovedManual(_ file: URL) -> Bool {
+        // Move only the selected file. Use a unique folder so a previous
+        // overwrite backup with the same name is never replaced.
+        let folder = manualBackupDirectory.appendingPathComponent("Removed", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fileManager.moveItem(at: file, to: folder.appendingPathComponent(file.lastPathComponent))
+            nameIndexes[manualDirectory] = nil
+            return true
+        } catch {
+            return false
         }
-        return []
     }
 
     // MARK: Translations
@@ -174,8 +648,7 @@ public actor LyricsStore {
     /// Translations stay when the lyrics cache is cleared: an API engine
     /// would have to be paid again to rebuild them.
     public func translations(for key: String, fingerprint: String) -> [String: String]? {
-        if let record = translationRecord(forKey: key)?.record,
-           record.fingerprint == fingerprint {
+        if let record = translationRecord(forKey: key, fingerprint: fingerprint)?.record {
             return record.translations
         }
         guard let parts = TranslationRecord.parts(ofKey: key) else { return nil }
@@ -186,16 +659,19 @@ public actor LyricsStore {
         ).first(where: { $0.identity == parts.identity })?.translations
     }
 
-    private func translationRecord(forKey key: String) -> (url: URL, record: TranslationRecord)? {
+    private func translationRecord(forKey key: String, fingerprint: String) -> (url: URL, record: TranslationRecord)? {
         for url in candidates(for: key, in: translationDirectory) {
-            if let record = readTranslationRecord(at: url), record.key == key {
+            if let record = readTranslationRecord(at: url),
+               record.key == key,
+               record.fingerprint == fingerprint {
                 return (url, record)
             }
         }
         return nil
     }
 
-    /// Stores one engine's translation of one song.
+    /// False means the result can be shown but could not be archived.
+    @discardableResult
     public func storeTranslations(
         _ translations: [String: String],
         lyricsKey: String,
@@ -206,7 +682,7 @@ public actor LyricsStore {
         artist: String? = nil,
         source: String? = nil,
         now: Date = Date()
-    ) {
+    ) -> Bool {
         let key = Self.translationKey(lyricsKey: lyricsKey, identity: identity, targetLanguage: targetLanguage)
         let record = TranslationRecord(
             key: key,
@@ -220,26 +696,63 @@ public actor LyricsStore {
             artist: artist,
             source: source
         )
-        save(record)
+        return save(record)
     }
 
     /// Writes a record under its readable name (and artist subfolder when
-    /// enabled) and removes the file it had before, if the path changed and
-    /// the new file was written. Nothing else is touched.
-    private func save(_ record: TranslationRecord) {
-        let name = Self.translationFileName(for: record)
-        let previous = translationRecord(forKey: record.key)?.url
-        let destination: URL
+    /// enabled) and removes only an older file for the SAME lyric fingerprint,
+    /// so distinct versions sharing a `lyricsKey` (e.g. Studio vs Live with
+    /// different lyric text) coexist on disk instead of overwriting each other.
+    @discardableResult
+    private func save(_ record: TranslationRecord) -> Bool {
+        let previous = translationRecord(forKey: record.key, fingerprint: record.fingerprint)?.url
+        let baseDirectory: URL
         if groupByArtist {
-            destination = translationDirectory
+            baseDirectory = translationDirectory
                 .appendingPathComponent(Self.artistFolderName(for: record), isDirectory: true)
-                .appendingPathComponent(name)
         } else if let previous {
-            destination = previous.deletingLastPathComponent().appendingPathComponent(name)
+            baseDirectory = previous.deletingLastPathComponent()
         } else {
-            destination = translationDirectory.appendingPathComponent(name)
+            baseDirectory = translationDirectory
         }
-        guard write(try? encoder.encode(record), to: destination) else { return }
+        func isOccupiedByOtherFingerprint(_ url: URL) -> Bool {
+            var isDir: ObjCBool = false
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+                return false
+            }
+            guard let existing = readTranslationRecord(at: url) else {
+                // Unknown or unreadable regular file at this slot: do not silently overwrite it.
+                return true
+            }
+            return existing.fingerprint != record.fingerprint || existing.key != record.key
+        }
+        var destination = baseDirectory.appendingPathComponent(Self.translationFileName(for: record))
+        if isOccupiedByOtherFingerprint(destination) {
+            // Hash the full fingerprint so distinct opaque fingerprints sharing
+            // a common prefix (e.g. "sample-A" vs "sample-B") never collide,
+            // enforce strictly advancing paths even when readable labels clean
+            // to empty, and bound retries so the shared store actor can never hang.
+            let fpHash = StoredFileName.shortHash(of: record.fingerprint)
+            var triedPaths: Set<String> = [destination.standardizedFileURL.path]
+            var foundSlot = false
+            for attempt in 1...1024 {
+                let candidateTag = attempt == 1 ? fpHash : "\(fpHash)-\(attempt)"
+                var candidateName = Self.translationFileName(for: record, fingerprintTag: candidateTag)
+                var candidateURL = baseDirectory.appendingPathComponent(candidateName)
+                if !triedPaths.insert(candidateURL.standardizedFileURL.path).inserted {
+                    candidateName = "\(StoredFileName.hash(of: record.key))-\(candidateTag) [\(StoredFileName.shortHash(of: record.key))].json"
+                    candidateURL = baseDirectory.appendingPathComponent(candidateName)
+                    guard triedPaths.insert(candidateURL.standardizedFileURL.path).inserted else { continue }
+                }
+                if !isOccupiedByOtherFingerprint(candidateURL) {
+                    destination = candidateURL
+                    foundSlot = true
+                    break
+                }
+            }
+            guard foundSlot else { return false }
+        }
+        guard write(try? encoder.encode(record), to: destination) else { return false }
         noteWritten(destination, for: record.key, in: translationDirectory)
         let song = record.parts.map { Self.songKey($0.lyricsKey, $0.targetLanguage) }
         if let song, archiveIndex != nil {
@@ -268,6 +781,7 @@ public actor LyricsStore {
                 archiveIndex?[text]?.remove(previous.standardizedFileURL)
             }
         }
+        return true
     }
 
     static func artistFolderName(for record: TranslationRecord) -> String {
@@ -283,7 +797,7 @@ public actor LyricsStore {
 
     /// `Title - Artist [zh-Hans·DeepSeek·1a2b3c4d].json`. Records from before
     /// titles were stored use the song key's title and artist.
-    static func translationFileName(for record: TranslationRecord) -> String {
+    static func translationFileName(for record: TranslationRecord, fingerprintTag: String? = nil) -> String {
         let parts = record.parts
         let pieces = parts?.lyricsKey.components(separatedBy: "|") ?? []
         var tags: [String] = []
@@ -297,6 +811,7 @@ public actor LyricsStore {
             title: record.title ?? pieces.first,
             artist: record.artist ?? (pieces.count > 1 ? pieces[1] : nil),
             tags: tags,
+            disambiguator: fingerprintTag,
             key: record.key,
             extension: "json"
         )
@@ -331,7 +846,10 @@ public actor LyricsStore {
             return (url, record)
         }
         if let title {
-            for (_, var record) in records where record.title == nil && record.parts?.lyricsKey == lyricsKey {
+            for (_, var record) in records
+            where record.title == nil
+                && record.fingerprint == fingerprint
+                && record.parts?.lyricsKey == lyricsKey {
                 record.title = title
                 record.artist = artist
                 save(record)
@@ -933,6 +1451,10 @@ public actor LyricsStore {
         var storedAt: Date
         var document: LyricsDocument?
         var lookupRevision: Int?
+        var title: String? = nil
+        var artist: String? = nil
+        var triedAliases: Bool? = nil
+        var triedSupplemental: Bool? = nil
     }
 }
 
@@ -954,13 +1476,34 @@ enum StoredFileName {
     static let labelByteLimit = 150
     static let tagsByteLimit = 60
 
-    static func make(title: String?, artist: String?, tags: [String], key: String, extension ext: String) -> String {
+    static func make(
+        title: String?,
+        artist: String?,
+        tags: [String],
+        disambiguator: String? = nil,
+        key: String,
+        extension ext: String
+    ) -> String {
         let label = fit([clean(title, limit: 60), clean(artist, limit: 40)]
             .filter { !$0.isEmpty }
             .joined(separator: " - "), bytes: labelByteLimit)
-        guard !label.isEmpty else { return hash(of: key) + "." + ext }
-        let tagText = fit(tags.map { clean($0, limit: 30) }.filter { !$0.isEmpty }.joined(separator: "·"), bytes: tagsByteLimit)
-        let inside = (tagText.isEmpty ? [] : [tagText]) + [shortHash(of: key)]
+        let cleanDisambiguator = clean(disambiguator, limit: 24)
+        let reservedBytes = cleanDisambiguator.isEmpty ? 0 : (cleanDisambiguator.utf8.count + "·".utf8.count)
+        let tagBudget = max(0, tagsByteLimit - reservedBytes)
+        let rawTags = tags.map { clean($0, limit: 30) }.filter { !$0.isEmpty }.joined(separator: "·")
+        let tagText = tagBudget > 0 ? fit(rawTags, bytes: tagBudget) : ""
+        var inside: [String] = []
+        if !tagText.isEmpty { inside.append(tagText) }
+        if !cleanDisambiguator.isEmpty { inside.append(cleanDisambiguator) }
+        if label.isEmpty {
+            // Preserve hash-only legacy names when no tags/disambiguator exist;
+            // otherwise keep tags and disambiguator inside `[...·shortHash]` so
+            // fallback filenames for punctuation-only titles (e.g. "...") always advance.
+            guard !inside.isEmpty else { return hash(of: key) + "." + ext }
+            inside.append(shortHash(of: key))
+            return "\(hash(of: key)) [\(inside.joined(separator: "·"))].\(ext)"
+        }
+        inside.append(shortHash(of: key))
         return "\(label) [\(inside.joined(separator: "·"))].\(ext)"
     }
 
@@ -991,6 +1534,152 @@ enum StoredFileName {
     static func isLegacy(_ name: String) -> Bool {
         guard let dot = name.lastIndex(of: ".") else { return false }
         return isHex(name[..<dot], count: 16)
+    }
+
+    /// Recovers the song title prefix from a readable file name such as
+    /// `Base (Instrumental) - Artist [1a2b3c4d].json`. When `hasArtist` is
+    /// false (empty artist field in the key), returns the full label so titles
+    /// containing `" - "` (such as `"Lake - Live"`) are not split as an artist.
+    /// Returns nil for hash-only legacy file names whose title is unknown.
+    static func extractedTitle(from name: String, hasArtist: Bool = true) -> String? {
+        guard !isLegacy(name),
+              let dot = name.lastIndex(of: ".") else { return nil }
+        let base = name[..<dot]
+        guard base.hasSuffix("]"), let open = base.lastIndex(of: "[") else { return nil }
+        let label = String(base[..<open]).trimmingCharacters(in: .whitespaces)
+        guard !label.isEmpty else { return nil }
+        if !hasArtist {
+            return label
+        }
+        if let range = label.range(of: " - ", options: .backwards) {
+            let titlePart = String(label[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            return titlePart.isEmpty ? label : titlePart
+        }
+        return label
+    }
+
+    /// True when the readable file name had its title portion shortened with
+    /// `"…"` by `clean(_:limit: 60)` or `fit(_:bytes: 150)` so any trailing
+    /// recording qualifier may have been cut off.
+    /// Does not flag names where only the artist portion after `" - "` was
+    /// truncated, or short titles that naturally end with `"…"` (e.g. `"Loading…"`).
+    static func isTruncatedTitle(in name: String, hasArtist: Bool = true, sourceTitle: String? = nil) -> Bool {
+        guard !isLegacy(name),
+              let dot = name.lastIndex(of: ".") else { return false }
+        let base = name[..<dot]
+        guard base.hasSuffix("]"), let open = base.lastIndex(of: "[") else { return false }
+        let label = String(base[..<open]).trimmingCharacters(in: .whitespaces)
+        let labelHitByteLimit = label.utf8.count >= 140
+        // The title has a separate character limit even when the complete
+        // file name fits the byte budget. Never use the final delimiter alone:
+        // the artist itself may be "Unit - Ensemble".
+        if hasArtist, let end = label.range(of: "… - ") {
+            let titlePart = String(label[...end.lowerBound])
+            if (60...61).contains(titlePart.count) {
+                let known = clean(sourceTitle, limit: 60)
+                if titlePart != known || (sourceTitle?.count ?? 0) > 60 { return true }
+            }
+        }
+        // A separator inside a long title can survive even when the real
+        // artist separator and all evidence of the edition were cut off.
+        // Test the prefix too: cutting off a multi-scalar character can leave
+        // substantially fewer than 150 bytes in the shortened label.
+        if label.hasSuffix("…"), let sourceTitle {
+            let known = clean(sourceTitle, limit: 60)
+            let cut = String(label.dropLast()).trimmingCharacters(in: .whitespaces)
+            if known.hasPrefix(cut), known != label || sourceTitle.count > 60 || labelHitByteLimit {
+                return true
+            }
+            if labelHitByteLimit, cut.hasPrefix(known), !label.hasPrefix(known + " - ") {
+                return true
+            }
+        }
+        if hasArtist {
+            if let range = label.range(of: " - ", options: .backwards) {
+                let titlePart = String(label[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+                guard titlePart.hasSuffix("…") else { return false }
+                if !labelHitByteLimit && titlePart.count < 60 {
+                    return false
+                }
+                if let sourceTitle {
+                    let cleanedSource = clean(sourceTitle, limit: 60)
+                    if cleanedSource == titlePart,
+                       sourceTitle.trimmingCharacters(in: .whitespaces).count <= 60,
+                       !labelHitByteLimit {
+                        return false
+                    }
+                }
+                return true
+            }
+            // No " - " separator remained even though an artist was present:
+            // `fit(..., bytes: 150)` cut off the artist and possibly the title suffix.
+            return label.hasSuffix("…") && (labelHitByteLimit || label.count >= 60)
+        }
+        guard label.hasSuffix("…") else { return false }
+        if !labelHitByteLimit && label.count < 60 {
+            return false
+        }
+        if let sourceTitle {
+            let cleanedSource = clean(sourceTitle, limit: 60)
+            if cleanedSource == label,
+               sourceTitle.trimmingCharacters(in: .whitespaces).count <= 60,
+               !labelHitByteLimit {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// A terminal ellipsis can come from either the artist's 40-character
+    /// limit or the combined 150-byte budget. A very large grapheme can
+    /// leave a surprisingly short prefix, so byte length alone is unsafe.
+    static func isTruncatedArtist(in name: String, hasArtist: Bool, sourceArtist: String? = nil) -> Bool {
+        guard hasArtist, let label = extractedTitle(from: name, hasArtist: false),
+              label.hasSuffix("…") else { return false }
+        // Preserve a short, literal ellipsis in a known complete artist.
+        if let sourceArtist {
+            let literal = clean(sourceArtist, limit: Int.max)
+            if literal.count < 40, literal.hasSuffix("…"), label.utf8.count < 140,
+               label.hasSuffix(" - " + literal) { return false }
+        }
+        return true
+    }
+
+    static func isNamedCopy(_ name: String, of original: String) -> Bool {
+        guard name.hasSuffix(" " + original) else { return false }
+        let prefix = name.dropLast(original.count + 1).lowercased().split(separator: " ")
+        guard let marker = prefix.first else { return false }
+        return ["copy", "duplicate", "拷贝", "副本"].contains(marker)
+    }
+
+    static func manualTag(in name: String) -> String? {
+        guard let start = name.lastIndex(of: "["), let end = name.lastIndex(of: "]"), start < end else { return nil }
+        return name[name.index(after: start)..<end].split(separator: "·")
+            .first(where: { $0.hasPrefix("m1-") }).map(String.init)
+    }
+
+    /// When the artist contains " - " itself, prefer its known full suffix
+    /// over guessing that the last separator begins the artist name.
+    static func legacyParts(in name: String, hasArtist: Bool, artist: String) -> (title: String, artist: String)? {
+        guard let label = extractedTitle(from: name, hasArtist: false) else { return nil }
+        guard hasArtist else { return (label, "") }
+        let suffix = clean(artist, limit: 40)
+        if !suffix.isEmpty, label.hasSuffix(" - " + suffix) {
+            return (String(label.dropLast(suffix.count + 3)), suffix)
+        }
+        guard let split = label.range(of: " - ", options: .backwards) else { return (label, "") }
+        return (String(label[..<split.lowerBound]), String(label[split.upperBound...]))
+    }
+
+    static func hasTag(_ tag: String, in name: String) -> Bool {
+        guard !isLegacy(name),
+              let dot = name.lastIndex(of: ".") else { return false }
+        let base = name[..<dot]
+        guard base.hasSuffix("]"), let open = base.lastIndex(of: "[") else { return false }
+        let inside = base[base.index(after: open)..<base.index(before: base.endIndex)]
+        let parts = inside.split(separator: "·").map(String.init)
+        guard parts.count >= 2 else { return false }
+        return parts.dropLast().contains(tag)
     }
 
     private static func isHex<S: StringProtocol>(_ text: S, count: Int) -> Bool {

@@ -27,8 +27,9 @@ enum PlayerCommand: Sendable {
     case playContext(String)
     /// Spotify only: plays a specific track URI, keeping the current playlist/album context when possible.
     case playTrack(uri: String, context: String?)
-    /// Music only: plays the track at this place in the playing playlist.
-    case playPlaylistTrack(Int)
+    /// Music only: plays the track at this place in the playing playlist,
+    /// optionally verifying it still matches the item the user clicked.
+    case playPlaylistTrack(Int, expected: UpNextItem? = nil)
 }
 
 /// Talks to Spotify or the Music app with Apple events, using the terms of
@@ -96,22 +97,88 @@ struct PlayerBridge: Sendable {
         }
     }
 
-    /// Music only: sets `favorited` and reads it right back so silent ignores
-    /// on unadded Apple Music streaming tracks (`URL track`) are caught instead
-    /// of leaving a false heart on screen. When an online stream belongs to a
-    /// song already in the user's Library, updates the matching library track.
-    func setMusicFavorite(_ on: Bool) async throws -> MusicFavoriteResult {
+    /// Music only: updates `favorited` on the playing track and confirms
+    /// persistence. Online Apple Music catalog streams (`URL track`) sync
+    /// `favorited` asynchronously in the cloud (~1.5–7s on cold catalog
+    /// imports) and materialize as a `shared track` inside `喜爱歌曲` / `Favorite Songs`.
+    func setMusicFavorite(
+        _ on: Bool,
+        target: MusicTrackTarget? = nil,
+        expectedPID: pid_t? = nil,
+        isCancelled: (@Sendable () -> Bool)? = nil
+    ) async throws -> MusicFavoriteResult {
         guard source == .appleMusic else { return .requiresLibrary }
-        return try await Self.events.perform {
-            guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
-            app.timeout = 5
-            return try Self.guarded(app) { try Self.updateMusicFavorite(on, in: app) }
+        if Task.isCancelled || isCancelled?() == true { return .interrupted }
+        let initial: MusicFavoriteUpdateStep
+        do {
+            initial = try await Self.events.perform(isCancelled: isCancelled) {
+                guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+                if let expectedPID, app.processID != expectedPID { return .resolved(.interrupted) }
+                if isCancelled?() == true { return .resolved(.interrupted) }
+                app.timeout = 5
+                return try Self.guarded(app) {
+                    try Self.beginMusicFavoriteUpdate(
+                        on,
+                        target: target,
+                        isCancelled: isCancelled,
+                        in: app
+                    )
+                }
+            }
+        } catch is CancellationError {
+            return .interrupted
+        }
+        switch initial {
+        case .resolved(let result):
+            return result
+        case .awaitingCloud(let identity):
+            let delaysMs: [UInt64] = on
+                ? [350, 400, 450, 500, 550, 600, 650, 700, 700, 700, 700, 700, 750, 750, 750, 750, 750, 750]
+                : [350, 400, 450, 500, 550, 600]
+            for (index, delayMs) in delaysMs.enumerated() {
+                let attempt = index + 1
+                try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+                if Task.isCancelled || isCancelled?() == true { return .interrupted }
+                let forceRefresh = attempt == 2 || attempt == 8
+                let searchPlaylists = !on || attempt == 1 || attempt.isMultiple(of: 2)
+                let step: MusicFavoritePollStep
+                do {
+                    step = try await Self.events.perform(isCancelled: isCancelled) {
+                        guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+                        if let expectedPID, app.processID != expectedPID { return .trackChanged }
+                        if isCancelled?() == true { return .trackChanged }
+                        app.timeout = 5
+                        return try Self.guarded(app) {
+                            try Self.pollCloudFavoriteUpdate(
+                                on,
+                                for: identity,
+                                searchPlaylists: searchPlaylists,
+                                forcePlaylistRefresh: forceRefresh,
+                                isCancelled: isCancelled,
+                                in: app
+                            )
+                        }
+                    }
+                } catch is CancellationError {
+                    return .interrupted
+                }
+                if Task.isCancelled || isCancelled?() == true { return .interrupted }
+                switch step {
+                case .confirmed(let confirmed):
+                    return .updated(confirmed)
+                case .trackChanged:
+                    return .interrupted
+                case .pending:
+                    continue
+                }
+            }
+            return .requiresLibrary
         }
     }
 
-    /// Music only: plays a matching track already in the user's Music Library
-    /// (`shared track` or `file track`). Returns `false` when the song is an
-    /// online catalog stream that has not been added to the Library.
+    /// Music only: plays a matching track already in the user's Music Library,
+    /// `喜爱歌曲` (`Favorite Songs`), or user playlists (`shared track` or `file track`).
+    /// Returns `false` when the song is an unadded online catalog stream.
     func playMusicLibraryTrack(title: String, artist: String, duration: TimeInterval) async throws -> Bool {
         guard source == .appleMusic else { return false }
         return try await Self.events.perform {
@@ -122,7 +189,8 @@ struct PlayerBridge: Sendable {
                     app,
                     title: title,
                     artist: artist,
-                    duration: duration
+                    duration: duration,
+                    includeUserPlaylists: true
                 ) else {
                     return false
                 }
@@ -145,18 +213,195 @@ struct PlayerBridge: Sendable {
     }
 
     /// Writes the playing song's cover to `path`. Music has no cover
-    /// address like Spotify's, only the image data. False when the song has
-    /// no cover (radio, some streams).
-    func exportArtwork(to path: String) async -> Bool {
+    /// address like Spotify's, only the image data. When an online stream
+    /// (`URL track`) gives no cover of its own, checks a matching library
+    /// or playlist track before falling back to online lookup.
+    func exportArtwork(
+        to path: String,
+        includeLibraryFallback: Bool = true,
+        expectedTrackID: String? = nil
+    ) async -> Bool {
         guard source == .appleMusic else { return false }
         let written = try? await Self.slowEvents.perform {
             guard var app = Self.target(.appleMusic) else { return false }
             app.timeout = 5
-            let cover = AppleEventTarget.element(Music.artwork, at: 1, of: AppleEventTarget.property(Music.currentTrack))
-            guard let data = try? app.get(AppleEventTarget.property(Music.rawData, of: cover)).data, !data.isEmpty else { return false }
-            return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+            let currentTrack = AppleEventTarget.property(Music.currentTrack)
+            if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
+                return false
+            }
+            if let data = Self.artworkData(of: currentTrack, in: app) {
+                if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
+                    return false
+                }
+                return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+            }
+            if includeLibraryFallback,
+               (try? Self.value(app, currentTrack))?.objectClassCode == Music.urlTrack {
+                let title = (try? Self.value(app, AppleEventTarget.property(Music.name, of: currentTrack)))?.scriptText ?? ""
+                let artist = (try? Self.value(app, AppleEventTarget.property(Music.artist, of: currentTrack)))?.scriptText ?? ""
+                let durationText = (try? Self.value(app, AppleEventTarget.property(Music.duration, of: currentTrack)))?.scriptNumber ?? ""
+                if !title.isEmpty,
+                   let libTrack = Self.findLibraryTrack(
+                       app,
+                       title: title,
+                       artist: artist,
+                       duration: Double(durationText) ?? 0,
+                       includeUserPlaylists: true
+                   ),
+                   let data = Self.artworkData(of: libTrack, in: app) {
+                    if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
+                        return false
+                    }
+                    return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+                }
+            }
+            return false
         }
         return written ?? false
+    }
+
+    private static func matchesExpectedTrackID(
+        _ expectedTrackID: String,
+        currentTrack: NSAppleEventDescriptor,
+        in app: AppleEventTarget
+    ) -> Bool {
+        guard expectedTrackID.hasPrefix(MusicScriptOutput.idPrefix) else { return true }
+        let body = String(expectedTrackID.dropFirst(MusicScriptOutput.idPrefix.count))
+        if !body.contains("|") {
+            let wantedPID = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !wantedPID.isEmpty else { return false }
+            let actualPID = (try? Self.value(app, AppleEventTarget.property(Music.persistentID, of: currentTrack)))?.scriptText
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !actualPID.isEmpty else { return false }
+            return wantedPID == actualPID
+        }
+        let parts = body.components(separatedBy: "|")
+        let expectedTitle = parts.first ?? ""
+        let expectedArtist = parts.count > 1 ? parts[1] : ""
+        let expectedDuration = parts.count > 3 ? (Double(parts[3]) ?? 0) : 0
+        guard !expectedTitle.isEmpty else { return false }
+        let actualTitle = (try? Self.value(app, AppleEventTarget.property(Music.name, of: currentTrack)))?.scriptText ?? ""
+        guard !actualTitle.isEmpty else { return false }
+        guard TextNormalizer.comparisonKey(actualTitle) == TextNormalizer.comparisonKey(expectedTitle),
+              MusicLibraryMatcher.recordingQualifiers(forTitle: actualTitle)
+                  == MusicLibraryMatcher.recordingQualifiers(forTitle: expectedTitle) else {
+            return false
+        }
+        if !expectedArtist.isEmpty {
+            let actualArtist = (try? Self.value(app, AppleEventTarget.property(Music.artist, of: currentTrack)))?.scriptText ?? ""
+            guard !actualArtist.isEmpty else { return false }
+            let expectedArtists = Set(([expectedArtist, TextNormalizer.primaryArtist(expectedArtist)]
+                + TextNormalizer.artistVariants(expectedArtist))
+                .map(TextNormalizer.comparisonKey).filter { !$0.isEmpty })
+            let actualArtists = Set(([actualArtist, TextNormalizer.primaryArtist(actualArtist)]
+                + TextNormalizer.artistVariants(actualArtist))
+                .map(TextNormalizer.comparisonKey).filter { !$0.isEmpty })
+            guard !expectedArtists.isDisjoint(with: actualArtists) else { return false }
+        }
+        if expectedDuration > 0 {
+            let actualDurationText = (try? Self.value(app, AppleEventTarget.property(Music.duration, of: currentTrack)))?.scriptNumber ?? ""
+            let actualDuration = Double(actualDurationText) ?? 0
+            if actualDuration > 0 {
+                guard abs(actualDuration - expectedDuration) <= MusicLibraryMatcher.durationTolerance else {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Music only: reads custom / ID3 lyrics embedded on the playing track
+    /// (`lyrics of current track`), returning nil for streaming tracks that
+    /// carry none.
+    func readCurrentTrackLyrics(expectedTrackID: String?) async -> String? {
+        guard source == .appleMusic else { return nil }
+        let text = try? await Self.slowEvents.perform { () -> String? in
+            guard let app = Self.target(.appleMusic) else { return nil }
+            let currentTrack = AppleEventTarget.property(Music.currentTrack)
+            if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
+                return nil
+            }
+            let direct = (try? Self.value(app, AppleEventTarget.property(Music.lyrics, of: currentTrack)))?.scriptText
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !direct.isEmpty { return direct }
+
+            if (try? Self.value(app, currentTrack))?.objectClassCode == Music.urlTrack {
+                let title = (try? Self.value(app, AppleEventTarget.property(Music.name, of: currentTrack)))?.scriptText ?? ""
+                let artist = (try? Self.value(app, AppleEventTarget.property(Music.artist, of: currentTrack)))?.scriptText ?? ""
+                let durationText = (try? Self.value(app, AppleEventTarget.property(Music.duration, of: currentTrack)))?.scriptNumber ?? ""
+                if !title.isEmpty,
+                   let libTrack = Self.findLibraryTrack(app, title: title, artist: artist, duration: Double(durationText) ?? 0) {
+                    let fromLib = (try? Self.value(app, AppleEventTarget.property(Music.lyrics, of: libTrack)))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !fromLib.isEmpty { return fromLib }
+                }
+            }
+            return nil
+        }
+        return text ?? nil
+    }
+
+    /// Music only: reads the user's playlists (`喜爱歌曲`, custom playlists,
+    /// and subscribed Apple Music playlists) without requiring any login.
+    func readMusicPlaylists() async throws -> [MusicPlaylist] {
+        guard source == .appleMusic else { return [] }
+        // The worker runs on its own thread. Let an in-progress enumeration
+        // yield to a newer refresh, even if its first count was still pending.
+        let cancellation = CancellationFlag()
+        let raw = try await withTaskCancellationHandler {
+            try await Self.slowEvents.perform { () -> String in
+                guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+                app.timeout = 5
+                return try Self.guarded(app) { try Self.musicPlaylists(app, cancellation: cancellation) }
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
+        return MusicPlaylistsOutput.parse(raw)
+    }
+
+    /// Music only: starts playing `playlist` in the local Music app.
+    func playMusicPlaylist(_ playlist: MusicPlaylist) async throws {
+        guard source == .appleMusic else { return }
+        try await Self.events.perform {
+            guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+            app.timeout = 5
+            try Self.guarded(app) {
+                guard let target = try Self.findPlaylistSpecifier(app, id: playlist.id, name: playlist.name) else {
+                    throw PlayerBridgeError.scriptFailed("Playlist not found")
+                }
+                try app.send(Music.suite, Music.play, direct: target)
+            }
+        }
+    }
+
+    /// Music only: adds the playing song to an editable user playlist, avoiding duplicates.
+    func addCurrentTrackToMusicPlaylist(
+        _ playlist: MusicPlaylist,
+        target: MusicTrackTarget? = nil,
+        expectedPID: pid_t? = nil,
+        isCancelled: (@Sendable () -> Bool)? = nil
+    ) async throws -> MusicPlaylistAddResult {
+        guard source == .appleMusic else { return .requiresLibrary }
+        if Task.isCancelled || isCancelled?() == true { return .interrupted }
+        do {
+            return try await Self.events.perform(isCancelled: isCancelled) {
+                guard var app = Self.target(.appleMusic) else { throw PlayerBridgeError.notRunning }
+                if let expectedPID, app.processID != expectedPID { return .interrupted }
+                if isCancelled?() == true { return .interrupted }
+                app.timeout = 5
+                return try Self.guarded(app) {
+                    try Self.addCurrentTrack(
+                        to: playlist,
+                        expectedTrack: target,
+                        isCancelled: isCancelled,
+                        in: app
+                    )
+                }
+            }
+        } catch is CancellationError {
+            return .interrupted
+        }
     }
 
     // MARK: Sending
@@ -289,6 +534,9 @@ struct PlayerBridge: Sendable {
         static let repeatAll = fourCharCode("kAll") // Music sdef: enumerator all
 
         static let libraryPlaylist = fourCharCode("cLiP") // Music sdef: class library playlist
+        static let playlist = fourCharCode("cPly") // Music sdef: class playlist
+        static let userPlaylist = fourCharCode("cUsP") // Music sdef: class user playlist
+        static let subscriptionPlaylist = fourCharCode("cSuP") // Music sdef: class subscription playlist
         static let track = fourCharCode("cTrk") // Music sdef: class track
         static let urlTrack = fourCharCode("cURT") // Music sdef: class URL track
         static let fileTrack = fourCharCode("cFlT") // Music sdef: class file track
@@ -299,10 +547,16 @@ struct PlayerBridge: Sendable {
         static let album = fourCharCode("pAlb") // Music sdef: property album
         static let duration = fourCharCode("pDur") // Music sdef: property duration
         static let persistentID = fourCharCode("pPIS") // Music sdef: property persistent ID
+        static let lyrics = fourCharCode("pLyr") // Music sdef: property lyrics
         /// The code is still the one of "loved", the term's old name.
         static let favorited = fourCharCode("pLov") // Music sdef: property favorited
+        static let specialKind = fourCharCode("pSpK") // Music sdef: property special kind
+        static let specialNone = fourCharCode("kNon") // Music sdef: enumerator none
+        static let smart = fourCharCode("pSmt") // Music sdef: property smart
+        static let genius = fourCharCode("pGns") // Music sdef: property genius
         static let index = fourCharCode("pidx") // Music sdef: property index
         static let rawData = fourCharCode("pRaw") // Music sdef: property raw data
+        static let pictureData = fourCharCode("pPCT") // Music sdef: property data
     }
 
     private struct LibraryLookupCache {
@@ -311,8 +565,49 @@ struct PlayerBridge: Sendable {
         var specifier: NSAppleEventDescriptor?
     }
 
+    private struct FavoritePlaylistCache: Sendable {
+        var pid: pid_t
+        var persistentID: String?
+        var name: String?
+        var position: Int?
+        var checkedAt: TimeInterval
+    }
+
+    private struct MusicTrackSnapshot {
+        var specifier: NSAppleEventDescriptor
+        var trackClass: FourCharCode?
+        var isConcrete: Bool
+        var persistentID: String
+        var title: String
+        var artist: String
+        var duration: TimeInterval
+        var durationText: String
+    }
+
+    private struct MusicTrackIdentity: Sendable {
+        var persistentID: String
+        var title: String
+        var artist: String
+        var duration: TimeInterval
+        var lookupKey: String
+    }
+
+    private enum MusicFavoriteUpdateStep: Sendable {
+        case resolved(MusicFavoriteResult)
+        case awaitingCloud(MusicTrackIdentity)
+    }
+
+    private enum MusicFavoritePollStep: Sendable {
+        case confirmed(Bool)
+        case pending
+        case trackChanged
+    }
+
     /// Accessed exclusively on `events` (`AppleEventThread`).
     nonisolated(unsafe) private static var cachedLibraryLookup: LibraryLookupCache?
+
+    private static let favoritePlaylistLock = NSLock()
+    nonisolated(unsafe) private static var cachedFavoritePlaylist: FavoritePlaylistCache?
 
     private static func repeatName(_ descriptor: NSAppleEventDescriptor) -> String {
         switch descriptor.enumCodeValue {
@@ -325,33 +620,100 @@ struct PlayerBridge: Sendable {
 
     /// Field order matches `MusicScriptOutput`. A radio stream has no
     /// album, length or persistent ID; those come back empty.
+    /// Guarantees that title, artist, album, duration, persistent ID, and
+    /// favorited all come from the same track object: concrete `file track` /
+    /// `shared track` items are resolved once and read from that pinned
+    /// specifier, while floating `URL track` items are bracketed before and
+    /// after reading metadata/favorited and retried if a track change occurs
+    /// mid-poll.
     private static func musicState(_ app: AppleEventTarget) throws -> String {
         let property = AppleEventTarget.property
         guard let state = stateName(try app.get(property(Music.playerState, nil))) else {
             throw PlayerBridgeError.scriptFailed("player state")
         }
         if state == "stopped" { return "stopped" }
-        let track = property(Music.currentTrack, nil)
-        let title = try value(app, property(Music.name, track))?.scriptText ?? ""
-        let artist = try value(app, property(Music.artist, track))?.scriptText ?? ""
-        let album = try value(app, property(Music.album, track))?.scriptText ?? ""
-        let durationText = try value(app, property(Music.duration, track))?.scriptNumber ?? ""
-        let persistentID = try value(app, property(Music.persistentID, track))?.scriptText ?? ""
-        var favorited = try value(app, property(Music.favorited, track))?.scriptBoolean ?? ""
+        let currentTrack = property(Music.currentTrack, nil)
+
+        var title = ""
+        var artist = ""
+        var album = ""
+        var durationText = ""
+        var persistentID = ""
+        var favorited = ""
+        var trackClass: FourCharCode?
+        var capturedConsistent = false
+
+        for _ in 0..<3 {
+            let resolved = try value(app, currentTrack)
+            trackClass = resolved?.objectClassCode
+            let isConcrete = (trackClass == Music.sharedTrack || trackClass == Music.fileTrack)
+                && resolved != nil
+            if isConcrete, let spec = resolved {
+                persistentID = (try value(app, property(Music.persistentID, spec))?.scriptText ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                title = try value(app, property(Music.name, spec))?.scriptText ?? ""
+                artist = try value(app, property(Music.artist, spec))?.scriptText ?? ""
+                album = try value(app, property(Music.album, spec))?.scriptText ?? ""
+                durationText = try value(app, property(Music.duration, spec))?.scriptNumber ?? ""
+                favorited = try value(app, property(Music.favorited, spec))?.scriptBoolean ?? ""
+                capturedConsistent = true
+                break
+            }
+
+            let pidBefore = (try value(app, property(Music.persistentID, currentTrack))?.scriptText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleBefore = try value(app, property(Music.name, currentTrack))?.scriptText ?? ""
+            let artistBefore = try value(app, property(Music.artist, currentTrack))?.scriptText ?? ""
+            let albumRead = try value(app, property(Music.album, currentTrack))?.scriptText ?? ""
+            let durationRead = try value(app, property(Music.duration, currentTrack))?.scriptNumber ?? ""
+            let favoritedRead = try value(app, property(Music.favorited, currentTrack))?.scriptBoolean ?? ""
+            let pidAfter = (try value(app, property(Music.persistentID, currentTrack))?.scriptText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleAfter = try value(app, property(Music.name, currentTrack))?.scriptText ?? ""
+            let artistAfter = try value(app, property(Music.artist, currentTrack))?.scriptText ?? ""
+            guard pidBefore == pidAfter,
+                  titleBefore == titleAfter,
+                  artistBefore == artistAfter else {
+                continue
+            }
+            if pidAfter.isEmpty {
+                // Without an ID, the album and duration are part of the
+                // track key. Same-title releases can have different hearts.
+                let albumAfter = try value(app, property(Music.album, currentTrack))?.scriptText ?? ""
+                let durationAfter = try value(app, property(Music.duration, currentTrack))?.scriptNumber ?? ""
+                guard albumRead == albumAfter,
+                      Double(durationRead)?.rounded() == Double(durationAfter)?.rounded() else { continue }
+            }
+            persistentID = pidAfter
+            title = titleBefore
+            artist = artistBefore
+            album = albumRead
+            durationText = durationRead
+            favorited = favoritedRead
+            capturedConsistent = true
+            break
+        }
+
+        guard capturedConsistent else {
+            throw PlayerBridgeError.timedOut
+        }
 
         // Online Apple Music pages play a transient `URL track` whose own
-        // `favorited` stays false even when the song is in the user's Library
-        // or Favorite Songs. Check the cached library match when applicable.
-        if !title.isEmpty,
-           (try? value(app, track))?.objectClassCode == Music.urlTrack {
+        // `favorited` often stays false even when the song is in the user's
+        // Library or Favorite Songs. When `currentTrack` itself has not
+        // reported `true`, check the cached persisted match (preferring a
+        // favorited entry if duplicate Single/Album releases exist).
+        if favorited != "true",
+           !title.isEmpty,
+           trackClass == Music.urlTrack {
             let lookupKey = "\(title)\u{1F}\(artist)\u{1F}\(durationText)"
-            if let libTrack = resolvedLibraryTrack(
+            if let libTrack = resolvedFavoriteReferenceTrack(
                 app,
                 key: lookupKey,
                 title: title,
                 artist: artist,
                 duration: Double(durationText) ?? 0,
-                maxAge: 6
+                maxAge: 10
             ) {
                 if let libFav = try value(app, property(Music.favorited, libTrack))?.booleanFlag {
                     favorited = libFav ? "true" : "false"
@@ -377,64 +739,537 @@ struct PlayerBridge: Sendable {
         return fields.joined(separator: String(SpotifyScriptOutput.separator))
     }
 
-    private static func updateMusicFavorite(_ on: Bool, in app: AppleEventTarget) throws -> MusicFavoriteResult {
+    /// Reads a self-consistent snapshot of Music's currently playing track.
+    /// Concrete `shared track` / `file track` objects are resolved once and all
+    /// properties are read from that pinned specifier. Transient floating
+    /// `URL track` references are bracketed (`persistentID`, `name`, `artist`
+    /// before and after reading `duration`) so a mid-read track switch can
+    /// never stitch A's metadata onto B's persistent ID.
+    private static func readConsistentCurrentTrackSnapshot(
+        in app: AppleEventTarget
+    ) throws -> MusicTrackSnapshot? {
         let property = AppleEventTarget.property
         let currentTrack = property(Music.currentTrack, nil)
-        let trackClass = try value(app, currentTrack)?.objectClassCode
-        let title = try value(app, property(Music.name, currentTrack))?.scriptText ?? ""
-        let artist = try value(app, property(Music.artist, currentTrack))?.scriptText ?? ""
-        let durationText = try value(app, property(Music.duration, currentTrack))?.scriptNumber ?? ""
-        let duration = Double(durationText) ?? 0
-        let lookupKey = "\(title)\u{1F}\(artist)\u{1F}\(durationText)"
-
-        if trackClass == Music.urlTrack, !title.isEmpty {
-            // Re-query freshly in case the user just clicked `+` in Music.app.
-            let libTrack = findLibraryTrack(app, title: title, artist: artist, duration: duration)
-            cachedLibraryLookup = LibraryLookupCache(
-                key: lookupKey,
-                checkedAt: ProcessInfo.processInfo.systemUptime,
-                specifier: libTrack
+        let resolvedCurrent = try value(app, currentTrack)
+        let trackClass = resolvedCurrent?.objectClassCode
+        let isConcrete = (trackClass == Music.sharedTrack || trackClass == Music.fileTrack)
+            && resolvedCurrent != nil
+        if isConcrete, let spec = resolvedCurrent {
+            let pid = (try value(app, property(Music.persistentID, spec))?.scriptText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = try value(app, property(Music.name, spec))?.scriptText ?? ""
+            let artist = try value(app, property(Music.artist, spec))?.scriptText ?? ""
+            let durationText = try value(app, property(Music.duration, spec))?.scriptNumber ?? ""
+            return MusicTrackSnapshot(
+                specifier: spec,
+                trackClass: trackClass,
+                isConcrete: true,
+                persistentID: pid,
+                title: title,
+                artist: artist,
+                duration: Double(durationText) ?? 0,
+                durationText: durationText
             )
-            if let libTrack {
-                let readBack = try setAndReadBackFavorite(on, on: libTrack, in: app)
-                return MusicLibraryMatcher.evaluateToggle(requested: on, readBack: readBack)
+        }
+        let pidBefore = (try value(app, property(Music.persistentID, currentTrack))?.scriptText ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleBefore = try value(app, property(Music.name, currentTrack))?.scriptText ?? ""
+        let artistBefore = try value(app, property(Music.artist, currentTrack))?.scriptText ?? ""
+        let durationText = try value(app, property(Music.duration, currentTrack))?.scriptNumber ?? ""
+        let pidAfter = (try value(app, property(Music.persistentID, currentTrack))?.scriptText ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleAfter = try value(app, property(Music.name, currentTrack))?.scriptText ?? ""
+        let artistAfter = try value(app, property(Music.artist, currentTrack))?.scriptText ?? ""
+        guard pidBefore == pidAfter,
+              titleBefore == titleAfter,
+              artistBefore == artistAfter else {
+            return nil
+        }
+        if pidAfter.isEmpty {
+            let durationAfter = try value(app, property(Music.duration, currentTrack))?.scriptNumber ?? ""
+            guard Double(durationAfter)?.rounded() == Double(durationText)?.rounded() else { return nil }
+        }
+        return MusicTrackSnapshot(
+            specifier: currentTrack,
+            trackClass: trackClass,
+            isConcrete: false,
+            persistentID: pidAfter,
+            title: titleBefore,
+            artist: artistBefore,
+            duration: Double(durationText) ?? 0,
+            durationText: durationText
+        )
+    }
+
+    private static func verifiedCurrentTrack(
+        matching identity: MusicTrackIdentity,
+        target: MusicTrackTarget?,
+        in app: AppleEventTarget
+    ) throws -> MusicTrackSnapshot? {
+        guard let snapshot = try readConsistentCurrentTrackSnapshot(in: app) else {
+            return nil
+        }
+        // Reject distinct non-empty persistent IDs when both states are still
+        // floating URL tracks (legitimate library materialization changes the
+        // track class to a concrete shared/file track).
+        if !snapshot.isConcrete,
+           !identity.persistentID.isEmpty,
+           !snapshot.persistentID.isEmpty,
+           snapshot.persistentID != identity.persistentID {
+            return nil
+        }
+        guard MusicLibraryMatcher.isSameRecording(
+            persistentID: identity.persistentID,
+            title: identity.title,
+            artist: identity.artist,
+            duration: identity.duration,
+            asPersistentID: snapshot.persistentID,
+            title: snapshot.title,
+            artist: snapshot.artist,
+            duration: snapshot.duration
+        ) else {
+            return nil
+        }
+        if let target {
+            guard MusicLibraryMatcher.isSameRecording(
+                persistentID: target.persistentID,
+                title: target.title,
+                artist: target.artist,
+                duration: target.duration,
+                asPersistentID: snapshot.persistentID,
+                title: snapshot.title,
+                artist: snapshot.artist,
+                duration: snapshot.duration
+            ) else {
+                return nil
+            }
+        }
+        return snapshot
+    }
+
+    private static func currentTrackStillMatches(
+        _ identity: MusicTrackIdentity,
+        target: MusicTrackTarget?,
+        in app: AppleEventTarget
+    ) throws -> Bool {
+        try verifiedCurrentTrack(matching: identity, target: target, in: app) != nil
+    }
+
+    private static func beginMusicFavoriteUpdate(
+        _ on: Bool,
+        target: MusicTrackTarget?,
+        isCancelled: (@Sendable () -> Bool)?,
+        in app: AppleEventTarget
+    ) throws -> MusicFavoriteUpdateStep {
+        if isCancelled?() == true { return .resolved(.interrupted) }
+        let property = AppleEventTarget.property
+        guard let snapshot = try readConsistentCurrentTrackSnapshot(in: app) else {
+            return .resolved(.interrupted)
+        }
+        let trackClass = snapshot.trackClass
+        let isConcreteTrack = snapshot.isConcrete
+        let directTrackSpec = snapshot.specifier
+        let title = snapshot.title
+        let artist = snapshot.artist
+        let duration = snapshot.duration
+        let persistentID = snapshot.persistentID
+
+        if let target {
+            let matchesTarget = MusicLibraryMatcher.isSameRecording(
+                persistentID: target.persistentID,
+                title: target.title,
+                artist: target.artist,
+                duration: target.duration,
+                asPersistentID: persistentID,
+                title: title,
+                artist: artist,
+                duration: duration
+            )
+            guard matchesTarget else {
+                return .resolved(.interrupted)
             }
         }
 
-        let directReadBack = try setAndReadBackFavorite(on, on: currentTrack, in: app)
-        if directReadBack == on {
-            return .updated(on)
-        }
+        if isCancelled?() == true { return .resolved(.interrupted) }
 
-        if trackClass != Music.urlTrack, !title.isEmpty,
-           let libTrack = findLibraryTrack(app, title: title, artist: artist, duration: duration) {
-            cachedLibraryLookup = LibraryLookupCache(
-                key: lookupKey,
-                checkedAt: ProcessInfo.processInfo.systemUptime,
-                specifier: libTrack
-            )
-            let readBack = try setAndReadBackFavorite(on, on: libTrack, in: app)
-            return MusicLibraryMatcher.evaluateToggle(requested: on, readBack: readBack)
-        }
+        // Retain verified click-time metadata whenever live Apple Events omit
+        // a field (such as a transient duration == 0) so downstream multi-copy
+        // matching never broadens into unrelated recordings.
+        let effectiveTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (target?.title ?? "")
+            : title
+        let effectiveArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (target?.artist ?? "")
+            : artist
+        let effectiveDuration = duration > 0 ? duration : (target?.duration ?? 0)
+        let effectiveDurationText = !snapshot.durationText.isEmpty
+            ? snapshot.durationText
+            : (effectiveDuration > 0 ? String(effectiveDuration) : "")
 
-        return .requiresLibrary
+        let trimmedTitle = effectiveTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTitle.isEmpty, persistentID.isEmpty {
+            return .resolved(.requiresLibrary)
+        }
+        let lookupKey = "\(effectiveTitle)\u{1F}\(effectiveArtist)\u{1F}\(effectiveDurationText)"
+        let identity = MusicTrackIdentity(
+            persistentID: persistentID,
+            title: effectiveTitle,
+            artist: effectiveArtist,
+            duration: effectiveDuration,
+            lookupKey: lookupKey
+        )
+        let canMatchLibraryCopies = MusicLibraryMatcher.hasReliableRecordingIdentity(
+            title: effectiveTitle,
+            artist: effectiveArtist,
+            duration: effectiveDuration
+        )
+
+        if on {
+            var hadPersistedCopies = false
+            var urlDirectDidSet = false
+            if canMatchLibraryCopies {
+                let persisted = try findAllPersistedTracks(
+                    app,
+                    title: effectiveTitle,
+                    artist: effectiveArtist,
+                    duration: effectiveDuration,
+                    propagateFatalErrors: true
+                )
+                if !persisted.isEmpty {
+                    hadPersistedCopies = true
+                    if isCancelled?() == true { return .resolved(.interrupted) }
+                    if trackClass == Music.urlTrack,
+                       let verified = try verifiedCurrentTrack(matching: identity, target: target, in: app) {
+                        if isCancelled?() == true { return .resolved(.interrupted) }
+                        let urlWrite = try setAndReadBackFavorite(true, on: verified.specifier, in: app)
+                        urlDirectDidSet = urlWrite.didSet
+                    }
+                    var confirmedSpec: NSAppleEventDescriptor?
+                    var allConfirmedTrue = true
+                    for spec in persisted {
+                        if isCancelled?() == true { return .resolved(.interrupted) }
+                        let readBack = try setAndReadBackFavorite(true, on: spec, in: app).readBack
+                        if readBack == true {
+                            if confirmedSpec == nil { confirmedSpec = spec }
+                        } else {
+                            allConfirmedTrue = false
+                        }
+                    }
+                    if let confirmedSpec, allConfirmedTrue {
+                        cachedLibraryLookup = LibraryLookupCache(
+                            key: lookupKey,
+                            checkedAt: ProcessInfo.processInfo.systemUptime,
+                            specifier: confirmedSpec
+                        )
+                        return .resolved(.updated(true))
+                    }
+                }
+            }
+
+            if isCancelled?() == true { return .resolved(.interrupted) }
+            if hadPersistedCopies {
+                if trackClass == Music.urlTrack, !trimmedTitle.isEmpty, urlDirectDidSet,
+                   try currentTrackStillMatches(identity, target: target, in: app) {
+                    return .awaitingCloud(identity)
+                }
+                return .resolved(.requiresLibrary)
+            }
+            var writeTarget = directTrackSpec
+            if !isConcreteTrack {
+                guard let verified = try verifiedCurrentTrack(matching: identity, target: target, in: app) else {
+                    return .resolved(.interrupted)
+                }
+                if isCancelled?() == true { return .resolved(.interrupted) }
+                writeTarget = verified.specifier
+            }
+            let direct = try setAndReadBackFavorite(true, on: writeTarget, in: app)
+            if direct.readBack == true {
+                cachedLibraryLookup = nil
+                return .resolved(.updated(true))
+            }
+            if direct.didSet, trackClass == Music.urlTrack, !trimmedTitle.isEmpty {
+                // Apple Music syncs catalog stream favorites asynchronously (~1.5–7s)
+                // and materializes a `shared track` in `喜爱歌曲` / `Favorite Songs`.
+                return .awaitingCloud(identity)
+            }
+            return .resolved(.requiresLibrary)
+        } else {
+            cachedLibraryLookup = nil
+            var hadPersistedCopies = false
+            if canMatchLibraryCopies {
+                var persisted = try findAllPersistedTracks(
+                    app,
+                    title: effectiveTitle,
+                    artist: effectiveArtist,
+                    duration: effectiveDuration,
+                    propagateFatalErrors: true
+                )
+                if persisted.isEmpty, trackClass == Music.urlTrack {
+                    if isCancelled?() == true { return .resolved(.interrupted) }
+                    _ = favoriteSongsPlaylistSpecifier(app, forceRefresh: true)
+                    persisted = try findAllPersistedTracks(
+                        app,
+                        title: effectiveTitle,
+                        artist: effectiveArtist,
+                        duration: effectiveDuration,
+                        propagateFatalErrors: true
+                    )
+                }
+                if !persisted.isEmpty {
+                    hadPersistedCopies = true
+                    if isCancelled?() == true { return .resolved(.interrupted) }
+                    if trackClass == Music.urlTrack,
+                       let verified = try verifiedCurrentTrack(matching: identity, target: target, in: app) {
+                        if isCancelled?() == true { return .resolved(.interrupted) }
+                        do {
+                            try app.set(property(Music.favorited, verified.specifier), to: NSAppleEventDescriptor(boolean: false))
+                        } catch let error as AppleEventError where !error.endsTheReading {
+                            // Ignore property-level failure on transient URL track.
+                        }
+                    }
+                    var anySetSucceeded = false
+                    for spec in persisted {
+                        if isCancelled?() == true { return .resolved(.interrupted) }
+                        let favProp = property(Music.favorited, spec)
+                        do {
+                            try app.set(favProp, to: NSAppleEventDescriptor(boolean: false))
+                            anySetSucceeded = true
+                        } catch let error as AppleEventError where !error.endsTheReading {
+                            continue
+                        }
+                    }
+                    if anySetSucceeded {
+                        if isCancelled?() == true { return .resolved(.interrupted) }
+                        // Clear any remaining duplicate Single/Album copies and require
+                        // explicit `false` read-back on every surviving copy (never
+                        // treating a timeout or `missing value` as confirmed unfavorite).
+                        let remaining = try findAllPersistedTracks(
+                            app,
+                            title: effectiveTitle,
+                            artist: effectiveArtist,
+                            duration: effectiveDuration,
+                            propagateFatalErrors: true
+                        )
+                        var allConfirmedFalse = true
+                        for spec in remaining {
+                            if isCancelled?() == true { return .resolved(.interrupted) }
+                            let favProp = property(Music.favorited, spec)
+                            let readBack = try value(app, favProp)?.booleanFlag
+                            if readBack == false {
+                                continue
+                            }
+                            if readBack == true {
+                                if isCancelled?() == true { return .resolved(.interrupted) }
+                                do {
+                                    try app.set(favProp, to: NSAppleEventDescriptor(boolean: false))
+                                } catch let error as AppleEventError where !error.endsTheReading {
+                                    allConfirmedFalse = false
+                                    continue
+                                }
+                                let retryReadBack = try value(app, favProp)?.booleanFlag
+                                if retryReadBack != false {
+                                    allConfirmedFalse = false
+                                }
+                            } else {
+                                // `nil` / unreadable flag: cannot claim unfavorite succeeded.
+                                allConfirmedFalse = false
+                            }
+                        }
+                        if allConfirmedFalse {
+                            if trackClass != Music.urlTrack {
+                                if !remaining.isEmpty {
+                                    return .resolved(.updated(false))
+                                }
+                                if (try value(app, property(Music.favorited, directTrackSpec))?.booleanFlag) == false {
+                                    return .resolved(.updated(false))
+                                }
+                            } else {
+                                if let verified = try verifiedCurrentTrack(matching: identity, target: target, in: app) {
+                                    let currentFlag = try value(app, property(Music.favorited, verified.specifier))?.booleanFlag
+                                    if currentFlag == false {
+                                        return .resolved(.updated(false))
+                                    }
+                                    if !trimmedTitle.isEmpty {
+                                        return .awaitingCloud(identity)
+                                    }
+                                    return .resolved(.requiresLibrary)
+                                }
+                                return .resolved(.interrupted)
+                            }
+                        } else {
+                            // At least one persisted copy stayed favorited or unreadable:
+                            // never claim `.updated(false)` by falling back to directTrackSpec alone.
+                            if trackClass == Music.urlTrack, !trimmedTitle.isEmpty {
+                                if try currentTrackStillMatches(identity, target: target, in: app) {
+                                    return .awaitingCloud(identity)
+                                }
+                                return .resolved(.interrupted)
+                            }
+                            return .resolved(.requiresLibrary)
+                        }
+                    }
+                }
+            }
+
+            if isCancelled?() == true { return .resolved(.interrupted) }
+            if hadPersistedCopies {
+                return .resolved(.requiresLibrary)
+            }
+            var writeTarget = directTrackSpec
+            if !isConcreteTrack {
+                guard let verified = try verifiedCurrentTrack(matching: identity, target: target, in: app) else {
+                    return .resolved(.interrupted)
+                }
+                if isCancelled?() == true { return .resolved(.interrupted) }
+                writeTarget = verified.specifier
+            }
+            let direct = try setAndReadBackFavorite(false, on: writeTarget, in: app)
+            if direct.readBack == false, trackClass != Music.urlTrack {
+                return .resolved(.updated(false))
+            }
+            if direct.didSet, trackClass == Music.urlTrack, !trimmedTitle.isEmpty {
+                return .awaitingCloud(identity)
+            }
+            return .resolved(MusicLibraryMatcher.evaluateToggle(requested: false, readBack: direct.readBack))
+        }
+    }
+
+    private static func pollCloudFavoriteUpdate(
+        _ on: Bool,
+        for identity: MusicTrackIdentity,
+        searchPlaylists: Bool,
+        forcePlaylistRefresh: Bool,
+        isCancelled: (@Sendable () -> Bool)?,
+        in app: AppleEventTarget
+    ) throws -> MusicFavoritePollStep {
+        if isCancelled?() == true { return .trackChanged }
+        let property = AppleEventTarget.property
+        if forcePlaylistRefresh {
+            _ = favoriteSongsPlaylistSpecifier(app, forceRefresh: true)
+        }
+        let verified = try verifiedCurrentTrack(matching: identity, target: nil, in: app)
+        let sameCurrentTrack = verified != nil
+
+        let canMatchLibraryCopies = MusicLibraryMatcher.hasReliableRecordingIdentity(
+            title: identity.title,
+            artist: identity.artist,
+            duration: identity.duration
+        )
+
+        if on {
+            if let verified,
+               (try value(app, property(Music.favorited, verified.specifier))?.booleanFlag) == true {
+                let matched = canMatchLibraryCopies
+                    ? findFavoritedOrPersistedTrack(
+                        app,
+                        title: identity.title,
+                        artist: identity.artist,
+                        duration: identity.duration
+                    )
+                    : nil
+                cachedLibraryLookup = matched.map {
+                    LibraryLookupCache(
+                        key: identity.lookupKey,
+                        checkedAt: ProcessInfo.processInfo.systemUptime,
+                        specifier: $0
+                    )
+                }
+                return .confirmed(true)
+            }
+            if searchPlaylists,
+               canMatchLibraryCopies,
+               let libTrack = findFavoritedOrPersistedTrack(
+                   app,
+                   title: identity.title,
+                   artist: identity.artist,
+                   duration: identity.duration
+               ),
+               (try value(app, property(Music.favorited, libTrack))?.booleanFlag) == true {
+                cachedLibraryLookup = LibraryLookupCache(
+                    key: identity.lookupKey,
+                    checkedAt: ProcessInfo.processInfo.systemUptime,
+                    specifier: libTrack
+                )
+                return .confirmed(true)
+            }
+            return sameCurrentTrack ? .pending : .trackChanged
+        } else {
+            if searchPlaylists, canMatchLibraryCopies {
+                let persisted = try findAllPersistedTracks(
+                    app,
+                    title: identity.title,
+                    artist: identity.artist,
+                    duration: identity.duration,
+                    propagateFatalErrors: true
+                )
+                var hadFavoritedPersisted = false
+                for spec in persisted {
+                    if isCancelled?() == true { return .trackChanged }
+                    let favProp = property(Music.favorited, spec)
+                    if (try value(app, favProp)?.booleanFlag) == true {
+                        hadFavoritedPersisted = true
+                        do {
+                            try app.set(favProp, to: NSAppleEventDescriptor(boolean: false))
+                        } catch let error as AppleEventError where !error.endsTheReading {
+                            continue
+                        }
+                    }
+                }
+                if hadFavoritedPersisted {
+                    cachedLibraryLookup = nil
+                    let after = try findAllPersistedTracks(
+                        app,
+                        title: identity.title,
+                        artist: identity.artist,
+                        duration: identity.duration,
+                        propagateFatalErrors: true
+                    )
+                    var allConfirmedFalse = true
+                    for spec in after {
+                        let flag = try value(app, property(Music.favorited, spec))?.booleanFlag
+                        if flag != false {
+                            allConfirmedFalse = false
+                            break
+                        }
+                    }
+                    if allConfirmedFalse {
+                        if let verified {
+                            if (try value(app, property(Music.favorited, verified.specifier))?.booleanFlag) == false {
+                                return .confirmed(false)
+                            }
+                            return .pending
+                        }
+                        return .trackChanged
+                    }
+                    return .pending
+                }
+            }
+            if let verified {
+                if (try value(app, property(Music.favorited, verified.specifier))?.booleanFlag) == false {
+                    cachedLibraryLookup = nil
+                    return .confirmed(false)
+                }
+                return .pending
+            }
+            return .trackChanged
+        }
     }
 
     private static func setAndReadBackFavorite(
         _ on: Bool,
         on trackSpecifier: NSAppleEventDescriptor,
         in app: AppleEventTarget
-    ) throws -> Bool? {
+    ) throws -> (didSet: Bool, readBack: Bool?) {
         let favoritedProperty = AppleEventTarget.property(Music.favorited, of: trackSpecifier)
         do {
             try app.set(favoritedProperty, to: NSAppleEventDescriptor(boolean: on))
         } catch let error as AppleEventError where !error.endsTheReading {
-            return nil
+            return (false, nil)
         }
-        return try value(app, favoritedProperty)?.booleanFlag
+        return (true, try value(app, favoritedProperty)?.booleanFlag)
     }
 
-    private static func resolvedLibraryTrack(
+    private static func resolvedFavoriteReferenceTrack(
         _ app: AppleEventTarget,
         key: String,
         title: String,
@@ -446,48 +1281,896 @@ struct PlayerBridge: Sendable {
         if let cached = cachedLibraryLookup, cached.key == key, now - cached.checkedAt < maxAge {
             return cached.specifier
         }
-        let found = findLibraryTrack(app, title: title, artist: artist, duration: duration)
+        let found = findFavoritedOrPersistedTrack(app, title: title, artist: artist, duration: duration)
         cachedLibraryLookup = LibraryLookupCache(key: key, checkedAt: now, specifier: found)
         return found
     }
 
-    /// Searches `library playlist 1` by name for a `shared track` or `file track`
-    /// matching the playing song. Never mutates or duplicates tracks.
-    private static func findLibraryTrack(
+    /// Prefers a `favorited == true` match across `library playlist 1` and
+    /// `喜爱歌曲` (`Favorite Songs`) after unified cross-playlist disambiguation,
+    /// so an unfavorited Single copy in `资料库` never masks a favorited Album
+    /// copy in `喜爱歌曲` and conflicting artists across playlists never leak.
+    private static func findFavoritedOrPersistedTrack(
         _ app: AppleEventTarget,
         title: String,
         artist: String,
         duration: TimeInterval
     ) -> NSAppleEventDescriptor? {
         let property = AppleEventTarget.property
+        let matches = (try? findAllPersistedTracks(
+            app,
+            title: title,
+            artist: artist,
+            duration: duration,
+            propagateFatalErrors: false
+        )) ?? []
+        if let favorited = matches.first(where: {
+            (try? value(app, property(Music.favorited, $0)))?.booleanFlag == true
+        }) {
+            return favorited
+        }
+        return matches.first
+    }
+
+    private static func isConfirmedSmartFavoritesPlaylist(
+        _ playlistSpec: NSAppleEventDescriptor,
+        expectedPersistentID: String?,
+        in app: AppleEventTarget
+    ) -> Bool {
+        let property = AppleEventTarget.property
+        guard (try? value(app, property(Music.smart, playlistSpec)))?.booleanFlag == true,
+              (try? value(app, property(Music.genius, playlistSpec)))?.booleanFlag == false else {
+            return false
+        }
+        if let expectedPID = expectedPersistentID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !expectedPID.isEmpty {
+            let actualPID = (try? value(app, property(Music.persistentID, playlistSpec)))?.scriptText
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard actualPID == expectedPID else { return false }
+        }
+        return true
+    }
+
+    /// Resolves and caches Apple Music's built-in `喜爱歌曲` / `Favorite Songs`
+    /// playlist so tracks favorited when "Add Favorite Songs to Library" is off
+    /// are still found in a single Apple event. Cached and discovered entries
+    /// are always verified against `smart == true`, `genius == false`, and
+    /// their persistent ID; when an ordinary editable playlist shares the same
+    /// name and resolves first by name, falls back to the verified positional
+    /// specifier so the ordinary playlist never hijacks lookups.
+    private static func favoriteSongsPlaylistSpecifier(
+        _ app: AppleEventTarget,
+        forceRefresh: Bool = false
+    ) -> NSAppleEventDescriptor? {
+        let now = ProcessInfo.processInfo.systemUptime
+        let cached: FavoritePlaylistCache? = favoritePlaylistLock.withLock { cachedFavoritePlaylist }
+        if !forceRefresh, let cached, cached.pid == app.processID {
+            if let name = cached.name {
+                let byName = AppleEventTarget.element(Music.playlist, named: name)
+                if isConfirmedSmartFavoritesPlaylist(byName, expectedPersistentID: cached.persistentID, in: app) {
+                    return byName
+                }
+                if let pos = cached.position, pos > 0, cached.persistentID != nil {
+                    let byPos = AppleEventTarget.element(Music.playlist, at: pos)
+                    if isConfirmedSmartFavoritesPlaylist(byPos, expectedPersistentID: cached.persistentID, in: app) {
+                        return byPos
+                    }
+                }
+                // Cache invalidated: playlist was replaced, moved, or changed type.
+                favoritePlaylistLock.withLock { cachedFavoritePlaylist = nil }
+            } else if now - cached.checkedAt < 60 {
+                return nil
+            }
+        }
+
+        let property = AppleEventTarget.property
+        var discoveredName: String?
+        var discoveredPID: String?
+        var discoveredPosition: Int?
+        for candidateName in MusicPlaylist.favoriteSongsKnownNames {
+            let candidate = AppleEventTarget.element(Music.playlist, named: candidateName)
+            if let pid = (try? value(app, property(Music.persistentID, candidate)))?.scriptText
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !pid.isEmpty,
+               (try? value(app, property(Music.smart, candidate)))?.booleanFlag == true,
+               (try? value(app, property(Music.genius, candidate)))?.booleanFlag == false {
+                discoveredName = candidateName
+                discoveredPID = pid
+                break
+            }
+        }
+
+        if discoveredName == nil,
+           let total = try? app.count(Music.playlist, of: NSAppleEventDescriptor.null()),
+           total > 0 {
+            var smartFavoritedCandidates: [(name: String, pid: String, position: Int)] = []
+            for position in 1...min(total, 200) {
+                let playlist = AppleEventTarget.element(Music.playlist, at: position)
+                guard (try? value(app, playlist))?.objectClassCode == Music.userPlaylist else { continue }
+                let special = (try? value(app, property(Music.specialKind, playlist)))?.enumCodeValue
+                guard special == nil || special == 0 || special == Music.specialNone else { continue }
+                let itemName = (try? value(app, property(Music.name, playlist)))?.scriptText
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !itemName.isEmpty else { continue }
+                let itemPID = (try? value(app, property(Music.persistentID, playlist)))?.scriptText
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let isSmart = (try? value(app, property(Music.smart, playlist)))?.booleanFlag == true
+                let isGenius = (try? value(app, property(Music.genius, playlist)))?.booleanFlag == true
+                if isSmart, !isGenius, MusicPlaylist.isFavoriteSongsName(itemName) {
+                    discoveredName = itemName
+                    discoveredPID = itemPID.isEmpty ? nil : itemPID
+                    discoveredPosition = position
+                    break
+                }
+                if isSmart, !isGenius,
+                   (try? value(app, property(Music.favorited, playlist)))?.booleanFlag == true {
+                    smartFavoritedCandidates.append((itemName, itemPID, position))
+                }
+            }
+            if discoveredName == nil, smartFavoritedCandidates.count == 1 {
+                discoveredName = smartFavoritedCandidates[0].name
+                discoveredPID = smartFavoritedCandidates[0].pid.isEmpty ? nil : smartFavoritedCandidates[0].pid
+                discoveredPosition = smartFavoritedCandidates[0].position
+            }
+        }
+
+        favoritePlaylistLock.withLock {
+            cachedFavoritePlaylist = FavoritePlaylistCache(
+                pid: app.processID,
+                persistentID: discoveredPID,
+                name: discoveredName,
+                position: discoveredPosition,
+                checkedAt: now
+            )
+        }
+        guard let discoveredName else { return nil }
+        let byName = AppleEventTarget.element(Music.playlist, named: discoveredName)
+        if isConfirmedSmartFavoritesPlaylist(byName, expectedPersistentID: discoveredPID, in: app) {
+            return byName
+        }
+        if let discoveredPosition {
+            let byPos = AppleEventTarget.element(Music.playlist, at: discoveredPosition)
+            if isConfirmedSmartFavoritesPlaylist(byPos, expectedPersistentID: discoveredPID, in: app) {
+                return byPos
+            }
+        }
+        return nil
+    }
+
+    private static func noteFavoritePlaylist(
+        name: String?,
+        persistentID: String?,
+        position: Int? = nil,
+        pid: pid_t
+    ) {
+        favoritePlaylistLock.withLock {
+            cachedFavoritePlaylist = FavoritePlaylistCache(
+                pid: pid,
+                persistentID: persistentID?.isEmpty == true ? nil : persistentID,
+                name: name,
+                position: position,
+                checkedAt: ProcessInfo.processInfo.systemUptime
+            )
+        }
+    }
+
+    private struct CollectedLibraryCandidate {
+        var persistentID: String
+        var title: String
+        var artist: String
+        var duration: TimeInterval
+        var specifier: NSAppleEventDescriptor
+    }
+
+    /// Searches `library playlist 1` and `喜爱歌曲` (`Favorite Songs`) — and
+    /// optionally custom user playlists — for a `shared track` or `file track`
+    /// matching the playing song and recording edition. Never mutates tracks.
+    /// When `artist` is missing, merges candidates across all checked playlists
+    /// before disambiguating so an unrelated song in an earlier user playlist
+    /// cannot win over a conflicting artist in another playlist.
+    private static func findLibraryTrack(
+        _ app: AppleEventTarget,
+        title: String,
+        artist: String,
+        duration: TimeInterval,
+        includeUserPlaylists: Bool = false
+    ) -> NSAppleEventDescriptor? {
+        let hasKnownArtist = !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasKnownArtist,
+           let primary = (try? findAllPersistedTracks(
+               app,
+               title: title,
+               artist: artist,
+               duration: duration,
+               propagateFatalErrors: false
+           ))?.first {
+            return primary
+        }
+        var rawCandidates: [CollectedLibraryCandidate] = []
+        var seenPersistentIDs: Set<String> = []
+        func appendUnique(_ list: [CollectedLibraryCandidate]) {
+            for item in list {
+                if !item.persistentID.isEmpty {
+                    guard seenPersistentIDs.insert(item.persistentID).inserted else { continue }
+                }
+                rawCandidates.append(item)
+            }
+        }
+        if !hasKnownArtist {
+            let library = AppleEventTarget.element(Music.libraryPlaylist, at: 1)
+            appendUnique((try? collectPlaylistCandidates(
+                library,
+                in: app,
+                title: title,
+                artist: artist,
+                duration: duration,
+                propagateFatalErrors: false
+            )) ?? [])
+            if let favorites = favoriteSongsPlaylistSpecifier(app) {
+                appendUnique((try? collectPlaylistCandidates(
+                    favorites,
+                    in: app,
+                    title: title,
+                    artist: artist,
+                    duration: duration,
+                    propagateFatalErrors: false
+                )) ?? [])
+            }
+            if !rawCandidates.isEmpty {
+                let primaryInput = rawCandidates.enumerated().map { offset, item in
+                    MusicLibraryCandidate(
+                        index: offset,
+                        title: item.title,
+                        artist: item.artist,
+                        duration: item.duration,
+                        isLibraryKind: true
+                    )
+                }
+                let matched = MusicLibraryMatcher.matchingIndices(
+                    title: title,
+                    artist: artist,
+                    duration: duration,
+                    among: primaryInput
+                )
+                if let first = matched.first {
+                    return rawCandidates[first].specifier
+                }
+                // If library + Favorites already contained ambiguous conflicting
+                // artists, refuse to guess from custom user playlists either.
+                if MusicLibraryMatcher.hasMatchingCandidates(
+                    title: title,
+                    artist: artist,
+                    duration: duration,
+                    among: primaryInput
+                ) {
+                    return nil
+                }
+            }
+        }
+        if includeUserPlaylists,
+           let total = try? app.count(Music.playlist, of: NSAppleEventDescriptor.null()),
+           total > 0 {
+            let property = AppleEventTarget.property
+            var checked = 0
+            for position in 1...min(total, 120) {
+                guard checked < 25 else { break }
+                let playlist = AppleEventTarget.element(Music.playlist, at: position)
+                guard (try? value(app, playlist))?.objectClassCode == Music.userPlaylist else { continue }
+                let special = (try? value(app, property(Music.specialKind, playlist)))?.enumCodeValue
+                guard special == nil || special == 0 || special == Music.specialNone else { continue }
+                let itemName = (try? value(app, property(Music.name, playlist)))?.scriptText
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if MusicPlaylist.isFavoriteSongsName(itemName) { continue }
+                checked += 1
+                if hasKnownArtist {
+                    if let found = searchPlaylist(playlist, in: app, title: title, artist: artist, duration: duration) {
+                        return found
+                    }
+                } else {
+                    appendUnique((try? collectPlaylistCandidates(
+                        playlist,
+                        in: app,
+                        title: title,
+                        artist: artist,
+                        duration: duration,
+                        propagateFatalErrors: false
+                    )) ?? [])
+                }
+            }
+        }
+        guard !hasKnownArtist, !rawCandidates.isEmpty else { return nil }
+        let matcherInput = rawCandidates.enumerated().map { offset, item in
+            MusicLibraryCandidate(
+                index: offset,
+                title: item.title,
+                artist: item.artist,
+                duration: item.duration,
+                isLibraryKind: true
+            )
+        }
+        guard let first = MusicLibraryMatcher.matchingIndices(
+            title: title,
+            artist: artist,
+            duration: duration,
+            among: matcherInput
+        ).first else {
+            return nil
+        }
+        return rawCandidates[first].specifier
+    }
+
+    /// Finds all matching persisted `shared track` / `file track` items across
+    /// both `library playlist 1` and `喜爱歌曲` (`Favorite Songs`), merging raw
+    /// candidates BEFORE running `MusicLibraryMatcher.matchingIndices` so
+    /// conflicting artists across playlists are rejected as ambiguous while
+    /// genuine Single + Album releases of the same recording still synchronize.
+    private static func findAllPersistedTracks(
+        _ app: AppleEventTarget,
+        title: String,
+        artist: String,
+        duration: TimeInterval,
+        propagateFatalErrors: Bool = false
+    ) throws -> [NSAppleEventDescriptor] {
+        var rawCandidates: [CollectedLibraryCandidate] = []
+        var seenPersistentIDs: Set<String> = []
+        func appendUnique(_ list: [CollectedLibraryCandidate]) {
+            for item in list {
+                if !item.persistentID.isEmpty {
+                    guard seenPersistentIDs.insert(item.persistentID).inserted else { continue }
+                }
+                rawCandidates.append(item)
+            }
+        }
+
         let library = AppleEventTarget.element(Music.libraryPlaylist, at: 1)
-        for term in MusicLibraryMatcher.searchTerms(forTitle: title) {
+        appendUnique(try collectPlaylistCandidates(
+            library,
+            in: app,
+            title: title,
+            artist: artist,
+            duration: duration,
+            propagateFatalErrors: propagateFatalErrors
+        ))
+        if let favorites = favoriteSongsPlaylistSpecifier(app) {
+            appendUnique(try collectPlaylistCandidates(
+                favorites,
+                in: app,
+                title: title,
+                artist: artist,
+                duration: duration,
+                propagateFatalErrors: propagateFatalErrors
+            ))
+        }
+        guard !rawCandidates.isEmpty else { return [] }
+        let matcherInput = rawCandidates.enumerated().map { offset, item in
+            MusicLibraryCandidate(
+                index: offset,
+                title: item.title,
+                artist: item.artist,
+                duration: item.duration,
+                isLibraryKind: true
+            )
+        }
+        let matchedIndices = MusicLibraryMatcher.matchingIndices(
+            title: title,
+            artist: artist,
+            duration: duration,
+            among: matcherInput
+        )
+        return matchedIndices.map { rawCandidates[$0].specifier }
+    }
+
+    private static func searchPlaylist(
+        _ playlistSpec: NSAppleEventDescriptor,
+        in app: AppleEventTarget,
+        title: String,
+        artist: String,
+        duration: TimeInterval
+    ) -> NSAppleEventDescriptor? {
+        guard let collected = try? collectPlaylistCandidates(
+            playlistSpec,
+            in: app,
+            title: title,
+            artist: artist,
+            duration: duration,
+            propagateFatalErrors: false
+        ), !collected.isEmpty else {
+            return nil
+        }
+        let matcherInput = collected.enumerated().map { offset, item in
+            MusicLibraryCandidate(
+                index: offset,
+                title: item.title,
+                artist: item.artist,
+                duration: item.duration,
+                isLibraryKind: true
+            )
+        }
+        guard let first = MusicLibraryMatcher.matchingIndices(
+            title: title,
+            artist: artist,
+            duration: duration,
+            among: matcherInput
+        ).first else {
+            return nil
+        }
+        return collected[first].specifier
+    }
+
+    private static func collectPlaylistCandidates(
+        _ playlistSpec: NSAppleEventDescriptor,
+        in app: AppleEventTarget,
+        title: String,
+        artist: String,
+        duration: TimeInterval,
+        propagateFatalErrors: Bool = false
+    ) throws -> [CollectedLibraryCandidate] {
+        let property = AppleEventTarget.property
+        for query in MusicLibraryMatcher.searchQueries(forTitle: title, artist: artist) {
+            var parameters: [(FourCharCode, NSAppleEventDescriptor)] = [
+                (Music.searchFor, NSAppleEventDescriptor(string: query.term)),
+            ]
+            if query.namesOnly {
+                parameters.append((Music.searchOnly, NSAppleEventDescriptor(enumCode: Music.searchNames)))
+            }
             let reply: NSAppleEventDescriptor?
             do {
                 reply = try app.send(
                     Music.suite,
                     Music.search,
-                    direct: library,
-                    parameters: [
-                        (Music.searchFor, NSAppleEventDescriptor(string: term)),
-                        (Music.searchOnly, NSAppleEventDescriptor(enumCode: Music.searchNames)),
-                    ]
+                    direct: playlistSpec,
+                    parameters: parameters
                 )
+            } catch let error as AppleEventError where propagateFatalErrors && error.endsTheReading {
+                throw error
             } catch {
                 continue
             }
             let items = reply?.listItems ?? []
             guard !items.isEmpty else { continue }
-            var candidates: [MusicLibraryCandidate] = []
-            var specifiers: [Int: NSAppleEventDescriptor] = [:]
-            for (offset, item) in items.prefix(25).enumerated() {
+            let scanCap = 1000
+            let prefilterByTitle = items.count > 20
+            var collected: [CollectedLibraryCandidate] = []
+            for item in items.prefix(scanCap) {
                 let kind = item.objectClassCode
                 let isLibraryKind = kind == Music.sharedTrack || kind == Music.fileTrack
                 guard isLibraryKind else { continue }
-                let itemTitle = (try? value(app, property(Music.name, item)))?.scriptText ?? ""
-                let itemArtist = (try? value(app, property(Music.artist, item)))?.scriptText ?? ""
-                let itemDurationText = (try? value(app, property(Music.duration, item)))?.scriptNumber ?? ""
-                let itemDuration = Double(itemDurationText) ?? 0
+                let itemTitle: String
+                do {
+                    itemTitle = try value(app, property(Music.name, item))?.scriptText ?? ""
+                } catch let error as AppleEventError where error.endsTheReading {
+                    if propagateFatalErrors { throw error }
+                    continue
+                }
+                if prefilterByTitle, !MusicLibraryMatcher.isTitleCandidate(itemTitle, forTitle: title) {
+                    continue
+                }
+                let itemArtist: String
+                let itemDuration: TimeInterval
+                let itemPID: String
+                do {
+                    itemArtist = try value(app, property(Music.artist, item))?.scriptText ?? ""
+                    let itemDurationText = try value(app, property(Music.duration, item))?.scriptNumber ?? ""
+                    itemDuration = Double(itemDurationText) ?? 0
+                    itemPID = (try value(app, property(Music.persistentID, item))?.scriptText ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                } catch let error as AppleEventError where error.endsTheReading {
+                    if propagateFatalErrors { throw error }
+                    continue
+                }
+                collected.append(CollectedLibraryCandidate(
+                    persistentID: itemPID,
+                    title: itemTitle,
+                    artist: itemArtist,
+                    duration: itemDuration,
+                    specifier: item
+                ))
+            }
+            let probeInput = collected.enumerated().map { offset, item in
+                MusicLibraryCandidate(
+                    index: offset,
+                    title: item.title,
+                    artist: item.artist,
+                    duration: item.duration,
+                    isLibraryKind: true
+                )
+            }
+            if MusicLibraryMatcher.hasMatchingCandidates(
+                title: title,
+                artist: artist,
+                duration: duration,
+                among: probeInput
+            ) {
+                return collected
+            }
+        }
+        return []
+    }
+
+    private static func artworkData(of trackSpecifier: NSAppleEventDescriptor, in app: AppleEventTarget) -> Data? {
+        let cover = AppleEventTarget.element(Music.artwork, at: 1, of: trackSpecifier)
+        if let raw = (try? app.get(AppleEventTarget.property(Music.rawData, of: cover)))?.data,
+           !raw.isEmpty, NSImage(data: raw) != nil {
+            return raw
+        }
+        if let picture = (try? app.get(AppleEventTarget.property(Music.pictureData, of: cover)))?.data,
+           !picture.isEmpty, NSImage(data: picture) != nil {
+            return picture
+        }
+        return nil
+    }
+
+    private static func musicPlaylists(_ app: AppleEventTarget, cancellation: CancellationFlag) throws -> String {
+        let property = AppleEventTarget.property
+        let separator = String(MusicPlaylistsOutput.separator)
+        struct RawPlaylistRow {
+            var persistentID: String
+            var name: String
+            var position: Int
+            var trackCount: Int
+            var editable: Bool
+            var knownFavoritesName: Bool
+            var smartAndFavorited: Bool
+        }
+
+        // Validate individual rows and the assembled list before publishing
+        // either the menu or the Favorites lookup cache.
+        for _ in 0..<3 {
+            if cancellation.isCancelled { throw CancellationError() }
+            let totalBefore = try app.count(Music.playlist, of: NSAppleEventDescriptor.null())
+            guard totalBefore > 0 else { return "" }
+            var rows: [RawPlaylistRow] = []
+            var seenPIDs: Set<String> = []
+            var fallbackPositions: [String: Int] = [:]
+            var snapshotMutated = false
+
+            for position in 1...min(totalBefore, 200) {
+                if cancellation.isCancelled { throw CancellationError() }
+                let playlist = AppleEventTarget.element(Music.playlist, at: position)
+                do {
+                    let pidBefore = (try value(app, property(Music.persistentID, playlist))?.scriptText ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    // A vanished slot must invalidate the pass. value() would
+                    // turn -1728 into nil, just like a missing property.
+                    let kindCode = try app.get(playlist).objectClassCode
+                    guard kindCode == Music.userPlaylist || kindCode == Music.subscriptionPlaylist else {
+                        let pidCheck = (try value(app, property(Music.persistentID, playlist))?.scriptText ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if pidCheck != pidBefore {
+                            snapshotMutated = true
+                            break
+                        }
+                        continue
+                    }
+                    let special = try value(app, property(Music.specialKind, playlist))?.enumCodeValue
+                    guard special == nil || special == 0 || special == Music.specialNone else {
+                        continue
+                    }
+                    let name = try value(app, property(Music.name, playlist))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let pidMid = (try value(app, property(Music.persistentID, playlist))?.scriptText ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nameMid = try value(app, property(Music.name, playlist))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if pidMid != pidBefore || nameMid != name {
+                        snapshotMutated = true
+                        break
+                    }
+                    guard !name.isEmpty else { continue }
+                    let trackCount = (try? app.count(Music.track, of: playlist)) ?? 0
+                    var editable = false
+                    var knownFavorites = false
+                    var smartAndFavorited = false
+                    if kindCode == Music.userPlaylist {
+                        // Only treat a playlist as editable when BOTH `smart` and
+                        // `genius` are explicitly confirmed `false`; timeouts or
+                        // unreadable attributes fail closed (`editable = false`).
+                        let smartFlag = (try? value(app, property(Music.smart, playlist)))?.booleanFlag
+                        let geniusFlag = (try? value(app, property(Music.genius, playlist)))?.booleanFlag
+                        editable = (smartFlag == false) && (geniusFlag == false)
+                        if smartFlag == true, geniusFlag == false {
+                            if MusicPlaylist.isFavoriteSongsName(name) {
+                                knownFavorites = true
+                            }
+                            if (try? value(app, property(Music.favorited, playlist)))?.booleanFlag == true {
+                                smartAndFavorited = true
+                            }
+                        }
+                    }
+                    let pidAfter = (try value(app, property(Music.persistentID, playlist))?.scriptText ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nameAfter = try value(app, property(Music.name, playlist))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if pidAfter != pidBefore || nameAfter != name {
+                        snapshotMutated = true
+                        break
+                    }
+                    if pidBefore.isEmpty {
+                        // A move can repeat a row under a different index. Only
+                        // revisit the first slot on a name collision: two
+                        // genuinely same-named playlists need no retry.
+                        if let first = fallbackPositions[name] {
+                            let earlier = AppleEventTarget.element(Music.playlist, at: first)
+                            let earlierName = try value(app, property(Music.name, earlier))?.scriptText
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            if earlierName != name {
+                                snapshotMutated = true
+                                break
+                            }
+                        } else {
+                            fallbackPositions[name] = position
+                        }
+                    } else if !seenPIDs.insert(pidBefore).inserted {
+                        snapshotMutated = true
+                        break
+                    }
+                    rows.append(RawPlaylistRow(
+                        persistentID: pidBefore,
+                        name: name,
+                        position: position,
+                        trackCount: max(0, trackCount),
+                        editable: editable,
+                        knownFavoritesName: knownFavorites,
+                        smartAndFavorited: smartAndFavorited
+                    ))
+                } catch let error as AppleEventError where !error.endsTheReading {
+                    // An index disappearing mid-enumeration indicates the
+                    // playlist list shrank; re-read the whole list cleanly.
+                    snapshotMutated = true
+                    break
+                }
+            }
+            if cancellation.isCancelled { throw CancellationError() }
+            // An insert or removal between complete rows can skip a playlist
+            // without corrupting any individual row. One count closes the pass.
+            guard !snapshotMutated,
+                  try app.count(Music.playlist, of: NSAppleEventDescriptor.null()) == totalBefore else { continue }
+            if cancellation.isCancelled { throw CancellationError() }
+
+            let hasKnownFavorites = rows.contains(where: \.knownFavoritesName)
+            let smartFavoritedCount = rows.filter(\.smartAndFavorited).count
+            var discoveredFavorites = false
+            var output = ""
+            for row in rows {
+                let isFallbackFavorites = !hasKnownFavorites && smartFavoritedCount == 1 && row.smartAndFavorited
+                if row.knownFavoritesName || isFallbackFavorites {
+                    discoveredFavorites = true
+                    noteFavoritePlaylist(
+                        name: row.name,
+                        persistentID: row.persistentID,
+                        position: row.position,
+                        pid: app.processID
+                    )
+                }
+                let isFavorites = row.knownFavoritesName || isFallbackFavorites
+                let fields = [
+                    row.persistentID,
+                    row.name,
+                    String(row.trackCount),
+                    row.editable ? "true" : "false",
+                    isFavorites ? "true" : "false",
+                ]
+                output += fields.joined(separator: separator) + "\n"
+            }
+            if !discoveredFavorites {
+                // Invalidate any stale cached name from earlier in the same process
+                // (e.g. if the smart Favorites playlist was removed or replaced by
+                // an ordinary editable playlist sharing the same name).
+                noteFavoritePlaylist(name: nil, persistentID: nil, pid: app.processID)
+            }
+            return output
+        }
+        throw PlayerBridgeError.scriptFailed("Playlists changed while reading")
+    }
+
+    private static func findPlaylistSpecifier(
+        _ app: AppleEventTarget,
+        id: String,
+        name: String,
+        allowNameFallbackWhenIDMissing: Bool = false
+    ) throws -> NSAppleEventDescriptor? {
+        let property = AppleEventTarget.property
+        let total = try app.count(Music.playlist, of: NSAppleEventDescriptor.null())
+        guard total > 0 else { return nil }
+        let wantedPID = id.hasPrefix("name:") ? "" : id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxPlaylists = 2000
+        let scanCount = min(total, maxPlaylists)
+        var pidMatch: NSAppleEventDescriptor?
+        var pidMatchName: String?
+        var nameMatches: [NSAppleEventDescriptor] = []
+        var nameScanIncomplete = total > maxPlaylists
+        let checkNameUniquenessForPID = !wantedPID.isEmpty && total <= 200
+        for position in 1...scanCount {
+            let playlist = AppleEventTarget.element(Music.playlist, at: position)
+            if !wantedPID.isEmpty, pidMatch == nil {
+                let pid = (try value(app, property(Music.persistentID, playlist))?.scriptText ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if pid == wantedPID {
+                    pidMatch = playlist
+                    let matchedName = try value(app, property(Music.name, playlist))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let matchedName, !matchedName.isEmpty {
+                        pidMatchName = matchedName
+                    }
+                    if !checkNameUniquenessForPID {
+                        return playlist
+                    }
+                }
+            }
+            if wantedPID.isEmpty || allowNameFallbackWhenIDMissing {
+                let rawName = try value(app, property(Music.name, playlist))?.scriptText
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let itemName = rawName, !itemName.isEmpty else {
+                    nameScanIncomplete = true
+                    continue
+                }
+                if itemName == name {
+                    nameMatches.append(playlist)
+                }
+            } else if checkNameUniquenessForPID {
+                let rawName = (try? value(app, property(Music.name, playlist)))?.scriptText
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let itemName = rawName, !itemName.isEmpty else {
+                    nameScanIncomplete = true
+                    continue
+                }
+                if itemName == (pidMatchName ?? name) {
+                    nameMatches.append(playlist)
+                }
+            }
+        }
+        if let pidMatch {
+            // When the target playlist's name is verified unique across all
+            // playlists, bind by name so index reordering between verification
+            // and `duplicate` cannot redirect the write to another playlist.
+            if checkNameUniquenessForPID,
+               !nameScanIncomplete,
+               let uniqueName = pidMatchName,
+               nameMatches.count == 1 {
+                let byName = AppleEventTarget.element(Music.playlist, named: uniqueName)
+                let resolvedPID = (try value(app, property(Music.persistentID, byName))?.scriptText ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if resolvedPID == wantedPID {
+                    return byName
+                }
+            }
+            return pidMatch
+        }
+        // When the caller identified a playlist by persistent ID and that ID
+        // no longer exists, NEVER fall back to a different same-name playlist.
+        guard wantedPID.isEmpty || allowNameFallbackWhenIDMissing else { return nil }
+        // Refuse to infer name uniqueness if any playlist name was unreadable
+        // or the playlist list exceeded the scan ceiling.
+        guard !nameScanIncomplete else { return nil }
+        return nameMatches.count == 1 ? nameMatches[0] : nil
+    }
+
+    private static func isConfirmedEditableUserPlaylist(
+        _ playlistSpec: NSAppleEventDescriptor,
+        in app: AppleEventTarget
+    ) throws -> Bool {
+        let property = AppleEventTarget.property
+        guard try value(app, playlistSpec)?.objectClassCode == Music.userPlaylist else {
+            return false
+        }
+        let special = try value(app, property(Music.specialKind, playlistSpec))?.enumCodeValue
+        guard special == nil || special == 0 || special == Music.specialNone else {
+            return false
+        }
+        guard (try value(app, property(Music.smart, playlistSpec))?.booleanFlag) == false,
+              (try value(app, property(Music.genius, playlistSpec))?.booleanFlag) == false else {
+            return false
+        }
+        return true
+    }
+
+    private static func playlistContainsTrack(
+        _ playlistSpec: NSAppleEventDescriptor,
+        title: String,
+        artist: String,
+        duration: TimeInterval,
+        sourcePID: String,
+        isCancelled: (@Sendable () -> Bool)?,
+        in app: AppleEventTarget
+    ) throws -> Bool? {
+        let property = AppleEventTarget.property
+        let hardCap = 2000
+        if title.isEmpty {
+            guard !sourcePID.isEmpty else {
+                throw PlayerBridgeError.scriptFailed("Could not check playlist for duplicates")
+            }
+            let fallbackTerms = [artist.trimmingCharacters(in: .whitespacesAndNewlines), sourcePID]
+                .filter { !$0.isEmpty }
+            for term in fallbackTerms {
+                if isCancelled?() == true { return nil }
+                let reply: NSAppleEventDescriptor?
+                do {
+                    reply = try app.send(
+                        Music.suite,
+                        Music.search,
+                        direct: playlistSpec,
+                        parameters: [(Music.searchFor, NSAppleEventDescriptor(string: term))]
+                    )
+                } catch let error as AppleEventError where error.endsTheReading {
+                    throw error
+                } catch {
+                    continue
+                }
+                let items = reply?.listItems ?? []
+                if items.count > hardCap {
+                    throw PlayerBridgeError.scriptFailed("Playlist duplicate check incomplete")
+                }
+                for item in items {
+                    if isCancelled?() == true { return nil }
+                    if let pid = (try value(app, property(Music.persistentID, item)))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                       pid == sourcePID {
+                        return true
+                    }
+                }
+            }
+            let total = try app.count(Music.track, of: playlistSpec)
+            if total > hardCap {
+                throw PlayerBridgeError.scriptFailed("Playlist duplicate check incomplete")
+            }
+            if total > 0 {
+                for position in 1...total {
+                    if isCancelled?() == true { return nil }
+                    let item = AppleEventTarget.element(Music.track, at: position, of: playlistSpec)
+                    if let pid = (try value(app, property(Music.persistentID, item)))?.scriptText
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                       pid == sourcePID {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        let queries = Array(MusicLibraryMatcher.searchQueries(forTitle: title, artist: artist).prefix(3))
+        var succeededSearches = 0
+        for query in queries {
+            if isCancelled?() == true { return nil }
+            var parameters: [(FourCharCode, NSAppleEventDescriptor)] = [
+                (Music.searchFor, NSAppleEventDescriptor(string: query.term)),
+            ]
+            if query.namesOnly {
+                parameters.append((Music.searchOnly, NSAppleEventDescriptor(enumCode: Music.searchNames)))
+            }
+            let reply: NSAppleEventDescriptor?
+            do {
+                reply = try app.send(
+                    Music.suite,
+                    Music.search,
+                    direct: playlistSpec,
+                    parameters: parameters
+                )
+                succeededSearches += 1
+            } catch let error as AppleEventError where error.endsTheReading {
+                throw error
+            } catch {
+                continue
+            }
+            let items = reply?.listItems ?? []
+            guard !items.isEmpty else { continue }
+            if items.count > hardCap {
+                throw PlayerBridgeError.scriptFailed("Playlist duplicate check incomplete")
+            }
+            let prefilterByTitle = items.count > 20
+            var candidates: [MusicLibraryCandidate] = []
+            for (offset, item) in items.enumerated() {
+                if isCancelled?() == true { return nil }
+                if !sourcePID.isEmpty,
+                   let pid = (try value(app, property(Music.persistentID, item)))?.scriptText
+                       .trimmingCharacters(in: .whitespacesAndNewlines),
+                   pid == sourcePID {
+                    return true
+                }
+                let itemTitle = (try value(app, property(Music.name, item)))?.scriptText ?? ""
+                if prefilterByTitle, !MusicLibraryMatcher.isTitleCandidate(itemTitle, forTitle: title) {
+                    continue
+                }
+                let itemArtist = (try value(app, property(Music.artist, item)))?.scriptText ?? ""
+                let itemDuration = Double((try value(app, property(Music.duration, item)))?.scriptNumber ?? "") ?? 0
                 candidates.append(MusicLibraryCandidate(
                     index: offset,
                     title: itemTitle,
@@ -495,30 +2178,249 @@ struct PlayerBridge: Sendable {
                     duration: itemDuration,
                     isLibraryKind: true
                 ))
-                specifiers[offset] = item
             }
-            if let best = MusicLibraryMatcher.bestMatchIndex(
-                title: title,
-                artist: artist,
-                duration: duration,
-                among: candidates
-            ), let matched = specifiers[best] {
-                return matched
+            if MusicLibraryMatcher.bestMatchIndex(title: title, artist: artist, duration: duration, among: candidates) != nil {
+                return true
             }
         }
-        return nil
+        if !queries.isEmpty, succeededSearches == 0 {
+            throw PlayerBridgeError.scriptFailed("Could not check playlist for duplicates")
+        }
+        return false
+    }
+
+    private static func verifyOrRelocatePlaylist(
+        _ playlistSpec: NSAppleEventDescriptor,
+        for target: MusicPlaylist,
+        in app: AppleEventTarget
+    ) throws -> (spec: NSAppleEventDescriptor, relocated: Bool)? {
+        let property = AppleEventTarget.property
+        let wantedPID = target.id.hasPrefix("name:") ? "" : target.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !wantedPID.isEmpty {
+            let currentPID = (try value(app, property(Music.persistentID, playlistSpec))?.scriptText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if currentPID == wantedPID {
+                return (playlistSpec, false)
+            }
+            guard let relocated = try findPlaylistSpecifier(
+                app,
+                id: target.id,
+                name: target.name,
+                allowNameFallbackWhenIDMissing: false
+            ) else {
+                return nil
+            }
+            let relocatedPID = (try value(app, property(Music.persistentID, relocated))?.scriptText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard relocatedPID == wantedPID else { return nil }
+            return (relocated, true)
+        }
+        let currentName = (try value(app, property(Music.name, playlistSpec))?.scriptText ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let relocated = try findPlaylistSpecifier(
+            app,
+            id: target.id,
+            name: target.name,
+            allowNameFallbackWhenIDMissing: false
+        ) else {
+            return nil
+        }
+        let relocatedName = (try value(app, property(Music.name, relocated))?.scriptText ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard relocatedName == target.name else { return nil }
+        let oldPos = playlistSpec.elementPositionIndex
+        let newPos = relocated.elementPositionIndex
+        let didMove = currentName != target.name || (oldPos != nil && newPos != nil && oldPos != newPos)
+        return (relocated, didMove)
+    }
+
+    private static func addCurrentTrack(
+        to target: MusicPlaylist,
+        expectedTrack: MusicTrackTarget?,
+        isCancelled: (@Sendable () -> Bool)?,
+        in app: AppleEventTarget
+    ) throws -> MusicPlaylistAddResult {
+        if isCancelled?() == true { return .interrupted }
+        guard var playlistSpec = try findPlaylistSpecifier(
+            app,
+            id: target.id,
+            name: target.name,
+            allowNameFallbackWhenIDMissing: false
+        ) else {
+            throw PlayerBridgeError.scriptFailed("Playlist not found")
+        }
+        guard try isConfirmedEditableUserPlaylist(playlistSpec, in: app) else {
+            throw PlayerBridgeError.scriptFailed("Playlist is not editable")
+        }
+
+        let property = AppleEventTarget.property
+        guard let snapshot = try readConsistentCurrentTrackSnapshot(in: app) else {
+            return .interrupted
+        }
+        let isConcreteTrack = snapshot.isConcrete
+        let title = snapshot.title
+        let artist = snapshot.artist
+        let duration = snapshot.duration
+        let currentPID = snapshot.persistentID
+
+        if let expectedTrack {
+            let stillMatches = MusicLibraryMatcher.isSameRecording(
+                persistentID: expectedTrack.persistentID,
+                title: expectedTrack.title,
+                artist: expectedTrack.artist,
+                duration: expectedTrack.duration,
+                asPersistentID: currentPID,
+                title: title,
+                artist: artist,
+                duration: duration
+            )
+            guard stillMatches else { return .interrupted }
+        }
+        if isCancelled?() == true { return .interrupted }
+
+        let effectiveTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (expectedTrack?.title ?? "")
+            : title
+        let effectiveArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (expectedTrack?.artist ?? "")
+            : artist
+        let effectiveDuration = duration > 0 ? duration : (expectedTrack?.duration ?? 0)
+
+        let sourceTrack: NSAppleEventDescriptor
+        if isConcreteTrack {
+            sourceTrack = snapshot.specifier
+        } else if MusicLibraryMatcher.hasReliableRecordingIdentity(
+            title: effectiveTitle,
+            artist: effectiveArtist,
+            duration: effectiveDuration
+        ),
+                  let matched = findLibraryTrack(
+                      app,
+                      title: effectiveTitle,
+                      artist: effectiveArtist,
+                      duration: effectiveDuration,
+                      includeUserPlaylists: true
+                  ) {
+            sourceTrack = matched
+        } else {
+            return .requiresLibrary
+        }
+
+        let sourcePID = (try value(app, property(Music.persistentID, sourceTrack))?.scriptText ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Confirm playlist identity before dedup, after dedup, and again
+        // immediately after the final editability check so a reorder at any
+        // point cannot attribute P2's dedup hit to P or copy into P2.
+        var dedupConfirmedForTarget = false
+        for _ in 0..<3 {
+            if isCancelled?() == true { return .interrupted }
+            guard let preConfirm = try verifyOrRelocatePlaylist(playlistSpec, for: target, in: app) else {
+                return .interrupted
+            }
+            if preConfirm.relocated {
+                playlistSpec = preConfirm.spec
+                dedupConfirmedForTarget = false
+            }
+            if !dedupConfirmedForTarget {
+                guard let duplicateCheck = try playlistContainsTrack(
+                    playlistSpec,
+                    title: effectiveTitle,
+                    artist: effectiveArtist,
+                    duration: effectiveDuration,
+                    sourcePID: sourcePID,
+                    isCancelled: isCancelled,
+                    in: app
+                ) else {
+                    return .interrupted
+                }
+                if isCancelled?() == true { return .interrupted }
+                guard let postSearchConfirm = try verifyOrRelocatePlaylist(playlistSpec, for: target, in: app) else {
+                    return .interrupted
+                }
+                if postSearchConfirm.relocated {
+                    // The playlist slot moved before or during search; discard
+                    // that search result (even if `true`) and re-check on the
+                    // relocated target.
+                    playlistSpec = postSearchConfirm.spec
+                    dedupConfirmedForTarget = false
+                    continue
+                }
+                if duplicateCheck { return .alreadyInPlaylist }
+                dedupConfirmedForTarget = true
+            }
+
+            if isCancelled?() == true { return .interrupted }
+            guard try isConfirmedEditableUserPlaylist(playlistSpec, in: app) else {
+                throw PlayerBridgeError.scriptFailed("Playlist is not editable")
+            }
+            // Re-verify playlist identity immediately AFTER the editability
+            // read so a reorder triggered during `smart`/`genius` inspection
+            // never leaks into `duplicate`.
+            guard let postEditableConfirm = try verifyOrRelocatePlaylist(playlistSpec, for: target, in: app) else {
+                return .interrupted
+            }
+            if postEditableConfirm.relocated {
+                playlistSpec = postEditableConfirm.spec
+                dedupConfirmedForTarget = false
+                continue
+            }
+
+            if isCancelled?() == true { return .interrupted }
+            let inserted = try app.duplicate(sourceTrack, to: playlistSpec) {
+                guard isCancelled?() != true,
+                      let rechecked = try verifyOrRelocatePlaylist(playlistSpec, for: target, in: app) else {
+                    throw CancellationError()
+                }
+                guard try isConfirmedEditableUserPlaylist(rechecked.spec, in: app) else {
+                    throw PlayerBridgeError.scriptFailed("Playlist is not editable")
+                }
+                // Another writer may have added the song while Music was
+                // rejecting the first insertion form. Reuse the same full check.
+                guard let exists = try playlistContainsTrack(
+                    rechecked.spec,
+                    title: effectiveTitle,
+                    artist: effectiveArtist,
+                    duration: effectiveDuration,
+                    sourcePID: sourcePID,
+                    isCancelled: isCancelled,
+                    in: app
+                ), let finalCheck = try verifyOrRelocatePlaylist(rechecked.spec, for: target, in: app),
+                   !finalCheck.relocated, isCancelled?() != true else {
+                    throw CancellationError()
+                }
+                return exists ? nil : finalCheck.spec
+            }
+            return inserted ? .added : .alreadyInPlaylist
+        }
+        return .interrupted
     }
 
     /// A song played from Apple Music's online pages is a URL track with
     /// no `current playlist`: asking for it is an error, which is told
-    /// apart here from a library playlist that has reached its last song.
+    /// apart here from a timeout (-1712) or a library playlist that has
+    /// reached its last song.
     private static func musicUpNext(_ app: AppleEventTarget, limit: Int, earlier: Int) -> String {
         let property = AppleEventTarget.property
         let playlist = property(Music.currentPlaylist, nil)
-        guard let currentIndex = (try? app.get(property(Music.index, property(Music.currentTrack, nil))))
-                .flatMap({ $0.scriptNumber.isEmpty ? nil : Int($0.int32Value) }),
-              let total = try? app.count(Music.track, of: playlist)
-        else {
+        let currentIndex: Int
+        let total: Int
+        do {
+            let indexDesc = try app.get(property(Music.index, property(Music.currentTrack, nil)))
+            guard !indexDesc.scriptNumber.isEmpty else {
+                return MusicUpNextOutput.unavailable
+            }
+            currentIndex = Int(indexDesc.int32Value)
+            total = try app.count(Music.track, of: playlist)
+        } catch let error as AppleEventError {
+            if error.code == AppleEventError.timedOut {
+                return MusicUpNextOutput.timedOut
+            }
+            if error.code == AppleEventError.processNotFound || error.code == AppleEventError.connectionInvalid {
+                return ""
+            }
+            return MusicUpNextOutput.unavailable
+        } catch {
             return MusicUpNextOutput.unavailable
         }
         let separator = String(SpotifyScriptOutput.separator)
@@ -538,10 +2440,13 @@ struct PlayerBridge: Sendable {
                     String(position),
                     position < currentIndex ? "e" : "n",
                     try value(app, property(Music.favorited, track))?.scriptBoolean ?? "",
+                    try value(app, property(Music.persistentID, track))?.scriptText ?? "",
                 ]
                 output += fields.joined(separator: separator) + "\n"
             } catch let error as AppleEventError where !error.endsTheReading {
                 continue
+            } catch let error as AppleEventError where error.code == AppleEventError.timedOut {
+                return output.isEmpty ? MusicUpNextOutput.timedOut : (output + MusicUpNextOutput.timedOut + "\n")
             } catch {
                 // The app quit or stopped answering: what was read so far.
                 break
@@ -611,12 +2516,92 @@ struct PlayerBridge: Sendable {
                 }
             }
             try app.send(Spotify.suite, Spotify.playTrack, direct: NSAppleEventDescriptor(string: uri))
-        case .playPlaylistTrack(let index):
+        case .playPlaylistTrack(let index, let expected):
             guard source == .appleMusic else { return }
+            let playlist = property(Music.currentPlaylist, nil)
+            let directTrack = AppleEventTarget.element(Music.track, at: index, of: playlist)
+            let resolvedTrack = try value(app, directTrack)
+            let isConcreteTrack = resolvedTrack?.objectClassCode == Music.sharedTrack
+                || resolvedTrack?.objectClassCode == Music.fileTrack
+            let playTarget = isConcreteTrack ? resolvedTrack! : directTrack
+            if let expected {
+                let actualPID = (try value(app, property(Music.persistentID, playTarget))?.scriptText ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let actualTitle = try value(app, property(Music.name, playTarget))?.scriptText ?? ""
+                let actualArtist = try value(app, property(Music.artist, playTarget))?.scriptText ?? ""
+                let actualDuration = Double(try value(app, property(Music.duration, playTarget))?.scriptNumber ?? "") ?? 0
+                let matchesExpected: Bool
+                if let expectedPID = expected.persistentID, !expectedPID.isEmpty, !actualPID.isEmpty {
+                    matchesExpected = (expectedPID == actualPID)
+                } else {
+                    matchesExpected = MusicLibraryMatcher.isSameRecording(
+                        persistentID: expected.persistentID ?? "",
+                        title: expected.title,
+                        artist: expected.artist,
+                        duration: expected.duration ?? 0,
+                        asPersistentID: actualPID,
+                        title: actualTitle,
+                        artist: actualArtist,
+                        duration: actualDuration
+                    ) || (
+                        expected.artist.isEmpty && (expected.duration ?? 0) <= 0
+                            && !actualTitle.isEmpty
+                            && TextNormalizer.comparisonKey(actualTitle) == TextNormalizer.comparisonKey(expected.title)
+                            && MusicLibraryMatcher.recordingQualifiers(forTitle: actualTitle)
+                                == MusicLibraryMatcher.recordingQualifiers(forTitle: expected.title)
+                    )
+                }
+                guard matchesExpected else {
+                    throw PlayerBridgeError.scriptFailed("Playlist item changed")
+                }
+                // If we could not resolve a concrete object specifier and must
+                // address by playlist index, re-confirm full identity immediately
+                // before `play` so a reorder after reading duration cannot play
+                // a different track (even one sharing the same title without IDs).
+                if !isConcreteTrack {
+                    let finalPID = (try value(app, property(Music.persistentID, playTarget))?.scriptText ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let expectedPID = expected.persistentID, !expectedPID.isEmpty {
+                        guard finalPID == expectedPID else {
+                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
+                        }
+                    } else if !actualPID.isEmpty {
+                        guard finalPID == actualPID else {
+                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
+                        }
+                    } else {
+                        guard finalPID.isEmpty else {
+                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
+                        }
+                        let finalTitle = try value(app, property(Music.name, playTarget))?.scriptText ?? ""
+                        let finalArtist = try value(app, property(Music.artist, playTarget))?.scriptText ?? ""
+                        let finalDuration = Double(try value(app, property(Music.duration, playTarget))?.scriptNumber ?? "") ?? 0
+                        let finalMatches = MusicLibraryMatcher.isSameRecording(
+                            persistentID: "",
+                            title: expected.title,
+                            artist: expected.artist,
+                            duration: expected.duration ?? 0,
+                            asPersistentID: "",
+                            title: finalTitle,
+                            artist: finalArtist,
+                            duration: finalDuration
+                        ) || (
+                            expected.artist.isEmpty && (expected.duration ?? 0) <= 0
+                                && !finalTitle.isEmpty
+                                && TextNormalizer.comparisonKey(finalTitle) == TextNormalizer.comparisonKey(expected.title)
+                                && MusicLibraryMatcher.recordingQualifiers(forTitle: finalTitle)
+                                    == MusicLibraryMatcher.recordingQualifiers(forTitle: expected.title)
+                        )
+                        guard finalMatches else {
+                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
+                        }
+                    }
+                }
+            }
             try app.send(
                 Music.suite,
                 Music.play,
-                direct: AppleEventTarget.element(Music.track, at: index, of: property(Music.currentPlaylist, nil))
+                direct: playTarget
             )
         }
     }

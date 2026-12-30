@@ -79,18 +79,66 @@ enum ArtworkPalette {
     }
 }
 
-/// Downloads cover art and keeps the last few in memory.
+/// Downloads cover art over an isolated ephemeral session (no cookies, no disk
+/// cache, HTTPS-only with domain-checked redirects and size cap) and keeps the
+/// last few remote covers in memory. Mutable local `file://` exports are always
+/// decoded fresh from disk so updated Music.app covers are never masked by stale
+/// path-keyed entries.
 actor ArtworkLoader {
+    private static let maximumRemoteBytes = 10 * 1024 * 1024
+    /// Native Music.app covers arrive as uncompressed TIFF/PNG on disk (e.g.
+    /// 2048×2048 RGBA TIFF ≈ 16 MiB), so keep local `file://` exports separate
+    /// from the 10 MiB remote download cap while still bounding malformed files.
+    private static let maximumLocalNativeBytes = 64 * 1024 * 1024
+    private static let redirectDelegate = ArtworkRedirectDelegate()
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
+        return URLSession(configuration: configuration, delegate: redirectDelegate, delegateQueue: nil)
+    }()
+
     private var cache: [URL: Artwork] = [:]
     private var order: [URL] = []
     private let capacity = 24
     private let context = CIContext(options: [.workingColorSpace: NSNull()])
 
     func artwork(for url: URL) async -> Artwork? {
+        if url.isFileURL {
+            if let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+               fileSize > Self.maximumLocalNativeBytes {
+                return nil
+            }
+            guard let data = try? Data(contentsOf: url),
+                  !data.isEmpty,
+                  data.count <= Self.maximumLocalNativeBytes,
+                  let image = NSImage(data: data) else {
+                return nil
+            }
+            return Artwork(image: image, tint: averageColor(of: data) ?? .darkGray)
+        }
+        guard url.scheme?.lowercased() == "https",
+              Self.isAllowedRemoteHost(url.host) else {
+            return nil
+        }
         if let cached = cache[url] { return cached }
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
-              let image = NSImage(data: data) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, response) = try? await Self.session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              !data.isEmpty,
+              data.count <= Self.maximumRemoteBytes,
+              let image = NSImage(data: data) else {
+            return nil
+        }
         let artwork = Artwork(image: image, tint: averageColor(of: data) ?? .darkGray)
         cache[url] = artwork
         order.append(url)
@@ -98,6 +146,19 @@ actor ArtworkLoader {
             cache.removeValue(forKey: order.removeFirst())
         }
         return artwork
+    }
+
+    static func isAllowedRemoteHost(_ host: String?) -> Bool {
+        guard let lowered = host?.lowercased(), !lowered.isEmpty else { return false }
+        let allowedSuffixes = [
+            "mzstatic.com",
+            "scdn.co",
+            "spotifycdn.com",
+            "apple.com",
+        ]
+        return allowedSuffixes.contains { suffix in
+            lowered == suffix || lowered.hasSuffix("." + suffix)
+        }
     }
 
     private func averageColor(of data: Data) -> NSColor? {
@@ -121,5 +182,28 @@ actor ArtworkLoader {
             blue: CGFloat(pixel[2]) / 255,
             alpha: 1
         )
+    }
+}
+
+private final class ArtworkRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url,
+              url.scheme?.lowercased() == "https",
+              ArtworkLoader.isAllowedRemoteHost(url.host) else {
+            completionHandler(nil)
+            return
+        }
+        var sanitized = request
+        sanitized.httpShouldHandleCookies = false
+        sanitized.cachePolicy = .reloadIgnoringLocalCacheData
+        sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
+        sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+        completionHandler(sanitized)
     }
 }

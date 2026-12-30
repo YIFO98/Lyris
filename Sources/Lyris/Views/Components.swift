@@ -97,7 +97,7 @@ struct ManualSearchHint: View {
         }
         .buttonStyle(.plain)
         .noKeyboardFocus()
-        .help(tr("在 LRCLIB 里手动搜这首歌的歌词，挑一份用", "Search LRCLIB for this song by hand and pick the lyrics to use"))
+        .help(tr("手动搜索这首歌的歌词，挑一份用", "Search for this song’s lyrics by hand and pick one to use"))
     }
 }
 
@@ -126,6 +126,66 @@ struct UnsyncedLyricsActions: View {
             .help(tr("打开歌词窗口阅读完整歌词与双语译文", "Open the lyrics window to read the full lyrics and translation"))
 
             ManualSearchHint(model: model, size: size, afterOpening: afterOpening)
+        }
+    }
+}
+
+/// Quiet one-click pill shown when Apple Music plays an online song without
+/// handing over a cover and online cover lookup is still off (default).
+/// Clicking turns `findsMusicArtworkOnline` on and loads the cover at once;
+/// `×` dismisses the hint for the current session while keeping it off.
+struct OnlineArtworkHint: View {
+    let model: AppModel
+    var compact = false
+    @Environment(\.rendersStatically) private var rendersStatically
+
+    var body: some View {
+        if !rendersStatically && model.showsOnlineArtworkHint {
+            HStack(spacing: compact ? 4 : 6) {
+                Button {
+                    model.enableOnlineArtworkLookup()
+                } label: {
+                    Label(
+                        compact ? tr("自动找封面", "Load cover") : tr("自动补齐在线封面", "Load covers online"),
+                        systemImage: "photo.badge.plus"
+                    )
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: compact ? 10.5 : 11, weight: .medium))
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .noKeyboardFocus()
+                .help(tr(
+                    "「音乐」App 未提供这首在线歌曲的封面；点一下开启从 Apple 曲库自动找封面（默认关，随时可在「设置 › 通用」关掉）",
+                    "Music gave no cover for this online song. Click to turn on automatic cover lookup in Apple’s catalogue (off by default; can be turned off anytime in Settings › General)"
+                ))
+
+                Button {
+                    model.dismissOnlineArtworkHint()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: compact ? 8.5 : 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: compact ? 14 : 16, height: compact ? 14 : 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .noKeyboardFocus()
+                .help(tr("这次不再提示", "Dismiss for now"))
+            }
+            .foregroundStyle(.white.opacity(0.86))
+            .padding(.leading, compact ? 7 : 9)
+            .padding(.trailing, compact ? 4 : 6)
+            .padding(.vertical, compact ? 2.5 : 4)
+            .background {
+                Capsule()
+                    .fill(Color.black.opacity(0.45))
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                    }
+            }
         }
     }
 }
@@ -280,12 +340,14 @@ struct PlaybackMenu: View {
             .noKeyboardFocus()
             .help(
                 model.player.source == .appleMusic
-                    ? tr("随机播放与循环模式", "Shuffle and repeat")
+                    ? tr("随机、循环、播放我的歌单", "Shuffle, repeat, play my playlists")
                     : tr("随机、循环、播放设备、接下来播放、播放歌单", "Shuffle, repeat, playback device, up next, play a playlist")
             )
             .onAppear {
                 if model.player.source == .spotify {
                     model.spotify.refreshPlaybackExtras()
+                } else if model.player.source == .appleMusic {
+                    model.player.loadMusicPlaylistsIfStale()
                 }
             }
         }
@@ -313,12 +375,55 @@ struct PlaybackMenu: View {
                 }
             }
         }
-        if model.showsSpotifyPlaybackExtras {
+        if player.source == .appleMusic {
+            appleMusicExtras
+        } else if model.showsSpotifyPlaybackExtras {
             spotifyExtras
         } else if player.source == .spotify {
             Divider()
             Text(tr("登录 Spotify 后还能换播放设备、看接下来播放、直接放歌单", "Sign in to Spotify to also switch devices, see what is up next and play playlists"))
             Button(tr("去设置里登录…", "Sign in under Settings…")) { model.openSettings() }
+        }
+    }
+
+    @ViewBuilder
+    private var appleMusicExtras: some View {
+        let player = model.player
+        Divider()
+        Menu(tr("播放歌单", "Play a playlist")) {
+            if player.musicPlaylists.isEmpty {
+                Text(player.isLoadingMusicPlaylists ? tr("正在读取歌单…", "Loading playlists…") : tr("没有读到歌单", "No playlists found"))
+            } else {
+                ForEach(player.musicPlaylists) { playlist in
+                    Button {
+                        player.playMusicPlaylist(playlist)
+                    } label: {
+                        let label = playlist.trackCount > 0
+                            ? tr("\(playlist.name)（\(playlist.trackCount)）", "\(playlist.name) (\(playlist.trackCount))")
+                            : playlist.name
+                        if playlist.isFavorites {
+                            Label(label, systemImage: "star.fill")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button(tr("刷新歌单列表", "Refresh playlists")) { player.loadMusicPlaylists() }
+        }
+        if PublicBuildPolicy.allowsAppleCatalogueArtwork
+            && !model.preferences.findsMusicArtworkOnline
+            && player.artwork == nil
+            && player.musicArtworkMissing {
+            Divider()
+            Button(tr("到 Apple 曲库自动找封面", "Look up missing covers in Apple’s catalogue")) {
+                model.enableOnlineArtworkLookup()
+            }
+        }
+        if let message = player.musicPlaylistMessage {
+            Divider()
+            Text(message)
         }
     }
 
@@ -478,16 +583,35 @@ struct LikeNoticeFlash: View {
     }
 }
 
-/// Adds the playing song to one of the user's Spotify playlists. Shown next
-/// to the heart once signed in; the heart itself stays one click for
-/// Liked Songs.
+/// Adds the playing song to one of the user's playlists or starts a
+/// playlist directly: Apple Music via local Apple events (no login needed),
+/// or Spotify once signed in.
 struct PlaylistMenu: View {
     let model: AppModel
     var size: CGFloat = 13
 
     var body: some View {
+        let player = model.player
         let spotify = model.spotify
-        if spotify.canSaveCurrentTrack {
+        if player.source == .appleMusic, player.track != nil {
+            Menu {
+                appleMusicContent(player)
+            } label: {
+                Label(
+                    tr("歌单与喜爱歌曲", "Playlists & Favorite Songs"),
+                    systemImage: player.justAddedToMusicPlaylist ? "text.badge.checkmark" : "text.badge.plus"
+                )
+                .labelStyle(.iconOnly)
+                .font(.system(size: size, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .noKeyboardFocus()
+            .help(player.musicPlaylistMessage ?? tr("播放「喜爱歌曲」与歌单，或把这首歌加入歌单", "Play Favorite Songs & playlists, or add this song to a playlist"))
+            .onAppear { player.loadMusicPlaylistsIfStale() }
+        } else if spotify.canSaveCurrentTrack {
             Menu {
                 content(spotify)
             } label: {
@@ -502,6 +626,59 @@ struct PlaylistMenu: View {
             .noKeyboardFocus()
             .help(spotify.playlistMessage ?? tr("加到歌单", "Add to playlist"))
             .onAppear { spotify.loadPlaylistsIfStale() }
+        }
+    }
+
+    @ViewBuilder
+    private func appleMusicContent(_ player: PlayerController) -> some View {
+        let editable = player.editableMusicPlaylists
+        if player.isLoadingMusicPlaylists && player.musicPlaylists.isEmpty {
+            Text(tr("正在读取歌单…", "Loading playlists…"))
+        } else {
+            if !editable.isEmpty {
+                Text(tr("加到歌单", "Add to playlist"))
+                ForEach(editable) { playlist in
+                    Button {
+                        player.addCurrentTrack(to: playlist)
+                    } label: {
+                        if player.isCurrentTrack(in: playlist) {
+                            Label(playlist.name, systemImage: "checkmark")
+                        } else {
+                            Text(playlist.name)
+                        }
+                    }
+                }
+                Divider()
+            }
+            if !player.musicPlaylists.isEmpty {
+                Menu(tr("播放我的歌单", "Play my playlists")) {
+                    ForEach(player.musicPlaylists) { playlist in
+                        Button {
+                            player.playMusicPlaylist(playlist)
+                        } label: {
+                            let title = playlist.trackCount > 0
+                                ? tr("\(playlist.name)（\(playlist.trackCount)）", "\(playlist.name) (\(playlist.trackCount))")
+                                : playlist.name
+                            if playlist.isFavorites {
+                                Label(title, systemImage: "star.fill")
+                            } else {
+                                Text(title)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(tr("没有读到歌单", "No playlists found"))
+            }
+            if editable.isEmpty {
+                Text(tr("点红心 ♥ 可加入「喜爱歌曲」；在「音乐」新建普通歌单后可在这里一键加歌", "Click ♥ for Favorite Songs; regular playlists created in Music can also be added to here"))
+            }
+        }
+        Divider()
+        Button(tr("刷新歌单列表", "Refresh playlists")) { player.loadMusicPlaylists() }
+        if let message = player.musicPlaylistMessage {
+            Divider()
+            Text(message)
         }
     }
 

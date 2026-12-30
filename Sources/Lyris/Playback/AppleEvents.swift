@@ -50,11 +50,18 @@ struct AppleEventTarget {
         static let container = fourCharCode("from")
         static let property = fourCharCode("prop")
         static let index = fourCharCode("indx")
+        static let name = fourCharCode("name")
         static let objectSpecifier = fourCharCode("obj ")
         static let core = fourCharCode("core")
         static let getData = fourCharCode("getd")
         static let setData = fourCharCode("setd")
         static let countElements = fourCharCode("cnte")
+        static let duplicate = fourCharCode("clon")
+        static let toLocation = fourCharCode("insh")
+        static let insertionLoc = fourCharCode("insl")
+        static let insertionObject = fourCharCode("kobj")
+        static let insertionPosition = fourCharCode("kpos")
+        static let positionEnd = fourCharCode("end ")
     }
 
     // MARK: Object specifiers
@@ -75,6 +82,16 @@ struct AppleEventTarget {
             desiredClass: elementClass,
             keyForm: Key.index,
             keyData: NSAppleEventDescriptor(int32: Int32(index)),
+            container: container
+        )
+    }
+
+    /// `element "name" of container`; of the application itself without one.
+    static func element(_ elementClass: FourCharCode, named name: String, of container: NSAppleEventDescriptor? = nil) -> NSAppleEventDescriptor {
+        specifier(
+            desiredClass: elementClass,
+            keyForm: Key.name,
+            keyData: NSAppleEventDescriptor(string: name),
             container: container
         )
     }
@@ -111,6 +128,32 @@ struct AppleEventTarget {
             parameters: [(Key.objectClass, NSAppleEventDescriptor(typeCode: elementClass))]
         )
         return Int(answer?.int32Value ?? 0)
+    }
+
+    /// Returns false when the caller finds the item already present while
+    /// preparing the alternative insertion form. Cancellation throws.
+    func duplicate(
+        _ specifier: NSAppleEventDescriptor,
+        to destination: NSAppleEventDescriptor,
+        reverifyDestination: (() throws -> NSAppleEventDescriptor?)? = nil
+    ) throws -> Bool {
+        do {
+            _ = try send(Key.core, Key.duplicate, direct: specifier, parameters: [(Key.toLocation, destination)])
+        } catch let error as AppleEventError where !error.endsTheReading {
+            let verifiedDestination: NSAppleEventDescriptor
+            if let reverifyDestination {
+                guard let refreshed = try reverifyDestination() else { return false }
+                verifiedDestination = refreshed
+            } else {
+                verifiedDestination = destination
+            }
+            let locRecord = NSAppleEventDescriptor.record()
+            locRecord.setDescriptor(verifiedDestination, forKeyword: Key.insertionObject)
+            locRecord.setDescriptor(NSAppleEventDescriptor(enumCode: Key.positionEnd), forKeyword: Key.insertionPosition)
+            let location = locRecord.coerce(toDescriptorType: Key.insertionLoc) ?? locRecord
+            _ = try send(Key.core, Key.duplicate, direct: specifier, parameters: [(Key.toLocation, location)])
+        }
+        return true
     }
 
     /// Sends one event and waits for the answer. Returns the direct
@@ -180,6 +223,15 @@ extension NSAppleEventDescriptor {
         return code
     }
 
+    /// The 1-based absolute index of an index-addressed object specifier, or nil
+    /// when the specifier is addressed by name or another form.
+    var elementPositionIndex: Int32? {
+        guard forKeyword(fourCharCode("form"))?.enumCodeValue == fourCharCode("indx") else {
+            return nil
+        }
+        return forKeyword(fourCharCode("seld"))?.int32Value
+    }
+
     /// Unpacks an Apple event list descriptor (or a single object specifier) into Swift descriptors.
     var listItems: [NSAppleEventDescriptor] {
         if descriptorType == fourCharCode("list") {
@@ -190,6 +242,21 @@ extension NSAppleEventDescriptor {
             return [self]
         }
         return []
+    }
+}
+
+/// Thread-safe one-way cancellation flag shared between a Swift task or main-actor
+/// caller and a queued job on `AppleEventThread`.
+final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.withLock { cancelled }
+    }
+
+    func cancel() {
+        lock.withLock { cancelled = true }
     }
 }
 
@@ -217,12 +284,34 @@ final class AppleEventThread: @unchecked Sendable {
         }
     }
 
-    func perform<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
-        try await withCheckedThrowingContinuation { continuation in
-            condition.lock()
-            jobs.append { continuation.resume(with: Result { try work() }) }
-            condition.signal()
-            condition.unlock()
+    func perform<Value: Sendable>(
+        isCancelled: (@Sendable () -> Bool)? = nil,
+        _ work: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        if Task.isCancelled || isCancelled?() == true {
+            throw CancellationError()
+        }
+        let flag = CancellationFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                condition.lock()
+                if flag.isCancelled || Task.isCancelled || isCancelled?() == true {
+                    condition.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                jobs.append {
+                    if flag.isCancelled || isCancelled?() == true {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    continuation.resume(with: Result { try work() })
+                }
+                condition.signal()
+                condition.unlock()
+            }
+        } onCancel: {
+            flag.cancel()
         }
     }
 }

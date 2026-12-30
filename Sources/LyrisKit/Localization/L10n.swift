@@ -40,6 +40,8 @@ public enum L10n {
         case "系统翻译": return "System translation"
         case "共享词库": return "Shared Pack"
         case "本地导入": return "Imported"
+        case "酷狗词库": return "Kugou"
+        case "音乐 App": return "Music App"
         default: return stored
         }
     }

@@ -39,6 +39,16 @@ public struct Track: Equatable, Hashable, Sendable, Codable {
         ].joined(separator: "|")
     }
 
+    /// Edition-scoped cache and manual-import key that isolates distinct
+    /// recording editions (`Live`, `Remix`, `JP Ver.`, `Instrumental`, etc.)
+    /// without altering the frozen `lyricsKey` used by studio recordings and
+    /// existing translation archives.
+    public var editionStorageKey: String {
+        let qualifiers = MusicLibraryMatcher.recordingQualifiers(forTitle: title).sorted()
+        guard !qualifiers.isEmpty else { return lyricsKey }
+        return "\(lyricsKey)|ed:\(qualifiers.joined(separator: ","))"
+    }
+
     /// True for Spotify podcast episodes and ads, which never have lyrics.
     public var isSpotifyNonMusic: Bool {
         id.hasPrefix("spotify:episode:") || id.hasPrefix("spotify:ad:")

@@ -12,6 +12,12 @@ public enum LyricsProviderError: Error, Equatable, Sendable {
 
 public protocol LyricsProvider: Sendable {
     func lyrics(for track: Track) async throws -> LyricsLookupResult
+    /// Whether this provider is currently enabled for automatic lookups.
+    func isEnabled() async -> Bool
+}
+
+extension LyricsProvider {
+    public func isEnabled() async -> Bool { true }
 }
 
 /// Lyrics from LRCLIB (https://lrclib.net), a free, open lyrics database
@@ -34,30 +40,112 @@ public struct LRCLIBProvider: LyricsProvider {
     }
 
     public func lyrics(for track: Track) async throws -> LyricsLookupResult {
-        var fallback: LyricsDocument?
+        try await lyricsOutcome(for: track).result
+    }
 
-        if let record = try await exactMatch(for: track),
-           let document = Self.document(from: record) {
-            if document.kind != .unsynced { return .found(document) }
-            fallback = document
+    func lyricsOutcome(
+        for track: Track,
+        shouldContinue: (@Sendable () async -> Bool)? = nil,
+        alternateArtist: String? = nil
+    ) async throws -> (result: LyricsLookupResult, cacheable: Bool) {
+        func checkAllowed() async throws {
+            try Task.checkCancellation()
+            if let shouldContinue, !(await shouldContinue()) {
+                throw CancellationError()
+            }
+        }
+        try await checkAllowed()
+        var fallback: LyricsDocument?
+        var searchFailedTransiently = false
+        let expectsInstrumental = TextNormalizer.hasInstrumentalMarker(track.title)
+
+        switch try await exactMatch(for: track, expectsInstrumental: expectsInstrumental, alternateArtist: alternateArtist) {
+        case .matched(let record):
+            try await checkAllowed()
+            if let document = Self.document(from: record) {
+                if document.kind == .synced {
+                    if !expectsInstrumental { return (.found(document), true) }
+                } else if document.kind == .instrumental {
+                    if expectsInstrumental { return (.found(document), true) }
+                    // For unmarked tracks, keep an exact `instrumental: true` reply
+                    // as fallback only so `/api/search` can still find real vocals.
+                    fallback = Self.betterFallback(current: fallback, candidate: document)
+                } else if !expectsInstrumental {
+                    fallback = Self.betterFallback(current: fallback, candidate: document)
+                }
+            }
+        case .rejectedVocalForInstrumental:
+            try await checkAllowed()
+            // LRCLIB's exact entry for this explicitly instrumental track carries
+            // vocal lyrics rather than an instrumental flag; refuse vocal lyrics.
+            return (.notFound, true)
+        case .none:
+            try await checkAllowed()
+            break
         }
 
-        for query in searchQueries(for: track) {
-            try Task.checkCancellation()
-            let records = try await search(query)
+        for query in searchQueries(for: track, alternateArtist: alternateArtist) {
+            try await checkAllowed()
+            let records: [Record]
+            do {
+                records = try await search(query)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if fallback != nil {
+                    searchFailedTransiently = true
+                    break
+                }
+                throw error
+            }
+            try await checkAllowed()
             let viable = records.compactMap { record -> (candidate: LyricsCandidate, document: LyricsDocument)? in
                 guard let document = Self.document(from: record) else { return nil }
                 return (record.candidate, document)
             }
-            if let index = LyricsMatcher.bestIndex(viable.map(\.candidate), for: track) {
+            if expectsInstrumental {
+                let instrumentalViable = viable.filter { $0.document.kind == .instrumental }
+                if let index = LyricsMatcher.bestIndex(instrumentalViable.map(\.candidate), for: track, alternateArtist: alternateArtist) {
+                    return (.found(instrumentalViable[index].document), true)
+                }
+                continue
+            }
+            let vocalViable = viable.filter { $0.document.kind != .instrumental }
+            if let vocalIndex = LyricsMatcher.bestIndex(vocalViable.map(\.candidate), for: track, alternateArtist: alternateArtist) {
+                let document = vocalViable[vocalIndex].document
+                if document.kind == .synced { return (.found(document), true) }
+                fallback = Self.betterFallback(current: fallback, candidate: document)
+                continue
+            }
+            if let index = LyricsMatcher.bestIndex(viable.map(\.candidate), for: track, alternateArtist: alternateArtist) {
                 let document = viable[index].document
-                if document.kind != .unsynced { return .found(document) }
-                if fallback == nil { fallback = document }
+                if document.kind == .synced {
+                    return (.found(document), true)
+                }
+                fallback = Self.betterFallback(current: fallback, candidate: document)
             }
         }
 
-        if let fallback { return .found(fallback) }
-        return .notFound
+        try await checkAllowed()
+        if let fallback {
+            // Do not freeze a provisional unmarked `.instrumental` or `.unsynced`
+            // fallback into disk cache when `/api/search` failed transiently (e.g. HTTP 503).
+            let cacheable = !(searchFailedTransiently && !expectsInstrumental && fallback.kind != .synced)
+            return (.found(fallback), cacheable)
+        }
+        return (.notFound, true)
+    }
+
+    private static func betterFallback(
+        current: LyricsDocument?,
+        candidate: LyricsDocument
+    ) -> LyricsDocument {
+        guard let current else { return candidate }
+        // Real plain vocal lines carry actual words and beat an unmarked instrumental flag.
+        if current.kind == .instrumental, candidate.kind == .unsynced {
+            return candidate
+        }
+        return current
     }
 
     /// What LRCLIB has for words typed by hand, for the listener to pick
@@ -74,11 +162,14 @@ public struct LRCLIBProvider: LyricsProvider {
 
     /// Ordered, deduplicated search queries from most specific to broadest:
     /// original title/artist -> bilingual artist variants -> Simplified/Traditional
-    /// script variants -> title-only -> bilingual title variants (and their
-    /// artist/script combinations).
-    func searchQueries(for track: Track) -> [[(String, String)]] {
+    /// script variants -> artist-qualified bilingual title variants -> free-text
+    /// and title-only fallbacks.
+    func searchQueries(for track: Track, alternateArtist: String? = nil) -> [[(String, String)]] {
         let title = TextNormalizer.primaryTitle(track.title)
         let artist = TextNormalizer.primaryArtist(track.artist)
+        let cleanedTitle = TextNormalizer.searchCleanedTitle(track.title)
+        let hasLanguageEdition = TextNormalizer.languageEdition(track.title) != nil
+        let hasRecordingQualifiers = !MusicLibraryMatcher.recordingQualifiers(forTitle: track.title).isEmpty
         let titleVariants = TextNormalizer.titleVariants(track.title)
         let artistVariants = TextNormalizer.artistVariants(artist)
         let collaborators = TextNormalizer.artistCollaborators(track.artist)
@@ -97,7 +188,16 @@ public struct LRCLIBProvider: LyricsProvider {
             }
         }
 
+        if (hasLanguageEdition || hasRecordingQualifiers), track.title != title {
+            append([("track_name", track.title), ("artist_name", artist)])
+        }
         append([("track_name", title), ("artist_name", artist)])
+        if let alternateArtist, !alternateArtist.isEmpty {
+            append([("track_name", title), ("artist_name", TextNormalizer.primaryArtist(alternateArtist))])
+        }
+        if let cleanedTitle {
+            append([("track_name", cleanedTitle), ("artist_name", artist)])
+        }
         for altArtist in artistVariants {
             append([("track_name", title), ("artist_name", altArtist)])
         }
@@ -109,13 +209,19 @@ public struct LRCLIBProvider: LyricsProvider {
             if let titleScript {
                 append([("track_name", titleScript), ("artist_name", artist)])
             }
-            if let artistScript, artistVariants.isEmpty {
+            if let artistScript {
                 append([("track_name", title), ("artist_name", artistScript)])
             }
         }
-        append([("track_name", title)])
-        if let titleScript {
-            append([("track_name", titleScript)])
+        for altArtist in artistVariants {
+            if let altArtistScript = TextNormalizer.scriptVariant(altArtist) {
+                append([("track_name", titleScript ?? title), ("artist_name", altArtistScript)])
+                if titleScript != nil {
+                    append([("track_name", title), ("artist_name", altArtistScript)])
+                }
+            } else if let titleScript {
+                append([("track_name", titleScript), ("artist_name", altArtist)])
+            }
         }
 
         for altTitle in titleVariants {
@@ -123,10 +229,35 @@ public struct LRCLIBProvider: LyricsProvider {
             append([("track_name", altTitle), ("artist_name", artist)])
             for altArtist in artistVariants {
                 append([("track_name", altTitle), ("artist_name", altArtist)])
+                if let altArtistScript = TextNormalizer.scriptVariant(altArtist) {
+                    append([("track_name", altTitleScript ?? altTitle), ("artist_name", altArtistScript)])
+                }
             }
             if let altTitleScript {
                 append([("track_name", altTitleScript), ("artist_name", artistScript ?? artist)])
+            } else if let artistScript {
+                append([("track_name", altTitle), ("artist_name", artistScript)])
             }
+        }
+
+        if !artist.isEmpty {
+            let qTitle = cleanedTitle ?? title
+            append([("q", "\(qTitle) \(artist)")])
+        }
+        let cleanAlbum = TextNormalizer.primaryTitle(track.album)
+        if !cleanAlbum.isEmpty,
+           TextNormalizer.comparisonKey(cleanAlbum) != TextNormalizer.comparisonKey(title),
+           !artist.unicodeScalars.contains(where: { !$0.isASCII }),
+           cleanAlbum.unicodeScalars.contains(where: { !$0.isASCII }) {
+            let qTitle = cleanedTitle ?? title
+            append([("q", "\(qTitle) \(cleanAlbum)")])
+        }
+        append([("track_name", title)])
+        if let titleScript {
+            append([("track_name", titleScript)])
+        }
+        for altTitle in titleVariants {
+            let altTitleScript = TextNormalizer.scriptVariant(altTitle)
             append([("track_name", altTitle)])
             if let altTitleScript {
                 append([("track_name", altTitleScript)])
@@ -138,25 +269,59 @@ public struct LRCLIBProvider: LyricsProvider {
     }
 
     /// At most this many searches per song after the exact lookup.
-    static let maximumSearches = 8
+    static let maximumSearches = 10
 
-    private func exactMatch(for track: Track) async throws -> Record? {
+    private enum ExactMatchOutcome {
+        case matched(Record)
+        case rejectedVocalForInstrumental
+        case none
+    }
+
+    private func exactMatch(
+        for track: Track, expectsInstrumental: Bool, alternateArtist: String?
+    ) async throws -> ExactMatchOutcome {
         var query = [
             ("track_name", track.title),
             ("artist_name", TextNormalizer.primaryArtist(track.artist)),
-            ("album_name", track.album),
+            ("album_name", Self.cleanedAlbumForExactLookup(track.album)),
         ]
         if track.duration > 0 {
             query.append(("duration", String(Int(track.duration.rounded()))))
         }
         let response = try await get("get", query: query)
-        if response.status == 404 { return nil }
+        if response.status == 404 { return .none }
         try validate(response)
         let record = try decode(Record.self, from: response.data)
-        // The exact endpoint trusts its inputs; still refuse an obviously
-        // different recording.
-        guard LyricsMatcher.score(record.candidate, for: track) != nil else { return nil }
-        return record
+        if expectsInstrumental, record.instrumental != true {
+            // Only short-circuit when `/api/get` actually returned this song;
+            // an unrelated vocal mismatch should still fall through to `/api/search`.
+            var vocalIdentityProbe = record.candidate
+            vocalIdentityProbe.isInstrumental = true
+            if let score = LyricsMatcher.score(vocalIdentityProbe, for: track, alternateArtist: alternateArtist),
+               score >= LyricsMatcher.minimumScore {
+                return .rejectedVocalForInstrumental
+            }
+            return .none
+        }
+        // The exact endpoint trusts its inputs; apply the same acceptance
+        // threshold as `/api/search` so weak hits are never accepted here.
+        guard let score = LyricsMatcher.score(record.candidate, for: track, alternateArtist: alternateArtist),
+              score >= LyricsMatcher.minimumScore else { return .none }
+        return .matched(record)
+    }
+
+    /// Strips Apple Music's `" - Single"` and `" - EP"` container suffixes so
+    /// `/api/get` matches LRCLIB records imported from Spotify or MusicBrainz.
+    static func cleanedAlbumForExactLookup(_ album: String) -> String {
+        let trimmed = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in [" - Single", " - EP"] {
+            if let range = trimmed.range(of: suffix, options: [.caseInsensitive, .backwards]),
+               range.upperBound == trimmed.endIndex {
+                let prefix = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prefix.isEmpty { return prefix }
+            }
+        }
+        return trimmed
     }
 
     private func search(_ query: [(String, String)]) async throws -> [Record] {
@@ -236,13 +401,14 @@ public struct LRCLIBProvider: LyricsProvider {
                 artist: artistName ?? "",
                 album: albumName ?? "",
                 duration: duration ?? 0,
-                hasSyncedLyrics: hasUsableSyncedLyrics
+                hasSyncedLyrics: hasUsableSyncedLyrics,
+                isInstrumental: instrumental == true
             )
         }
     }
 }
 
-/// One entry of a manual LRCLIB search.
+/// One entry of a manual lyrics search.
 public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
     public var id: Int
     public var title: String
@@ -253,8 +419,19 @@ public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
     public var isSynced: Bool
     /// The lyrics as LRC (or plain lines), ready to keep as imported lyrics.
     public var lrc: String
+    /// Where this entry came from (e.g. "LRCLIB", "酷狗词库").
+    public var source: String
 
-    public init(id: Int, title: String, artist: String, album: String, duration: TimeInterval?, isSynced: Bool, lrc: String) {
+    public init(
+        id: Int,
+        title: String,
+        artist: String,
+        album: String,
+        duration: TimeInterval?,
+        isSynced: Bool,
+        lrc: String,
+        source: String = LRCLIBProvider.sourceName
+    ) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -262,6 +439,7 @@ public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
         self.duration = duration
         self.isSynced = isSynced
         self.lrc = lrc
+        self.source = source
     }
 
     init?(record: LRCLIBProvider.Record, fallbackID: Int) {
@@ -276,7 +454,8 @@ public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
             album: record.albumName ?? "",
             duration: record.duration.flatMap { $0 > 0 ? $0 : nil },
             isSynced: hasTimes,
-            lrc: hasTimes ? synced : plain
+            lrc: hasTimes ? synced : plain,
+            source: LRCLIBProvider.sourceName
         )
     }
 

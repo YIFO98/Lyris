@@ -226,6 +226,10 @@ private struct NowPlayingColumn: View {
                     .transition(.opacity)
             } else {
                 ArtworkView(artwork: model.player.artwork, size: 260, cornerRadius: 14)
+                    .overlay(alignment: .bottom) {
+                        OnlineArtworkHint(model: model)
+                            .padding(.bottom, 14)
+                    }
                     .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
                     .transition(.opacity)
             }
@@ -306,15 +310,19 @@ private struct LyricsToolbar: View {
             Menu {
                 Button(tr("重新搜索歌词", "Search for lyrics again")) { lyrics.retry() }
                     .disabled(lyrics.track == nil)
-                Button(tr("手动搜索 LRCLIB…", "Search LRCLIB by Hand…")) { lyrics.showsManualSearch = true }
+                Button(tr("手动搜索歌词…", "Search Lyrics by Hand…")) { lyrics.showsManualSearch = true }
                     .disabled(lyrics.track == nil)
                 Divider()
                 Button(tr("导入 LRC 文件…", "Import LRC File…")) { lyrics.importLRC() }
                     .disabled(lyrics.track == nil)
                 Button(tr("导出 LRC 文件…", "Export LRC File…")) { lyrics.exportLRC() }
                     .disabled(lyrics.document == nil)
-                if lyrics.isShowingImportedLyrics {
-                    Button(tr("删除导入的歌词", "Delete imported lyrics")) { lyrics.removeImportedLyrics() }
+                if let current = lyrics.track, let selected = lyrics.document, lyrics.isShowingImportedLyrics {
+                    Button(tr("移除本曲导入稿（保留备份）", "Remove This Song’s Import (Keep Backup)")) {
+                        lyrics.removeImportedLyrics(for: current, displaying: selected)
+                    }
+                } else if lyrics.document?.source == LyricsDocument.manualSource {
+                    Text(tr("此稿仅供显示，可为本曲另行导入", "Read-only lyrics. Import a copy for this song."))
                 }
                 Divider()
                 if lyrics.canTranslateAnyway {
@@ -403,7 +411,7 @@ private struct LyricsColumn: View {
                     ContentUnavailableView {
                         Label(tr("没有找到歌词", "No lyrics found"), systemImage: "text.magnifyingglass")
                     } description: {
-                        Text(tr("自动没找到。可以换个写法手动搜 LRCLIB，或导入自己的 LRC 文件，以后播放会自动使用。", "The automatic search found nothing. Search LRCLIB by hand with another spelling, or import your own LRC file; it will be used whenever the song plays."))
+                        Text(tr("自动没找到。可以换个写法手动搜索歌词，或导入自己的 LRC 文件，以后播放会自动使用。", "The automatic search found nothing. Search for lyrics by hand with another spelling, or import your own LRC file; it will be used whenever the song plays."))
                     } actions: {
                         Button(tr("手动搜索…", "Search by Hand…")) { lyrics.showsManualSearch = true }
                         Button(tr("导入 LRC 文件…", "Import LRC File…")) { lyrics.importLRC() }

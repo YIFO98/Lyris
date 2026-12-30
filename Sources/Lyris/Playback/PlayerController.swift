@@ -18,7 +18,9 @@ final class PlayerController {
     }
 
     /// The app followed now. With "自动" it moves to whichever app plays.
-    private(set) var source: PlayerSource = .spotify
+    private(set) var source: PlayerSource = (!PlayerBridge.isRunning(.spotify) && PlayerBridge.isRunning(.appleMusic))
+        ? .appleMusic
+        : .spotify
     /// The last reading of each app, for settings.
     private(set) var sourceStatus: [PlayerSource: Status] = [:]
     var status: Status { sourceStatus[source] ?? .starting }
@@ -26,6 +28,9 @@ final class PlayerController {
     private(set) var track: Track?
     private(set) var clock = PlaybackClock()
     private(set) var artwork: Artwork?
+    /// True after Music.app handed over no cover for the playing track (and
+    /// no online cover has replaced it), used for a quiet one-click hint.
+    private(set) var musicArtworkMissing = false
     /// 0...100 as the app reports it; nil until read.
     private(set) var volume: Int?
     private(set) var isShuffling: Bool?
@@ -45,6 +50,18 @@ final class PlayerController {
     /// Music only: the playing song has no playlist to read (a song from
     /// Apple Music's online pages, a station, autoplay).
     private(set) var upNextUnavailable = false
+    /// Music only: the Music app timed out while reading the current playlist.
+    private(set) var upNextTimedOut = false
+    /// Music only: user and subscribed playlists (`喜爱歌曲` pinned first).
+    private(set) var musicPlaylists: [MusicPlaylist] = []
+    private(set) var isLoadingMusicPlaylists = false
+    private(set) var musicPlaylistMessage: String?
+    private(set) var justAddedToMusicPlaylist = false
+    private(set) var addedMusicPlaylists: [String: Set<String>] = [:]
+
+    var editableMusicPlaylists: [MusicPlaylist] {
+        musicPlaylists.filter(\.isEditable)
+    }
 
     var isPlaying: Bool { clock.isPlaying }
 
@@ -60,9 +77,13 @@ final class PlayerController {
     @ObservationIgnored private let artworkLoader = ArtworkLoader()
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var sleeper: Task<Void, Never>?
+    @ObservationIgnored private var wakePending = false
     @ObservationIgnored private var isPolling = false
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var artworkFallbackTask: Task<Bool, Never>?
+    @ObservationIgnored private var artworkGeneration: UInt64 = 0
+    @ObservationIgnored private var hasDecodedNativeArtwork = false
     @ObservationIgnored private var tick = 0
     @ObservationIgnored private var readAllNext = true
     /// Last state read from each app, for the ones not read this time.
@@ -71,18 +92,31 @@ final class PlayerController {
     @ObservationIgnored private var holdVolumeUntil: TimeInterval = 0
     @ObservationIgnored private var holdModesUntil: TimeInterval = 0
     @ObservationIgnored private var holdFavoriteUntil: TimeInterval = 0
+    @ObservationIgnored private var favoriteTask: Task<Void, Never>?
+    @ObservationIgnored private var favoriteCancellation: CancellationFlag?
+    @ObservationIgnored private var favoriteTargetTrack: Track?
+    @ObservationIgnored private var favoriteMutationID: UInt64 = 0
+    @ObservationIgnored private var playlistAddTask: Task<Void, Never>?
+    @ObservationIgnored private var playlistAddCancellation: CancellationFlag?
+    @ObservationIgnored private var playlistAddMutationID: UInt64 = 0
     @ObservationIgnored private var volumeTask: Task<Void, Never>?
     @ObservationIgnored private var pendingVolume: Int?
     @ObservationIgnored private var volumeBeforeMute: Int?
     @ObservationIgnored private var exportedArtworkPath: String?
     /// Asked for a cover when Music hands none over; set by the app model.
     @ObservationIgnored var artworkFallback: (@Sendable (Track) async -> URL?)?
+    /// Checked before any online cover lookup or remote CDN image fetch.
+    @ObservationIgnored var isOnlineArtworkAllowed: (@MainActor () -> Bool)?
     /// Notified on every live reading (excluding static previews) for local listening history tracking.
     @ObservationIgnored var onLiveSnapshot: (@MainActor (PlayerSnapshot, PlayerSource, TimeInterval) -> Void)?
     /// What the fallback answered for each song this session, so playing
     /// a song again does not ask again.
     @ObservationIgnored private var fallbackCovers: [String: URL?] = [:]
     @ObservationIgnored private var upNextTask: Task<Void, Never>?
+    @ObservationIgnored private var upNextGeneration: UInt64 = 0
+    @ObservationIgnored private var musicPlaylistsLoadedAt: Date?
+    @ObservationIgnored private var musicPlaylistsTask: Task<Void, Never>?
+    @ObservationIgnored private var musicPlaylistsGeneration: UInt64 = 0
     /// When each app last quit. It is left alone for a moment afterwards:
     /// notifications it posted on the way out and a poll already due say
     /// nothing new.
@@ -141,7 +175,9 @@ final class PlayerController {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                self.wakePending = false
                 await self.poll()
+                if self.wakePending { continue }
                 await self.sleep(self.pollInterval)
             }
         }
@@ -151,6 +187,10 @@ final class PlayerController {
         pollTask?.cancel()
         pollTask = nil
         sleeper?.cancel()
+        cancelInFlightFavoriteMutation()
+        cancelInFlightPlaylistAdd()
+        cancelUpNextRefresh()
+        cancelArtworkLoading(removeExportedFile: true)
         for (center, observer) in observers {
             center.removeObserver(observer)
         }
@@ -225,38 +265,126 @@ final class PlayerController {
     }
 
     func setFavorite(_ on: Bool) {
-        guard source == .appleMusic, let previous = isFavorite, !isUpdatingFavorite else { return }
-        let targetTrackID = track?.id
+        guard source == .appleMusic, let targetTrack = track, let previous = isFavorite, !isUpdatingFavorite else { return }
+        guard let clickedPID = PlayerBridge.runningProcess(.appleMusic) else { return }
+        favoriteCancellation?.cancel()
+        favoriteTask?.cancel()
+        favoriteMutationID &+= 1
+        let mutationID = favoriteMutationID
+        let cancellation = CancellationFlag()
+        favoriteCancellation = cancellation
+        favoriteTargetTrack = targetTrack
         isUpdatingFavorite = true
         isFavorite = on
-        holdFavoriteUntil = ProcessInfo.processInfo.systemUptime + 2
+        holdFavoriteUntil = ProcessInfo.processInfo.systemUptime + 13
         let bridge = self.bridge
-        Task {
-            defer { isUpdatingFavorite = false }
+        let clickedTarget = MusicTrackTarget(track: targetTrack)
+        favoriteTask = Task {
+            defer {
+                if self.favoriteMutationID == mutationID {
+                    self.isUpdatingFavorite = false
+                    self.favoriteTargetTrack = nil
+                    self.favoriteCancellation = nil
+                    self.favoriteTask = nil
+                }
+            }
+            if cancellation.isCancelled || Task.isCancelled { return }
             do {
-                let outcome = try await bridge.setMusicFavorite(on)
-                guard track?.id == targetTrackID else { return }
+                let outcome = try await bridge.setMusicFavorite(
+                    on,
+                    target: clickedTarget,
+                    expectedPID: clickedPID,
+                    isCancelled: { cancellation.isCancelled }
+                )
+                guard !cancellation.isCancelled,
+                      self.favoriteMutationID == mutationID,
+                      Self.isSamePlayingSong(self.track, as: targetTrack) else {
+                    self.wake()
+                    return
+                }
                 switch outcome {
                 case .updated(let confirmed):
-                    isFavorite = confirmed
-                    musicLibraryMessage = nil
+                    self.isFavorite = confirmed
+                    self.holdFavoriteUntil = ProcessInfo.processInfo.systemUptime + 2.5
+                    self.musicLibraryMessage = nil
+                    self.musicPlaylistsLoadedAt = nil
+                    if !self.musicPlaylists.isEmpty {
+                        self.loadMusicPlaylists()
+                    }
+                    if confirmed, self.artwork == nil {
+                        self.loadMusicArtwork(waits: [0, 1])
+                    }
+                case .interrupted:
+                    self.holdFavoriteUntil = 0
                 case .requiresLibrary:
-                    holdFavoriteUntil = 0
-                    isFavorite = previous
-                    musicLibraryMessage = MusicFavoriteResult.libraryRequiredMessage
-                    musicLibraryNoticeCount += 1
+                    self.holdFavoriteUntil = 0
+                    self.isFavorite = previous
+                    self.musicLibraryMessage = MusicFavoriteResult.libraryRequiredMessage
+                    self.musicLibraryNoticeCount += 1
                 }
             } catch PlayerBridgeError.notAuthorized {
-                sourceStatus[bridge.source] = .needsPermission
-                holdFavoriteUntil = 0
-                if track?.id == targetTrackID { isFavorite = previous }
+                self.sourceStatus[bridge.source] = .needsPermission
+                if self.favoriteMutationID == mutationID {
+                    self.holdFavoriteUntil = 0
+                    if Self.isSamePlayingSong(self.track, as: targetTrack) { self.isFavorite = previous }
+                }
             } catch {
-                holdFavoriteUntil = 0
-                if track?.id == targetTrackID { isFavorite = previous }
+                if self.favoriteMutationID == mutationID {
+                    self.holdFavoriteUntil = 0
+                    if Self.isSamePlayingSong(self.track, as: targetTrack) { self.isFavorite = previous }
+                }
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            wake()
+            self.wake()
         }
+    }
+
+    private func cancelInFlightFavoriteMutation() {
+        guard favoriteTask != nil || favoriteCancellation != nil || isUpdatingFavorite else { return }
+        favoriteCancellation?.cancel()
+        favoriteCancellation = nil
+        favoriteTask?.cancel()
+        favoriteTask = nil
+        favoriteTargetTrack = nil
+        favoriteMutationID &+= 1
+        isUpdatingFavorite = false
+    }
+
+    private func cancelInFlightPlaylistAdd() {
+        justAddedToMusicPlaylist = false
+        guard playlistAddTask != nil || playlistAddCancellation != nil else { return }
+        playlistAddCancellation?.cancel()
+        playlistAddCancellation = nil
+        playlistAddTask?.cancel()
+        playlistAddTask = nil
+        playlistAddMutationID &+= 1
+    }
+
+    private func cancelUpNextRefresh() {
+        upNextGeneration &+= 1
+        upNextTask?.cancel()
+        upNextTask = nil
+    }
+
+    private static func isSamePlayingSong(_ lhs: Track?, as rhs: Track?) -> Bool {
+        guard let lhs, let rhs else { return false }
+        if lhs.id == rhs.id { return true }
+        guard PlayerSource(trackID: lhs.id) == .appleMusic,
+              PlayerSource(trackID: rhs.id) == .appleMusic else {
+            return false
+        }
+        let left = MusicTrackTarget(track: lhs)
+        let right = MusicTrackTarget(track: rhs)
+        return MusicLibraryMatcher.isSameRecording(
+            persistentID: left.persistentID,
+            title: left.title,
+            artist: left.artist,
+            duration: left.duration,
+            asPersistentID: right.persistentID,
+            title: right.title,
+            artist: right.artist,
+            duration: right.duration
+        )
     }
 
     /// Spotify only: plays a playlist or album in the local app.
@@ -275,26 +403,164 @@ final class PlayerController {
     /// Web API instead.
     func refreshUpNext() {
         guard source == .appleMusic else {
+            cancelUpNextRefresh()
             upNext = []
             upEarlier = []
             upNextUnavailable = false
+            upNextTimedOut = false
             return
         }
+        upNextGeneration &+= 1
+        let generation = upNextGeneration
         upNextTask?.cancel()
         let bridge = self.bridge
         upNextTask = Task {
+            defer {
+                if self.upNextGeneration == generation {
+                    self.upNextTask = nil
+                }
+            }
             let output = await bridge.readUpNext(limit: 20, earlier: 20)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.upNextGeneration == generation, self.source == .appleMusic else { return }
             let queue = MusicUpNextOutput.queue(output)
             upNext = queue.next
             upEarlier = queue.earlier
             upNextUnavailable = !queue.isAvailable
+            upNextTimedOut = queue.timedOut
         }
     }
 
     func playPlaylistTrack(at index: Int) {
         guard source == .appleMusic else { return }
-        send(.playPlaylistTrack(index))
+        send(.playPlaylistTrack(index, expected: nil))
+    }
+
+    func playPlaylistTrack(_ item: UpNextItem) {
+        guard source == .appleMusic, let index = item.playlistIndex else { return }
+        send(.playPlaylistTrack(index, expected: item))
+    }
+
+    // MARK: Apple Music Playlists
+
+    func loadMusicPlaylistsIfStale() {
+        guard source == .appleMusic, musicPlaylistsTask == nil else { return }
+        if let musicPlaylistsLoadedAt, Date().timeIntervalSince(musicPlaylistsLoadedAt) < 300 { return }
+        loadMusicPlaylists()
+    }
+
+    func loadMusicPlaylists() {
+        guard source == .appleMusic else { return }
+        // Keep the previous rows visible, but only a completed refresh can
+        // make them fresh again. A failed or cancelled pass must be retryable.
+        musicPlaylistsLoadedAt = nil
+        musicPlaylistsGeneration &+= 1
+        let generation = musicPlaylistsGeneration
+        musicPlaylistsTask?.cancel()
+        if musicPlaylists.isEmpty { isLoadingMusicPlaylists = true }
+        let bridge = PlayerBridge(source: .appleMusic)
+        musicPlaylistsTask = Task {
+            defer {
+                if self.musicPlaylistsGeneration == generation {
+                    self.isLoadingMusicPlaylists = false
+                    self.musicPlaylistsTask = nil
+                }
+            }
+            do {
+                let list = try await bridge.readMusicPlaylists()
+                guard !Task.isCancelled, self.musicPlaylistsGeneration == generation, self.source == .appleMusic else { return }
+                musicPlaylists = list
+                musicPlaylistsLoadedAt = Date()
+            } catch PlayerBridgeError.notAuthorized {
+                sourceStatus[.appleMusic] = .needsPermission
+            } catch {
+                // Keep whatever was read earlier.
+            }
+        }
+    }
+
+    func isCurrentTrack(in playlist: MusicPlaylist) -> Bool {
+        if playlist.isFavorites, isFavorite == true { return true }
+        return track.map { addedMusicPlaylists[$0.id]?.contains(playlist.id) == true } ?? false
+    }
+
+    func playMusicPlaylist(_ playlist: MusicPlaylist) {
+        guard source == .appleMusic else { return }
+        let bridge = PlayerBridge(source: .appleMusic)
+        Task {
+            do {
+                try await bridge.playMusicPlaylist(playlist)
+                musicPlaylistMessage = tr("正在播放「\(playlist.name)」", "Playing “\(playlist.name)”")
+            } catch PlayerBridgeError.notAuthorized {
+                sourceStatus[.appleMusic] = .needsPermission
+            } catch {
+                musicPlaylistMessage = tr("没能播放「\(playlist.name)」", "Could not play “\(playlist.name)”")
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            wake()
+        }
+    }
+
+    func addCurrentTrack(to playlist: MusicPlaylist) {
+        guard source == .appleMusic, playlist.isEditable, let targetTrack = track else { return }
+        guard let clickedPID = PlayerBridge.runningProcess(.appleMusic) else { return }
+        cancelInFlightPlaylistAdd()
+        playlistAddMutationID &+= 1
+        let mutationID = playlistAddMutationID
+        let cancellation = CancellationFlag()
+        playlistAddCancellation = cancellation
+        let trackID = targetTrack.id
+        let clickedTarget = MusicTrackTarget(track: targetTrack)
+        let bridge = PlayerBridge(source: .appleMusic)
+        playlistAddTask = Task {
+            defer {
+                if self.playlistAddMutationID == mutationID {
+                    self.playlistAddCancellation = nil
+                    self.playlistAddTask = nil
+                }
+            }
+            if cancellation.isCancelled || Task.isCancelled { return }
+            do {
+                let outcome = try await bridge.addCurrentTrackToMusicPlaylist(
+                    playlist,
+                    target: clickedTarget,
+                    expectedPID: clickedPID,
+                    isCancelled: { cancellation.isCancelled }
+                )
+                guard !cancellation.isCancelled, self.playlistAddMutationID == mutationID else { return }
+                switch outcome {
+                case .added:
+                    addedMusicPlaylists[trackID, default: []].insert(playlist.id)
+                    musicPlaylistMessage = tr("已加入「\(playlist.name)」", "Added to “\(playlist.name)”")
+                    musicPlaylistsLoadedAt = nil
+                    loadMusicPlaylists()
+                    justAddedToMusicPlaylist = true
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    if self.playlistAddMutationID == mutationID {
+                        justAddedToMusicPlaylist = false
+                    }
+                case .alreadyInPlaylist:
+                    addedMusicPlaylists[trackID, default: []].insert(playlist.id)
+                    musicPlaylistMessage = tr("「\(playlist.name)」里已经有这首歌了", "Already in “\(playlist.name)”")
+                    justAddedToMusicPlaylist = true
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    if self.playlistAddMutationID == mutationID {
+                        justAddedToMusicPlaylist = false
+                    }
+                case .requiresLibrary:
+                    let message = MusicPlaylistAddResult.libraryRequiredMessage
+                    musicLibraryMessage = message
+                    musicLibraryNoticeCount += 1
+                    musicPlaylistMessage = message
+                case .interrupted:
+                    break
+                }
+            } catch PlayerBridgeError.notAuthorized {
+                sourceStatus[.appleMusic] = .needsPermission
+            } catch {
+                guard !cancellation.isCancelled, self.playlistAddMutationID == mutationID else { return }
+                musicPlaylistMessage = tr("没能加入「\(playlist.name)」", "Could not add to “\(playlist.name)”")
+            }
+        }
     }
 
     func open(_ source: PlayerSource) {
@@ -332,6 +598,10 @@ final class PlayerController {
     }
 
     private func sleep(_ seconds: TimeInterval) async {
+        if wakePending {
+            wakePending = false
+            return
+        }
         let task = Task { _ = try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
         sleeper = task
         await task.value
@@ -339,6 +609,7 @@ final class PlayerController {
     }
 
     private func wake() {
+        wakePending = true
         sleeper?.cancel()
     }
 
@@ -356,6 +627,16 @@ final class PlayerController {
         quitAt[quitSource] = now
         sourceStatus[quitSource] = .notRunning
         lastStates[quitSource] = nil
+        if quitSource == .appleMusic {
+            cancelInFlightFavoriteMutation()
+            cancelInFlightPlaylistAdd()
+            cancelUpNextRefresh()
+            musicPlaylistsGeneration &+= 1
+            musicPlaylistsLoadedAt = nil
+            musicPlaylistsTask?.cancel()
+            musicPlaylistsTask = nil
+            isLoadingMusicPlaylists = false
+        }
         if quitSource == source {
             update(snapshot: .stopped, at: now)
             onLiveSnapshot?(.stopped, quitSource, now)
@@ -407,10 +688,19 @@ final class PlayerController {
             chosen = source
         }
         if chosen != source {
+            cancelInFlightFavoriteMutation()
+            cancelInFlightPlaylistAdd()
+            cancelUpNextRefresh()
             source = chosen
             volumeBeforeMute = nil
             holdFavoriteUntil = 0
             musicLibraryMessage = nil
+            musicPlaylistMessage = nil
+            musicArtworkMissing = false
+            upNext = []
+            upEarlier = []
+            upNextUnavailable = false
+            upNextTimedOut = false
         }
         guard let reading = readings[source] else { return }
         update(snapshot: reading.snapshot, at: reading.time)
@@ -469,12 +759,21 @@ final class PlayerController {
 
         let trackChanged = snapshot.track?.id != track?.id
         if trackChanged {
-            holdFavoriteUntil = 0
-            musicLibraryMessage = nil
+            let sameUnderlyingSong = isUpdatingFavorite
+                && Self.isSamePlayingSong(snapshot.track, as: favoriteTargetTrack ?? track)
+            if !sameUnderlyingSong {
+                cancelInFlightFavoriteMutation()
+                holdFavoriteUntil = 0
+                musicLibraryMessage = nil
+            }
+            cancelInFlightPlaylistAdd()
+            musicPlaylistMessage = nil
             if snapshot.track == nil {
+                cancelUpNextRefresh()
                 upNext = []
                 upEarlier = []
                 upNextUnavailable = false
+                upNextTimedOut = false
             }
         }
 
@@ -484,7 +783,12 @@ final class PlayerController {
             if isShuffling != snapshot.isShuffling { isShuffling = snapshot.isShuffling }
             if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
         }
-        if now >= holdFavoriteUntil, isFavorite != snapshot.isFavorite { isFavorite = snapshot.isFavorite }
+        let holdingCurrentSongFavorite = (isUpdatingFavorite
+            && Self.isSamePlayingSong(snapshot.track, as: favoriteTargetTrack ?? track))
+            || now < holdFavoriteUntil
+        if !holdingCurrentSongFavorite, isFavorite != snapshot.isFavorite {
+            isFavorite = snapshot.isFavorite
+        }
         if isFavorite == true, musicLibraryMessage != nil { musicLibraryMessage = nil }
 
         if snapshot.track != track {
@@ -523,42 +827,172 @@ final class PlayerController {
             ),
             at: ProcessInfo.processInfo.systemUptime
         )
-        artworkTask?.cancel()
+        cancelArtworkLoading(removeExportedFile: false)
         self.volume = volume
         self.artwork = artwork
+        self.musicArtworkMissing = false
         if let isFavorite {
             self.isFavorite = isFavorite
         }
     }
 
-    private func loadArtwork(_ url: URL?) {
+    private func cancelArtworkLoading(removeExportedFile: Bool) {
+        artworkGeneration &+= 1
         artworkTask?.cancel()
+        artworkTask = nil
+        artworkFallbackTask?.cancel()
+        artworkFallbackTask = nil
+        hasDecodedNativeArtwork = false
+        if removeExportedFile, let previous = exportedArtworkPath {
+            try? FileManager.default.removeItem(atPath: previous)
+            exportedArtworkPath = nil
+        }
+    }
+
+    private func loadArtwork(_ url: URL?) {
+        cancelArtworkLoading(removeExportedFile: true)
+        let generation = artworkGeneration
+        musicArtworkMissing = false
+        artwork = nil
         guard let url else {
-            artwork = nil
             return
         }
         artworkTask = Task {
+            defer {
+                if self.artworkGeneration == generation {
+                    self.artworkTask = nil
+                }
+            }
             let loaded = await artworkLoader.artwork(for: url)
-            guard !Task.isCancelled, track?.artworkURL == url else { return }
+            guard !Task.isCancelled, self.artworkGeneration == generation, track?.artworkURL == url else { return }
             artwork = loaded
         }
     }
 
     /// Looking covers up in Apple's catalogue was just turned on. "No cover"
     /// answers from while it was off do not count, and a playing song
-    /// without a cover gets one now instead of at the next song.
+    /// without a cover gets one now without discarding pending native retries.
     func artworkFallbackTurnedOn() {
         fallbackCovers.removeAll()
-        guard source == .appleMusic, track != nil, artwork == nil else { return }
-        loadMusicArtwork(waits: [0])
+        guard source == .appleMusic, let current = track, artwork == nil else { return }
+        if artworkTask != nil {
+            let generation = artworkGeneration
+            startOnlineArtworkFallback(for: current, generation: generation)
+        } else {
+            loadMusicArtwork(waits: [0])
+        }
+    }
+
+    /// Looking covers up in Apple's catalogue was turned off: cancel any
+    /// in-flight online fallback immediately and drop cached remote URLs so
+    /// replaying a song cannot bypass the switch.
+    func artworkFallbackTurnedOff() {
+        fallbackCovers.removeAll()
+        artworkFallbackTask?.cancel()
+        artworkFallbackTask = nil
+    }
+
+    @discardableResult
+    private func startOnlineArtworkFallback(
+        for targetTrack: Track,
+        generation: UInt64
+    ) -> Task<Bool, Never> {
+        artworkFallbackTask?.cancel()
+        let trackID = targetTrack.id
+        final class TaskRef: @unchecked Sendable {
+            var task: Task<Bool, Never>?
+        }
+        let ref = TaskRef()
+        let task = Task { @MainActor () -> Bool in
+            defer {
+                if let current = ref.task, self.artworkFallbackTask == current {
+                    self.artworkFallbackTask = nil
+                    if !Task.isCancelled,
+                       self.artworkGeneration == generation,
+                       self.track?.id == trackID,
+                       self.artworkTask == nil,
+                       self.artwork == nil {
+                        self.musicArtworkMissing = true
+                    }
+                }
+            }
+            guard !Task.isCancelled,
+                  self.artworkGeneration == generation,
+                  let current = self.track,
+                  current.id == trackID else {
+                return false
+            }
+            if let allowed = self.isOnlineArtworkAllowed, !allowed() {
+                return false
+            }
+            let cover: URL?
+            if let known = self.fallbackCovers[trackID] {
+                cover = known
+            } else {
+                guard let artworkFallback = self.artworkFallback else { return false }
+                cover = await artworkFallback(current)
+                guard !Task.isCancelled,
+                      self.artworkGeneration == generation,
+                      self.track?.id == trackID else {
+                    return false
+                }
+                if let allowed = self.isOnlineArtworkAllowed, !allowed() {
+                    return false
+                }
+            }
+            guard let cover else {
+                if self.artworkGeneration == generation,
+                   self.track?.id == trackID,
+                   self.isOnlineArtworkAllowed?() != false {
+                    if self.fallbackCovers.count > 200 { self.fallbackCovers.removeAll() }
+                    self.fallbackCovers[trackID] = .some(nil)
+                }
+                return false
+            }
+            if let allowed = self.isOnlineArtworkAllowed, !allowed() {
+                return false
+            }
+            guard let loaded = await self.artworkLoader.artwork(for: cover) else {
+                return false
+            }
+            guard !Task.isCancelled,
+                  self.artworkGeneration == generation,
+                  self.track?.id == trackID else {
+                return false
+            }
+            if let allowed = self.isOnlineArtworkAllowed, !allowed() {
+                return false
+            }
+            if self.fallbackCovers.count > 200 { self.fallbackCovers.removeAll() }
+            self.fallbackCovers[trackID] = .some(cover)
+            if !self.hasDecodedNativeArtwork {
+                self.artwork = loaded
+                self.musicArtworkMissing = false
+            }
+            return true
+        }
+        ref.task = task
+        artworkFallbackTask = task
+        return task
     }
 
     /// Music hands over the cover as data: written to a file in Caches and
     /// read from there. Only the playing song's file is kept.
+    ///
+    /// When the initial (`t = 0`) native read hands over nothing (common on
+    /// unadded Apple Music online `URL track` streams), the online catalogue
+    /// fallback starts right away instead of stalling for three seconds of
+    /// blank placeholder, while subsequent `1s` / `2s` checks still allow
+    /// native `Music.app` data to upgrade the cover if it arrives later.
     private func loadMusicArtwork(waits: [Int] = [0, 1, 2]) {
-        artworkTask?.cancel()
+        cancelArtworkLoading(removeExportedFile: true)
+        let generation = artworkGeneration
         artwork = nil
-        guard let trackID = track?.id else { return }
+        musicArtworkMissing = false
+        guard let currentTrack = track else {
+            return
+        }
+        let trackID = currentTrack.id
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lyris/MusicArtwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -576,44 +1010,132 @@ final class PlayerController {
         } else {
             baseName = rawName
         }
-        let file = folder.appendingPathComponent(baseName + ".img")
-        let previous = exportedArtworkPath
+        let file = folder.appendingPathComponent("\(baseName)-\(generation).img")
         let bridge = PlayerBridge(source: .appleMusic)
+        let initialWait = waits.first ?? 0
+        let retryWaits = Array(waits.dropFirst())
+
         artworkTask = Task {
-            // A song from Music's online pages often has no cover yet when
-            // it starts: asked again one and three seconds in.
-            var written = false
-            for wait in waits {
-                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-                guard !Task.isCancelled, track?.id == trackID else { return }
-                written = await bridge.exportArtwork(to: file.path)
-                guard !Task.isCancelled, track?.id == trackID else { return }
-                if written { break }
+            defer {
+                if self.artworkGeneration == generation {
+                    self.artworkTask = nil
+                }
             }
-            if let previous, previous != file.path {
-                try? FileManager.default.removeItem(atPath: previous)
+            if initialWait > 0 {
+                try? await Task.sleep(for: .seconds(initialWait))
             }
-            exportedArtworkPath = written ? file.path : nil
-            if written, let loaded = await artworkLoader.artwork(for: file) {
-                guard !Task.isCancelled, track?.id == trackID else { return }
-                artwork = loaded
+            guard !Task.isCancelled, self.artworkGeneration == generation, track?.id == trackID else { return }
+
+            let writtenAtStart = await bridge.exportArtwork(
+                to: file.path,
+                includeLibraryFallback: true,
+                expectedTrackID: trackID
+            )
+            if Task.isCancelled || self.artworkGeneration != generation || track?.id != trackID {
+                if writtenAtStart, self.exportedArtworkPath != file.path {
+                    try? FileManager.default.removeItem(atPath: file.path)
+                }
                 return
             }
-            // Still nothing: the cover from Apple's catalogue, if allowed.
-            guard !Task.isCancelled, let current = track, current.id == trackID else { return }
-            let cover: URL?
-            if let known = fallbackCovers[trackID] {
-                cover = known
+
+            if writtenAtStart {
+                exportedArtworkPath = file.path
+                if let loaded = await artworkLoader.artwork(for: file) {
+                    if Task.isCancelled || self.artworkGeneration != generation || track?.id != trackID {
+                        if self.exportedArtworkPath != file.path {
+                            try? FileManager.default.removeItem(atPath: file.path)
+                        }
+                        return
+                    }
+                    hasDecodedNativeArtwork = true
+                    musicArtworkMissing = false
+                    artwork = loaded
+                    return
+                }
+                if Task.isCancelled || self.artworkGeneration != generation || track?.id != trackID {
+                    if self.exportedArtworkPath != file.path {
+                        try? FileManager.default.removeItem(atPath: file.path)
+                    }
+                    return
+                }
+                // Exported bytes failed image decoding: drop the broken file
+                // and do not block online fallback from taking over.
+                try? FileManager.default.removeItem(atPath: file.path)
+                exportedArtworkPath = nil
+                hasDecodedNativeArtwork = false
             } else {
-                guard let artworkFallback else { return }
-                cover = await artworkFallback(current)
-                guard !Task.isCancelled, track?.id == trackID else { return }
-                if fallbackCovers.count > 200 { fallbackCovers.removeAll() }
-                fallbackCovers[trackID] = .some(cover)
+                exportedArtworkPath = nil
             }
-            guard let cover, let loaded = await artworkLoader.artwork(for: cover) else { return }
-            guard !Task.isCancelled, track?.id == trackID else { return }
-            artwork = loaded
+
+            // Start the online catalogue lookup right away after the initial
+            // Music.app miss, without waiting out the 1s + 2s retry delays.
+            let initialFallback = startOnlineArtworkFallback(for: currentTrack, generation: generation)
+
+            for (index, wait) in retryWaits.enumerated() {
+                if wait > 0 {
+                    try? await Task.sleep(for: .seconds(wait))
+                }
+                guard !Task.isCancelled, self.artworkGeneration == generation, track?.id == trackID else { return }
+                let written = await bridge.exportArtwork(
+                    to: file.path,
+                    includeLibraryFallback: false,
+                    expectedTrackID: trackID
+                )
+                if Task.isCancelled || self.artworkGeneration != generation || track?.id != trackID {
+                    if written, self.exportedArtworkPath != file.path {
+                        try? FileManager.default.removeItem(atPath: file.path)
+                    }
+                    return
+                }
+                if written {
+                    if let loaded = await artworkLoader.artwork(for: file) {
+                        if Task.isCancelled || self.artworkGeneration != generation || track?.id != trackID {
+                            if self.exportedArtworkPath != file.path {
+                                try? FileManager.default.removeItem(atPath: file.path)
+                            }
+                            return
+                        }
+                        artworkFallbackTask?.cancel()
+                        artworkFallbackTask = nil
+                        exportedArtworkPath = file.path
+                        hasDecodedNativeArtwork = true
+                        musicArtworkMissing = false
+                        artwork = loaded
+                        return
+                    }
+                    if Task.isCancelled || self.artworkGeneration != generation || track?.id != trackID {
+                        if self.exportedArtworkPath != file.path {
+                            try? FileManager.default.removeItem(atPath: file.path)
+                        }
+                        return
+                    }
+                    try? FileManager.default.removeItem(atPath: file.path)
+                }
+                guard !Task.isCancelled, self.artworkGeneration == generation, track?.id == trackID else { return }
+                if index == 0, artwork == nil {
+                    musicArtworkMissing = true
+                }
+            }
+
+            // Wait only for the initial fallback we started (or none if it was
+            // replaced by a newer ON→OFF→ON fallback that runs independently).
+            if self.artworkFallbackTask == initialFallback {
+                _ = await initialFallback.value
+            } else {
+                _ = await initialFallback.value
+                // If a replacement fallback is still in flight for the same
+                // generation, leave it running instead of cancelling it.
+                if self.artworkFallbackTask != nil {
+                    return
+                }
+            }
+            if !Task.isCancelled,
+               self.artworkGeneration == generation,
+               track?.id == trackID,
+               artwork == nil,
+               self.artworkFallbackTask == nil {
+                musicArtworkMissing = true
+            }
         }
     }
 }

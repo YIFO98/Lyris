@@ -37,6 +37,27 @@ public struct LyricsDocument: Equatable, Sendable, Codable {
     /// Where the lyrics came from, for display ("LRCLIB", "本地导入").
     public var source: String
 
+    // Only a direct import can grant permission to remove a file. This
+    // transient receipt is never part of provider caches or exported files.
+    struct ManualOrigin: Equatable, Sendable {
+        let file: URL
+        let key: String
+        let bytes: Data
+    }
+
+    var manualOrigin: ManualOrigin?
+    private enum CodingKeys: String, CodingKey { case kind, lines, source }
+
+    public var canRemoveManualLyrics: Bool {
+        source == Self.manualSource && manualOrigin != nil
+    }
+
+    func borrowedManualCopy() -> Self {
+        var copy = self
+        copy.manualOrigin = nil
+        return copy
+    }
+
     public init(kind: Kind, lines: [LyricLine], source: String) {
         self.kind = kind
         self.lines = lines

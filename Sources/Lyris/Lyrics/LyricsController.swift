@@ -68,6 +68,7 @@ final class LyricsController {
 
     @ObservationIgnored private let service: LyricsService
     @ObservationIgnored private let lrclib: LRCLIBProvider
+    @ObservationIgnored private let kugou: KugouLyricsProvider
     @ObservationIgnored let store: LyricsStore
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private let usage: UsageTracker
@@ -77,7 +78,13 @@ final class LyricsController {
     /// The lyrics as loaded, before translation.
     @ObservationIgnored private var original: LyricsDocument?
 
-    init(directory: URL, userAgent: String, preferences: Preferences, usage: UsageTracker) {
+    init(
+        directory: URL,
+        userAgent: String,
+        preferences: Preferences,
+        usage: UsageTracker,
+        aliasResolver: TrackAliasResolver? = nil
+    ) {
         self.preferences = preferences
         self.usage = usage
         let folder = preferences.translationFolder
@@ -87,18 +94,33 @@ final class LyricsController {
             groupByArtist: preferences.organizesArchiveByArtist
         )
         lrclib = LRCLIBProvider(userAgent: userAgent)
+        let aliasAllowed: @Sendable () async -> Bool = {
+            await MainActor.run { preferences.findsLyricsByOtherName }
+        }
+        let supplementalAllowed: @Sendable () async -> Bool = {
+            await MainActor.run {
+                PublicBuildPolicy.allowsSupplementalKugouLyrics && preferences.findsLyricsFromSupplementalSources
+            }
+        }
+        kugou = KugouLyricsProvider(userAgent: userAgent, isAllowed: supplementalAllowed)
+        let resolvedAliases = aliasResolver ?? ITunesAliasResolver(
+            userAgent: userAgent,
+            isAliasAllowed: aliasAllowed
+        )
         service = LyricsService(
             provider: lrclib,
             store: store,
-            aliases: SwitchedAliasResolver(resolver: ITunesAliasResolver(userAgent: userAgent)) {
-                await MainActor.run { preferences.findsLyricsByOtherName }
-            }
+            aliases: SwitchedAliasResolver(resolver: resolvedAliases, isOn: aliasAllowed),
+            supplemental: SwitchedLyricsProvider(provider: kugou, isOn: supplementalAllowed)
         )
     }
 
     /// Follows the playing track. Results for a previous track are dropped.
     func trackDidChange(_ newTrack: Track?) {
-        guard newTrack?.lyricsKey != track?.lyricsKey || newTrack?.id != track?.id else { return }
+        guard newTrack?.editionStorageKey != track?.editionStorageKey
+            || newTrack?.lyricsKey != track?.lyricsKey
+            || newTrack?.id != track?.id
+            || newTrack?.artist != track?.artist || newTrack?.title != track?.title else { return }
         track = newTrack
         load(refresh: false)
     }
@@ -107,11 +129,22 @@ final class LyricsController {
         load(refresh: true)
     }
 
-    /// Looks again for a song that had no lyrics, after a setting that
-    /// widens the search was turned on.
+    /// Looks again for a song that had no lyrics (or only unsynced plain text,
+    /// or an unmarked instrumental hit), after a setting that widens the search
+    /// was turned on.
     func retryIfNotFound() {
-        guard state == .notFound else { return }
-        retry()
+        switch state {
+        case .notFound:
+            retry()
+        case .loaded(let document) where document.kind == .unsynced:
+            retry()
+        case .loaded(let document) where document.kind == .instrumental:
+            if let track, !TextNormalizer.hasInstrumentalMarker(track.title) {
+                retry()
+            }
+        default:
+            break
+        }
     }
 
     private func load(refresh: Bool) {
@@ -127,9 +160,21 @@ final class LyricsController {
         }
         state = .loading
         let service = service
+        let isAppleMusic = PlayerSource(trackID: track.id) == .appleMusic
+        let isPreview = ProcessInfo.processInfo.environment["LYRIS_RENDER_PREVIEWS"] != nil
         task = Task {
             do {
-                let result = try await service.lyrics(for: track, refresh: refresh)
+                var embeddedLyrics: String?
+                if isAppleMusic, !isPreview {
+                    embeddedLyrics = await PlayerBridge(source: .appleMusic)
+                        .readCurrentTrackLyrics(expectedTrackID: track.id)
+                    guard !Task.isCancelled, self.track == track else { return }
+                }
+                let result = try await service.lyrics(
+                    for: track,
+                    embeddedLyrics: embeddedLyrics,
+                    refresh: refresh
+                )
                 guard !Task.isCancelled, self.track == track else { return }
                 switch result {
                 case .found(let document):
@@ -291,6 +336,8 @@ final class LyricsController {
         translationTask = Task {
             /// What is on screen so far, by engine name.
             var shown: String?
+            var shownNote: String?
+            let unsaved = tr("译文未存档，请检查存档文件夹", "Translation not saved. Check the archive folder.")
 
             if !refresh {
                 let preferred = [plan.api?.translator.cacheIdentity].compactMap { $0 }
@@ -329,8 +376,9 @@ final class LyricsController {
                     guard self.isCurrent(track, document) else { return }
                     state = .loaded(outcome.document)
                     shown = tr("系统翻译", "System translation")
+                    shownNote = outcome.archiveSaveFailed ? unsaved : nil
                     if !apiWillRun {
-                        translation = .translated(tr("系统翻译", "System translation"))
+                        translation = .translated(tr("系统翻译", "System translation"), note: shownNote)
                         return
                     }
                 } catch is CancellationError {
@@ -368,7 +416,7 @@ final class LyricsController {
                 if outcome.fromArchive {
                     translation = .archived(name)
                 } else {
-                    translation = .translated(name)
+                    translation = .translated(name, note: outcome.archiveSaveFailed ? unsaved : nil)
                     usage.recordTranslation(identity: outcome.identity, usage: outcome.usage)
                 }
             } catch is CancellationError {
@@ -377,7 +425,7 @@ final class LyricsController {
                 guard self.isCurrent(track, document) else { return }
                 let note = tr("\(api.name)没成功：\(Self.translationMessage(for: error))", "\(L10n.service(api.name)) failed: \(Self.translationMessage(for: error))")
                 if let shown {
-                    translation = .translated(shown, note: note)
+                    translation = .translated(shown, note: shownNote.map { $0 + " · " + note } ?? note)
                     return
                 }
                 // Nothing on screen yet: system translation stands in.
@@ -390,7 +438,7 @@ final class LyricsController {
                         .translateWithDetails(document, for: track, targetLanguage: target, refresh: refresh)
                     guard self.isCurrent(track, document) else { return }
                     state = .loaded(outcome.document)
-                    translation = .translated(tr("系统翻译", "System translation"), note: note)
+                    translation = .translated(tr("系统翻译", "System translation"), note: outcome.archiveSaveFailed ? unsaved + " · " + note : note)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -559,14 +607,20 @@ final class LyricsController {
                 state = .failed(tr("这个文件里没有可用的歌词", "This file has no usable lyrics"))
                 return
             }
-            let key = track.lyricsKey
+            let targetTrack = track
+            let key = targetTrack.editionStorageKey
             let store = store
             Task {
                 do {
-                    try await store.saveManualLyrics(text, for: key, title: track.title, artist: track.artist)
-                    if self.track?.lyricsKey == key { load(refresh: false) }
+                    guard self.track == targetTrack else { return }
+                    try await store.saveManualLyrics(text, for: key, title: targetTrack.title, artist: targetTrack.artist)
+                    if self.track == targetTrack {
+                        load(refresh: false)
+                    }
                 } catch {
-                    state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
+                    if self.track == targetTrack {
+                        state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
+                    }
                 }
             }
         } catch {
@@ -574,28 +628,89 @@ final class LyricsController {
         }
     }
 
-    /// What LRCLIB has for words typed by hand, the likeliest first.
-    func searchLRCLIB(_ text: String) async throws -> [LyricsSearchHit] {
-        let hits = try await lrclib.hits(matching: text)
-        guard let track else { return hits }
-        return LyricsSearchHit.ranked(hits, for: track)
+    /// Whether the user may opt into the supplemental catalogue in manual search.
+    var canUseSupplementalManualSearch: Bool {
+        PublicBuildPolicy.allowsSupplementalKugouLyrics && preferences.findsLyricsFromSupplementalSources
     }
 
-    /// Keeps a picked search result as this song's lyrics, the same way an
-    /// imported LRC file is kept: it wins over the automatic lookup until
-    /// "删除导入的歌词".
-    func useLyrics(_ hit: LyricsSearchHit) {
-        guard let track else { return }
-        let key = track.lyricsKey
+    /// Searches LRCLIB for words typed by hand, ranking closest hits for `targetTrack`.
+    /// Free-text input is sent ONLY to LRCLIB unless the user explicitly opts in
+    /// to an enabled, policy-allowed supplemental source (`includeSupplemental`).
+    func searchLRCLIB(
+        _ text: String,
+        for targetTrack: Track? = nil,
+        includeSupplemental: Bool = false
+    ) async throws -> [LyricsSearchHit] {
+        let rankingTrack = targetTrack ?? track
+        let useSupplemental = includeSupplemental
+            && PublicBuildPolicy.allowsSupplementalKugouLyrics
+            && preferences.findsLyricsFromSupplementalSources
+        let lrclib = lrclib
+        let kugou = kugou
+        guard useSupplemental else {
+            let hits = try await lrclib.hits(matching: text)
+            guard let rankingTrack else { return hits }
+            return LyricsSearchHit.ranked(hits, for: rankingTrack)
+        }
+        async let primaryTask: Result<[LyricsSearchHit], Error> = {
+            do { return .success(try await lrclib.hits(matching: text)) }
+            catch { return .failure(error) }
+        }()
+        async let supplementalTask: Result<[LyricsSearchHit], Error> = {
+            do { return .success(try await kugou.hits(matching: text)) }
+            catch { return .failure(error) }
+        }()
+        let primary = await primaryTask
+        let extra = await supplementalTask
+        try Task.checkCancellation()
+        let supplementalStillAllowed = PublicBuildPolicy.allowsSupplementalKugouLyrics
+            && preferences.findsLyricsFromSupplementalSources
+        let combined: [LyricsSearchHit]
+        switch (primary, extra) {
+        case (.success(let a), .success(let b)):
+            combined = supplementalStillAllowed ? (a + b) : a
+        case (.success(let a), .failure(let err)):
+            if a.isEmpty, supplementalStillAllowed, !(err is CancellationError) {
+                throw err
+            }
+            combined = a
+        case (.failure(let err), .success(let b)):
+            if !supplementalStillAllowed || b.isEmpty { throw err }
+            combined = b
+        case (.failure(let err), .failure):
+            throw err
+        }
+        guard let rankingTrack else { return combined }
+        return LyricsSearchHit.ranked(combined, for: rankingTrack)
+    }
+
+    /// Keeps a picked search result as the locked song's lyrics, refusing to
+    /// overwrite another song if playback changed while the sheet was open.
+    @discardableResult
+    func useLyrics(_ hit: LyricsSearchHit, for expectedTrack: Track? = nil) -> Bool {
+        guard let current = track else { return false }
+        if let expectedTrack {
+            guard current == expectedTrack else {
+                return false
+            }
+        }
+        let targetTrack = expectedTrack ?? current
+        let key = targetTrack.editionStorageKey
         let store = store
         Task {
             do {
-                try await store.saveManualLyrics(hit.lrc, for: key, title: track.title, artist: track.artist)
-                if self.track?.lyricsKey == key { load(refresh: false) }
+                guard self.track == targetTrack else { return }
+                try await store.saveManualLyrics(hit.lrc, for: key, title: targetTrack.title, artist: targetTrack.artist)
+                if self.track == targetTrack {
+                    load(refresh: false)
+                }
             } catch {
-                state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
+                if self.track == targetTrack {
+                    state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
+                }
             }
         }
+        return true
     }
 
     func exportLRC() {
@@ -609,18 +724,23 @@ final class LyricsController {
         try? LRCParser.serialize(document).write(to: url, atomically: true, encoding: .utf8)
     }
 
-    func removeImportedLyrics() {
-        guard let track else { return }
-        let key = track.lyricsKey
+    func removeImportedLyrics(for target: Track, displaying selected: LyricsDocument) {
+        guard track == target, selected.canRemoveManualLyrics else { return }
         let store = store
         Task {
-            await store.removeManualLyrics(for: key)
-            if self.track?.lyricsKey == key { load(refresh: false) }
+            guard self.track == target else { return }
+            let removed = await store.removeManualLyrics(for: target, displaying: selected)
+            guard self.track == target else { return }
+            if removed {
+                load(refresh: false)
+            } else {
+                state = .failed(tr("无法安全移除这份歌词，请重新载入后再试。", "Could not safely remove these lyrics. Reload and try again."))
+            }
         }
     }
 
     var isShowingImportedLyrics: Bool {
-        document?.source == LyricsDocument.manualSource
+        document?.canRemoveManualLyrics == true
     }
 
     // MARK: Helpers
@@ -676,8 +796,39 @@ private struct SwitchedAliasResolver: TrackAliasResolver {
         self.isOn = isOn
     }
 
+    func isEnabled() async -> Bool {
+        await isOn()
+    }
+
     func alias(for track: Track) async throws -> TrackAlias? {
         guard await isOn() else { return nil }
         return try await resolver.alias(for: track)
+    }
+
+    func aliases(for track: Track) async throws -> [TrackAlias] {
+        guard await isOn() else { return [] }
+        return try await resolver.aliases(for: track)
+    }
+}
+
+/// The supplemental lyric lookup, asked only while its setting is on.
+private struct SwitchedLyricsProvider: LyricsProvider {
+    let provider: LyricsProvider
+    let isOn: @Sendable () async -> Bool
+
+    init(provider: LyricsProvider, isOn: @escaping @Sendable () async -> Bool) {
+        self.provider = provider
+        self.isOn = isOn
+    }
+
+    func isEnabled() async -> Bool {
+        await isOn()
+    }
+
+    func lyrics(for track: Track) async throws -> LyricsLookupResult {
+        guard await isOn() else { return .notFound }
+        let result = try await provider.lyrics(for: track)
+        guard await isOn() else { return .notFound }
+        return result
     }
 }

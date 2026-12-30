@@ -6,7 +6,7 @@
 
 > **English**: Lyris is a native macOS menu bar app that shows time-synced lyrics for Spotify and Apple Music, with automatic translation, an Island for notched displays, a card, desktop lyrics and an immersive full-screen view. The interface is available in English and Simplified Chinese (Settings › General › Language). Requires an Apple Silicon Mac with macOS 14 or later.
 
-**[下载 2.2.2](https://github.com/YIFO98/Lyris/releases/tag/v2.2.2)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
+**[下载 2.3.0](https://github.com/YIFO98/Lyris/releases/tag/v2.3.0)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
 
 <p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
 
@@ -16,7 +16,7 @@
 
 自动跟着正在放歌的那个 App，两个都在放时不来回跳，也可以固定一个。歌词、同步、翻译、播放暂停切歌、音量、随机和循环都不用登录。
 
-登录 Spotify 是可选的，登录后多出：一键收藏到「喜欢的歌曲」、加到自己的歌单；Premium 账号还能换播放设备、单曲循环，在「接下来播放」里点一首直接切过去（后台切歌，不会把 Spotify 弹到前面）。登录用你自己创建的 Client ID，按 Spotify 2026 年 2 月起的规定，创建它的账号需要 Premium。Apple Music 的「接下来播放」来自当前歌单，不用登录。
+登录 Spotify 是可选的，登录后多出：一键收藏到「喜欢的歌曲」、加到自己的歌单；Premium 账号还能换播放设备、单曲循环，在「接下来播放」里点一首直接切过去（后台切歌，不会把 Spotify 弹到前面）。登录用你自己创建的 Client ID，按 Spotify 2026 年 2 月起的规定，创建它的账号需要 Premium。Apple Music 的红心喜爱、单曲循环、「接下来播放」、直接点播「喜爱歌曲」与自建歌单、把当前歌曲加入歌单都走本机自动化，不用登录。
 
 <p align="center"><img src="docs/images/card-queue.webp" alt="小卡片：悬停出现控制条，展开接下来播放" width="420"></p>
 
@@ -68,7 +68,7 @@
 ## 其他功能
 
 - **歌词窗口**：封面颜色做的渐变背景，整页歌词跟着播放滚动，点任意一句跳过去；可以导入、导出 LRC，手动校准时间。
-- **手动搜索歌词**：没找到歌词时，自己输入歌名和歌手搜 LRCLIB，从候选里挑一个绑定到这首歌。入口在「没有找到歌词」的提示和悬浮歌词的右键菜单里。
+- **手动搜索歌词**：没找到歌词时，自己输入歌名和歌手搜 LRCLIB，点「搜索」后才会发给 LRCLIB 公开词库，结果锁定绑定到当前播放的这首歌。入口在「没有找到歌词」的提示和悬浮歌词的右键菜单里。
 - **卡片缩放和队列回看**：小卡片拖边或拖角自由缩放，够大时显示大封面；队列往上滚能回看之前播过的歌，登录 Spotify 后收藏过的歌带红心标记。
 - **唱到哪亮到哪**：LRC 没有逐字时间，按这句大概要唱多久推进，句后长间奏不会拖慢。
 - **快捷键和自动隐藏**：全局快捷键（默认 ⌃⌥⌘ 加 L / S / ← / → / F）显示隐藏、收藏、校准、沉浸全屏；指定的应用（默认 OBS）运行时自动隐藏屏幕上的歌词；`lyris://hide` 等链接可以交给「快捷指令」按专注模式自动隐藏。
@@ -88,9 +88,10 @@ scripts/build-app.sh --install
 
 - 播放信息：通过 macOS 自动化（Apple 事件）读取本机 Spotify 或「音乐」App，不需要登录，也不调用网页 API。只问已经开着的那个 App，不会替你打开它；你退出播放器后，Lyris 也不会把它再拉起来。
 - Spotify 网页 API：登录后才用。收藏和歌单用 `/me/library`、`/me/playlists`；单曲循环、换设备、接下来播放、放歌单用 `/me/player` 那一组（要 Premium，2026 年 2 月的开发模式调整没有动这些接口）。
-- 歌词：先用你导入的 LRC，再查本地缓存，最后查 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
-- 换名再找：日文、韩文、中文歌名在 LRCLIB 找不到时，Lyris 会向 Apple 公开的 [iTunes Search API](https://performance-partners.apple.com/search-api) 问这首歌在美区的名字（比如「ヴァンパイア」是 Vampire），再查一次 LRCLIB。发给 Apple 的只有歌名和歌手，不用登录、不带账号信息；要同歌手且时长相差 2 秒以内才采用；每分钟最多 12 次请求。可以在「设置 › 歌词 › 找歌词」关掉。
-- 找封面（默认关）：「音乐」App 有时不给 Apple Music 在线歌曲的封面。Lyris 会在 1 秒和 3 秒后各再要一次。在「设置 › 通用」打开「到 Apple 的曲库里找」之后，还是没有时才向同一个 iTunes Search API 按歌名和歌手找（同一首歌或同一张专辑才用），和上一条共用每分钟 12 次的限额。不打开就不会为封面联网。
+- 歌词：先用你导入的 LRC 和「音乐」App 曲目内嵌的时间轴歌词，再查本地缓存，接着查开源词库 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
+- 换名再找：当 LRCLIB 没找到带时间轴的歌词时（包括日文、韩文、中文歌曲以及纯英文标题的曲目，因为纯英文标题也可能是美区上架的亚洲曲库发行），Lyris 会经无 Cookie 的隔离会话向 Apple 公开的 [iTunes Search API](https://performance-partners.apple.com/search-api) 查美区及台港/日韩区的歌名、歌手名和曲目/专辑目录 ID（比如「ヴァンパイア」是 Vampire、「Rhythm of the Rain」是「聽見下雨的聲音」、「孙燕姿」是 Yanzi Sun），拿到对应别名后再查一次 LRCLIB。发给 Apple 的只有歌名、歌手或目录 ID，不用登录、不带账号和 Cookie；要同歌手且时长与版本相符才采用；每分钟最多 15 次请求。可以在「设置 › 歌词 › 找歌词」随时关掉（关掉后不向 Apple 发任何别名查询）。
+- 第三方补充词库（公开版默认停用）：未核清公开授权的第三方歌词源（如酷狗公开接口）在公开构建中保持停用，且设置开关默认关闭，不会在未授权时对外发送歌词查询或手动搜索词。
+- 找封面（公开版仅读本机）：「音乐」App 有时不给 Apple Music 在线歌曲的封面。Lyris 优先读取本机「音乐」App 原生封面（包括资料库和本地歌单里的同曲），并在 1 秒和 3 秒后复查；未核清展示授权的 Apple 在线封面补图在公开构建中保持停用，不向外部发封面请求。
 - 检查更新：Lyris 每天最多自动检查一次有没有新版本，在「设置 › 关于」可以关，也可以手动点「检查更新」。请求发给 GitHub Releases（`github.com`，那里还没有更新清单时再问一次 `api.github.com`）。官方发布的包如果带了更新公钥，会先问项目自己的下载源，GitHub 连不上时再试 `ghfast.top` 和 `gh-proxy.com` 这两个第三方加速站。请求里只有 Lyris 的版本号，没有账号和听歌信息；和打开任何网站一样，对方能看到你的 IP。点「立即更新」才会下载安装包，大小和 SHA-256 对得上才装（带公钥的包还要过 Ed25519 签名）；旧版本移到废纸篓，不删除。
 - 共享译文库（默认不联网）：在「设置 › 翻译」点「同步最新共享译文库」时，Lyris 下载一个整包的静态文件 `translations-pack-v2.json`，在本机按歌词指纹匹配，不按单首歌查询，同步时也不上传任何东西；打开「每周自动同步」后每 7 天下载一次。下载顺序是项目自己的下载源（官方发布的包才有）、`raw.githubusercontent.com` 上的 [Lyris-Translations](https://github.com/YIFO98/Lyris-Translations) 仓库、`ghfast.top` 和 `gh-proxy.com` 两个第三方加速站。词包里没有歌词原文：每句原文只留一段哈希，Lyris 拿你正在看的歌词算出同样的哈希来对上译文。词包没有签名校验，里面的内容只当译文显示，不会盖掉你自己翻的。「导出我的脱敏译文贡献包」只在本机写一个文件，里面有歌名、歌手、每句原文的哈希和译文，不含原文、翻译时间、播放器和接口地址；交不交给词库由你决定。「一键投稿新译文…」只在你点了确认后才上传：Lyris 先下载当前词包，算出词库还没收录的歌，在弹窗里列给你看；确认后把这些歌的歌名、歌手、每句原文的哈希和译文发到 `lyris.duyifo.com/api/contribute`，网关校验后写进 Lyris-Translations 仓库的一个待审 PR，审过才进词库。网关会看到你的 IP，只用来做每小时 3 次的限流，不写进仓库。
 - 翻译：只翻歌词里不重复的句子，整首一次发出，结果按原句挂回时间轴，所以不会和原文错开。中文歌（简体、繁体、中英混唱）和自带双语的歌词不翻。API Key 存在钥匙串里。
@@ -98,7 +99,7 @@ scripts/build-app.sh --install
 - 解释一句：先读本地存档，没有才问模型，结果存在翻译存档旁的 `Explanations/`；暂停 API 时只读存档。用量统计里单独记次数。
 - 快捷键用系统公开的 `RegisterEventHotKey`，不需要辅助功能权限，也看不到其他按键。macOS 没有公开接口判断「是否正在录屏」，所以自动隐藏按指定应用是否在运行来判断。
 - 链接：`lyris://hide`、`lyris://show`、`lyris://toggle`、`lyris://immersive`、`lyris://like`。终端里 `open lyris://toggle` 也行。
-- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译存档，按歌手分文件夹（可以在设置里改到 iCloud 云盘），`usage.json` 是用量统计。文件名是「歌名 - 歌手 [语言·引擎·短哈希].json」，在访达里能直接认出是哪首；旧版的纯哈希文件照样读，读到时自动改成新名字。
+- 数据位置：`~/Library/Application Support/Lyris/`。`Lyrics/Manual/` 是导入的歌词，`Lyrics/ManualBackups/` 保留被新稿覆盖前的手工稿，更早的备份放在 `Earlier/`（备份失败时中止覆盖）。「移除本曲导入稿」把当前文件移到 `Lyrics/ManualBackups/Removed/`，可重新导入恢复。借用的别名稿和相邻时长稿仅供显示。`Lyrics/Cache/` 是下载缓存，`Lyrics/Translations/` 是翻译存档，按歌手分文件夹（可以在设置里改到 iCloud 云盘），`History/` 是纯离线听歌历史，`usage.json` 是用量统计。文件名是「歌名 - 歌手 [语言·引擎·短哈希].json」，在访达里能直接认出是哪首；旧版的纯哈希文件照样读，读到时自动改成新名字。
 
 ## 代码结构
 
