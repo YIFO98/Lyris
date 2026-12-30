@@ -50,15 +50,18 @@ final class AppModel {
     /// Bumped when the volume changes from the scroll wheel or a shortcut,
     /// so the surfaces flash the level.
     private(set) var volumeFeedback = 0
+    /// Dismissed for the current sitting when the user keeps online cover lookup off.
+    private(set) var dismissedOnlineArtworkHint = false
 
     @ObservationIgnored private var overlay: OverlayController?
     @ObservationIgnored private var lyricsWindow: LyricsWindowController?
     @ObservationIgnored private var immersiveWindow: ImmersiveWindowController?
     @ObservationIgnored private var settingsWindow: SettingsWindowController?
     @ObservationIgnored private var started = false
-    /// The two lookup switches as last seen, to tell "just turned on".
+    /// The lookup switches as last seen, to tell "just turned on".
     @ObservationIgnored private var foundCoversOnline = false
     @ObservationIgnored private var foundLyricsByOtherName = false
+    @ObservationIgnored private var foundLyricsFromSupplementalSources = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
@@ -75,11 +78,26 @@ final class AppModel {
         let usage = UsageTracker(directory: Self.dataDirectory, preferences: preferences)
         self.usage = usage
         let userAgent = "Lyris/\(Self.version) (https://github.com/YIFO98/Lyris)"
+        let aliasAllowed: @Sendable () async -> Bool = {
+            await MainActor.run { preferences.findsLyricsByOtherName }
+        }
+        let artworkAllowedSync: @MainActor @Sendable () -> Bool = {
+            PublicBuildPolicy.allowsAppleCatalogueArtwork && preferences.findsMusicArtworkOnline
+        }
+        let artworkAllowed: @Sendable () async -> Bool = {
+            await MainActor.run(body: artworkAllowedSync)
+        }
+        let iTunes = ITunesAliasResolver(
+            userAgent: userAgent,
+            isAliasAllowed: aliasAllowed,
+            isArtworkAllowed: artworkAllowed
+        )
         let lyricsController = LyricsController(
             directory: Self.dataDirectory.appendingPathComponent("Lyrics", isDirectory: true),
             userAgent: userAgent,
             preferences: preferences,
-            usage: usage
+            usage: usage,
+            aliasResolver: iTunes
         )
         lyrics = lyricsController
         history = ListeningHistoryController(
@@ -90,10 +108,10 @@ final class AppModel {
             lyricsController?.translationSettingsChanged()
         }
         spotify = SpotifyAccount(preferences: preferences)
-        let covers = ITunesAliasResolver(userAgent: userAgent)
+        player.isOnlineArtworkAllowed = artworkAllowedSync
         player.artworkFallback = { track in
-            guard await MainActor.run(body: { preferences.findsMusicArtworkOnline }) else { return nil }
-            return try? await covers.artworkURL(for: track)
+            guard await artworkAllowed() else { return nil }
+            return try? await iTunes.artworkURL(for: track)
         }
     }
 
@@ -159,14 +177,20 @@ final class AppModel {
             self.updateMenuBarLyricMonitor()
         }
         // A lookup switched on applies to the playing song at once, not
-        // from the next one: otherwise the switch looks broken.
-        foundCoversOnline = preferences.findsMusicArtworkOnline
+        // from the next one: otherwise the switch looks broken. Turning a
+        // switch off immediately cancels any in-flight work for that service.
+        foundCoversOnline = PublicBuildPolicy.allowsAppleCatalogueArtwork && preferences.findsMusicArtworkOnline
         trackChanges { [weak self] in
             guard let self else { return }
-            let on = self.preferences.findsMusicArtworkOnline
+            let on = PublicBuildPolicy.allowsAppleCatalogueArtwork && self.preferences.findsMusicArtworkOnline
             let turnedOn = on && !self.foundCoversOnline
+            let turnedOff = !on && self.foundCoversOnline
             self.foundCoversOnline = on
-            if turnedOn { self.player.artworkFallbackTurnedOn() }
+            if turnedOn {
+                self.player.artworkFallbackTurnedOn()
+            } else if turnedOff {
+                self.player.artworkFallbackTurnedOff()
+            }
         }
         foundLyricsByOtherName = preferences.findsLyricsByOtherName
         trackChanges { [weak self] in
@@ -174,6 +198,16 @@ final class AppModel {
             let on = self.preferences.findsLyricsByOtherName
             let turnedOn = on && !self.foundLyricsByOtherName
             self.foundLyricsByOtherName = on
+            if turnedOn { self.lyrics.retryIfNotFound() }
+        }
+        foundLyricsFromSupplementalSources = PublicBuildPolicy.allowsSupplementalKugouLyrics
+            && preferences.findsLyricsFromSupplementalSources
+        trackChanges { [weak self] in
+            guard let self else { return }
+            let on = PublicBuildPolicy.allowsSupplementalKugouLyrics
+                && self.preferences.findsLyricsFromSupplementalSources
+            let turnedOn = on && !self.foundLyricsFromSupplementalSources
+            self.foundLyricsFromSupplementalSources = on
             if turnedOn { self.lyrics.retryIfNotFound() }
         }
         updater.scheduleLaunchCheckIfNeeded()
@@ -415,11 +449,17 @@ final class AppModel {
     }
 
     /// The songs before the playing one, listed above the queue so it can
-    /// be scrolled back: what played in this sitting (Spotify, which only
-    /// tells what comes next) or the playlist's earlier songs (Music).
+    /// be scrolled back: what played in this sitting (Spotify, or Apple Music
+    /// online pages without a readable playlist) or the playlist's earlier
+    /// songs (Music).
     var upEarlier: [UpNextItem] {
         if previewUpNext != nil { return previewUpEarlier }
-        if player.source == .appleMusic { return player.upEarlier }
+        if player.source == .appleMusic {
+            if player.upNextUnavailable {
+                return playedEarlier
+            }
+            return player.upEarlier
+        }
         let liked = spotify.likedByURI
         return playedEarlier.map { played in
             var item = played
@@ -432,7 +472,7 @@ final class AppModel {
     var previewUpNext: [UpNextItem]?
     var previewUpEarlier: [UpNextItem] = []
 
-    /// Spotify: what Lyris saw play before the current song, oldest first.
+    /// What Lyris saw play before the current song in this sitting, oldest first.
     private(set) var playedEarlier: [UpNextItem] = []
     @ObservationIgnored private var playHistory = PlayHistory()
     @ObservationIgnored private var lastPlayed: (track: Track?, source: PlayerSource)?
@@ -443,23 +483,29 @@ final class AppModel {
         if let lastPlayed, lastPlayed.source == source, lastPlayed.track?.id == track?.id { return }
         if let lastPlayed, lastPlayed.source != source {
             playHistory.removeAll()
-        } else if source == .spotify, let previous = lastPlayed?.track, track != nil {
-            // Nothing playing (Spotify closed, stopped) is not a song change.
+        } else if let previous = lastPlayed?.track, track != nil {
+            // Nothing playing (player closed, stopped) is not a song change.
             playHistory.record(previous)
         }
         if let track { playHistory.forget(trackID: track.id) }
         if track != nil || lastPlayed?.source != source {
             lastPlayed = (track, source)
         }
-        let earlier = source == .spotify ? playHistory.items : []
+        let earlier = playHistory.items
         playedEarlier = earlier
-        spotify.earlierURIs = earlier.compactMap(\.uri)
+        spotify.earlierURIs = source == .spotify ? earlier.compactMap(\.uri) : []
     }
 
     /// Why the list is empty, or a caveat about its order.
     var upNextNote: String? {
         if previewUpNext != nil { return nil }
         if player.source == .appleMusic {
+            if player.upNextTimedOut {
+                return tr(
+                    "「音乐」App 暂时响应超时，请稍后刷新队列再试",
+                    "Music did not respond in time. Try refreshing the queue in a moment"
+                )
+            }
             if player.upNextUnavailable {
                 return tr(
                     "Apple Music 在线页面不开放待播队列，播放资料库里的歌单时才会显示",
@@ -485,8 +531,19 @@ final class AppModel {
     }
 
     func playUpNext(_ item: UpNextItem) {
-        if player.source == .appleMusic, let index = item.playlistIndex {
-            player.playPlaylistTrack(at: index)
+        if player.source == .appleMusic {
+            if item.playlistIndex != nil {
+                player.playPlaylistTrack(item)
+                return
+            }
+            Task { @MainActor [weak self] in
+                let ok = (try? await PlayerBridge(source: .appleMusic).playMusicLibraryTrack(
+                    title: item.title,
+                    artist: item.artist,
+                    duration: item.duration ?? 0
+                )) ?? false
+                if ok { self?.player.refresh() }
+            }
             return
         }
         if player.source == .spotify, let uri = item.uri {
@@ -752,6 +809,31 @@ final class AppModel {
     /// Cover tint, brightened to read on dark backgrounds.
     var artworkColor: Color? {
         player.artwork.map { Color(nsColor: $0.tint).lifted() }
+    }
+
+    /// True when Apple Music is playing an online track that handed over no
+    /// cover while online cover lookup is still off, so a quiet one-click
+    /// action can enable it in place without opening Settings.
+    var showsOnlineArtworkHint: Bool {
+        PublicBuildPolicy.allowsAppleCatalogueArtwork
+            && !preferences.findsMusicArtworkOnline
+            && !dismissedOnlineArtworkHint
+            && player.source == .appleMusic
+            && player.track != nil
+            && player.artwork == nil
+            && player.musicArtworkMissing
+    }
+
+    func enableOnlineArtworkLookup() {
+        guard PublicBuildPolicy.allowsAppleCatalogueArtwork else { return }
+        preferences.findsMusicArtworkOnline = true
+        if !started {
+            player.artworkFallbackTurnedOn()
+        }
+    }
+
+    func dismissOnlineArtworkHint() {
+        dismissedOnlineArtworkHint = true
     }
 
     /// Seeks so that `line` starts now.

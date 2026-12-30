@@ -376,10 +376,13 @@ struct IslandView: View {
                     Text(model.player.track?.title ?? "")
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text(model.player.track?.artist ?? "")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(model.player.track?.artist ?? "")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        OnlineArtworkHint(model: model, compact: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 FullTransport(model: model, size: 14, spacing: 14)

@@ -646,6 +646,10 @@ private struct NowPlayingSection: View {
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
+                    if model.showsOnlineArtworkHint {
+                        OnlineArtworkHint(model: model, compact: true)
+                            .padding(.top, 3)
+                    }
                 }
             }
             MenuLyricPreview(model: model)

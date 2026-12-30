@@ -268,6 +268,10 @@ public struct TranslationOutcome: Equatable, Sendable {
     /// Tokens a new API translation used.
     public var usage: TokenUsage?
 
+    /// Saving the translation failed. The result and any billed usage are
+    /// still valid and must not be discarded or automatically retried.
+    public var archiveSaveFailed: Bool = false
+
     public init(document: LyricsDocument, identity: String, fromArchive: Bool, usage: TokenUsage? = nil) {
         self.document = document
         self.identity = identity
@@ -329,7 +333,7 @@ public struct TranslationService: Sendable {
             throw TranslationError.countMismatch(expected: lines.count, received: translated.lines.count)
         }
         let map = Dictionary(zip(lines, translated.lines), uniquingKeysWith: { first, _ in first })
-        await store.storeTranslations(
+        let saved = await store.storeTranslations(
             map,
             lyricsKey: track.lyricsKey,
             identity: identity,
@@ -339,12 +343,14 @@ public struct TranslationService: Sendable {
             artist: track.artist,
             source: PlayerSource(trackID: track.id)?.rawValue
         )
-        return TranslationOutcome(
+        var outcome = TranslationOutcome(
             document: TranslationPlanner.apply(map, to: document),
             identity: identity,
             fromArchive: false,
             usage: translated.usage
         )
+        outcome.archiveSaveFailed = !saved
+        return outcome
     }
 }
 

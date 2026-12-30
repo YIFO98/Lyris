@@ -156,7 +156,10 @@ final class ReadableFileNameTests: XCTestCase {
         XCTAssertEqual(names(in: manualFolder).count, 2)
         let replaced = await fresh.manualDocument(for: "other|artist|100")
         XCTAssertEqual(replaced?.lines.first?.text, "New")
-        await fresh.removeManualLyrics(for: "other|artist|100")
+        let other = Track(id: "fixture", title: "Other", artist: "Artist", album: "", duration: 100)
+        let direct = await fresh.manualDocument(for: other)
+        let removed = await fresh.removeManualLyrics(for: other, displaying: try XCTUnwrap(direct))
+        XCTAssertTrue(removed)
         XCTAssertEqual(names(in: manualFolder).count, 1)
 
         await store.storeProviderResult(.notFound, for: "song|artist|200", title: "Song", artist: "Artist")

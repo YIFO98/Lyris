@@ -51,7 +51,18 @@ struct ConfigurationBackup: Codable {
         var showsTranslation: Bool
         var sweepLyrics: Bool
         var lyricOffset: Double
+        /// Legacy fields read only from older backups when `onlineLookupAndHistory`
+        /// is explicitly ticked on import; never written into new layout backups
+        /// and never applied under `displayAndControls`.
         var findsLyricsByOtherName: Bool?
+        var findsLyricsFromSupplementalSources: Bool?
+        var findsMusicArtworkOnline: Bool?
+        var recordsListeningHistory: Bool?
+    }
+
+    struct OnlineLookupAndHistorySection: Codable {
+        var findsLyricsByOtherName: Bool?
+        var findsLyricsFromSupplementalSources: Bool?
         var findsMusicArtworkOnline: Bool?
         var recordsListeningHistory: Bool?
     }
@@ -81,6 +92,9 @@ struct ConfigurationBackup: Codable {
         var appearance = true
         var displayAndControls = true
         var translation = true
+        /// Off by default on both export and import so restoring layout/skins
+        /// never silently enables third-party lookups or local history recording.
+        var onlineLookupAndHistory = false
         /// Off by default so secrets are never exported by accident.
         var credentials = false
         /// Custom translation endpoints in the backup. The import sheet turns
@@ -89,11 +103,11 @@ struct ConfigurationBackup: Codable {
         var endpoints = true
 
         var isEmpty: Bool {
-            !appearance && !displayAndControls && !translation && !credentials
+            !appearance && !displayAndControls && !translation && !onlineLookupAndHistory && !credentials
         }
     }
 
-    static let currentFormatVersion = 1
+    static let currentFormatVersion = 2
 
     private static let credentialAccounts: [KeychainStore.Account] = [
         .claude, .deepSeek, .qwen, .gemini, .openAI, .custom,
@@ -105,7 +119,25 @@ struct ConfigurationBackup: Codable {
     var appearance: AppearanceSection?
     var displayAndControls: DisplayAndControlsSection?
     var translation: TranslationSection?
+    var onlineLookupAndHistory: OnlineLookupAndHistorySection?
     var credentials: CredentialsSection?
+
+    var effectiveOnlineLookupAndHistory: OnlineLookupAndHistorySection? {
+        if let onlineLookupAndHistory { return onlineLookupAndHistory }
+        guard let legacy = displayAndControls,
+              legacy.findsLyricsByOtherName != nil
+                || legacy.findsLyricsFromSupplementalSources != nil
+                || legacy.findsMusicArtworkOnline != nil
+                || legacy.recordsListeningHistory != nil else {
+            return nil
+        }
+        return OnlineLookupAndHistorySection(
+            findsLyricsByOtherName: legacy.findsLyricsByOtherName,
+            findsLyricsFromSupplementalSources: legacy.findsLyricsFromSupplementalSources,
+            findsMusicArtworkOnline: legacy.findsMusicArtworkOnline,
+            recordsListeningHistory: legacy.recordsListeningHistory
+        )
+    }
 
     @MainActor
     static func capture(from model: AppModel, selection: Selection) -> ConfigurationBackup {
@@ -161,9 +193,19 @@ struct ConfigurationBackup: Codable {
                 playerSource: prefs.playerSource.rawValue,
                 showsTranslation: prefs.showsTranslation,
                 sweepLyrics: prefs.sweepLyrics,
-                lyricOffset: prefs.lyricOffset,
+                lyricOffset: prefs.lyricOffset
+            )
+        }
+
+        if selection.onlineLookupAndHistory {
+            backup.onlineLookupAndHistory = OnlineLookupAndHistorySection(
                 findsLyricsByOtherName: prefs.findsLyricsByOtherName,
-                findsMusicArtworkOnline: prefs.findsMusicArtworkOnline,
+                findsLyricsFromSupplementalSources: PublicBuildPolicy.allowsSupplementalKugouLyrics
+                    ? prefs.findsLyricsFromSupplementalSources
+                    : false,
+                findsMusicArtworkOnline: PublicBuildPolicy.allowsAppleCatalogueArtwork
+                    ? prefs.findsMusicArtworkOnline
+                    : false,
                 recordsListeningHistory: prefs.recordsListeningHistory
             )
         }
@@ -276,17 +318,28 @@ struct ConfigurationBackup: Codable {
             prefs.showsTranslation = section.showsTranslation
             prefs.sweepLyrics = section.sweepLyrics
             prefs.lyricOffset = min(max(section.lyricOffset, -5), 5)
+            model.relayoutOverlays()
+            applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))
+        }
+
+        if selection.onlineLookupAndHistory, let section = effectiveOnlineLookupAndHistory {
             if let value = section.findsLyricsByOtherName {
                 prefs.findsLyricsByOtherName = value
             }
+            if let value = section.findsLyricsFromSupplementalSources {
+                prefs.findsLyricsFromSupplementalSources = PublicBuildPolicy.allowsSupplementalKugouLyrics ? value : false
+            } else if !PublicBuildPolicy.allowsSupplementalKugouLyrics {
+                prefs.findsLyricsFromSupplementalSources = false
+            }
             if let value = section.findsMusicArtworkOnline {
-                prefs.findsMusicArtworkOnline = value
+                prefs.findsMusicArtworkOnline = PublicBuildPolicy.allowsAppleCatalogueArtwork ? value : false
+            } else if !PublicBuildPolicy.allowsAppleCatalogueArtwork {
+                prefs.findsMusicArtworkOnline = false
             }
             if let value = section.recordsListeningHistory {
                 prefs.recordsListeningHistory = value
             }
-            model.relayoutOverlays()
-            applied.append(tr("屏幕布局与快捷键", "Display layout and shortcuts"))
+            applied.append(tr("联网查询与听歌历史开关", "Online lookup and listening history switches"))
         }
 
         if selection.translation, let section = translation {
@@ -387,6 +440,7 @@ struct ConfigurationExportSheet: View {
                 Toggle(tr("外观与皮肤（桌面歌词、小卡片、灵动岛、弹窗与设置透明度、字体）", "Appearance and skins (Desktop lyrics, Card, Island, popup and settings opacity, fonts)"), isOn: $selection.appearance)
                 Toggle(tr("屏幕布局与快捷键（各屏样式、位置吸附、菜单栏歌词、快捷键）", "Display layout and shortcuts (style per display, positions and snapping, menu bar lyrics, shortcuts)"), isOn: $selection.displayAndControls)
                 Toggle(tr("翻译偏好与单价（目标语言、翻译风格、按歌手归档、自定义单价）", "Translation preferences and prices (target language, style, artist folders, custom prices)"), isOn: $selection.translation)
+                Toggle(tr("联网查询与听歌历史开关（跨区别名、听歌历史记录；默认不勾选）", "Online lookup and listening history switches (off by default)"), isOn: $selection.onlineLookupAndHistory)
                 Divider()
                 Toggle(tr("包含 API Key 与 Spotify Client ID（默认不勾选）", "Include API keys and Spotify Client ID (off by default)"), isOn: $selection.credentials)
             }
@@ -461,6 +515,7 @@ struct ConfigurationImportSheet: View, Identifiable {
             appearance: backup.appearance != nil,
             displayAndControls: backup.displayAndControls != nil,
             translation: backup.translation != nil,
+            onlineLookupAndHistory: false,
             credentials: backup.credentials != nil,
             endpoints: changed.isEmpty
         ))
@@ -483,6 +538,8 @@ struct ConfigurationImportSheet: View, Identifiable {
                     .disabled(backup.displayAndControls == nil)
                 Toggle(tr("翻译偏好与单价", "Translation preferences and prices"), isOn: $selection.translation)
                     .disabled(backup.translation == nil)
+                Toggle(tr("联网查询与听歌历史开关\(backup.effectiveOnlineLookupAndHistory == nil ? "（此备份未包含）" : "（默认保留本机设置）")", "Online lookup and listening history switches\(backup.effectiveOnlineLookupAndHistory == nil ? " (not in this backup)" : " (off by default)")"), isOn: $selection.onlineLookupAndHistory)
+                    .disabled(backup.effectiveOnlineLookupAndHistory == nil)
                 if !changedEndpoints.isEmpty, selection.translation {
                     Toggle(tr("同时改用备份里的翻译接口地址", "Also switch to the translation API addresses in the backup"), isOn: $selection.endpoints)
                         .padding(.leading, 18)

@@ -387,6 +387,13 @@ final class Preferences {
         didSet { defaults.set(findsLyricsByOtherName, forKey: Keys.findsLyricsByOtherName) }
     }
 
+    /// When LRCLIB (and any alias) still has no time-synced lyrics, query the
+    /// supplemental Chinese LRC catalogue (Kugou) over HTTPS using only title,
+    /// artist and duration. Can be switched off at any time.
+    var findsLyricsFromSupplementalSources: Bool {
+        didSet { defaults.set(findsLyricsFromSupplementalSources, forKey: Keys.findsLyricsFromSupplementalSources) }
+    }
+
     /// When the Music app hands over no cover for a song (songs from its
     /// online pages often have none), ask the iTunes Search API for it.
     /// Sends the title and artist to Apple, so it is off until the user
@@ -732,6 +739,7 @@ final class Preferences {
             .flatMap(MenuBarLyricsContent.init(rawValue:)) ?? .bilingualScroll
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
         findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
+        findsLyricsFromSupplementalSources = defaults.object(forKey: Keys.findsLyricsFromSupplementalSources) as? Bool ?? false
         findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? false
         recordsListeningHistory = defaults.object(forKey: Keys.recordsListeningHistory) as? Bool ?? true
         prismLensMotion = defaults.object(forKey: Keys.prismLensMotion) as? Bool ?? true
@@ -820,6 +828,7 @@ final class Preferences {
         static let menuBarLyricsContent = "v2.menubar.lyricsContent"
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
         static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
+        static let findsLyricsFromSupplementalSources = "v2.lyrics.supplementalLookup"
         static let findsMusicArtworkOnline = "v2.music.artworkLookup"
         static let recordsListeningHistory = "v2.history.enabled"
         static let prismLensMotion = "v2.prismLensMotion"
@@ -828,6 +837,20 @@ final class Preferences {
         static let legacyClickThrough = "v2.floatingClickThrough"
         static let legacyFloatingWidth = "v2.floatingWidth"
     }
+}
+
+/// Conservative public-release gates for third-party online services whose
+/// redistribution / display licensing has not yet been cleared for public
+/// builds. Local macOS native capabilities (`Music.app` covers, library
+/// fallback, embedded lyrics, playlists) remain fully enabled.
+enum PublicBuildPolicy {
+    /// Kugou's public LRC endpoints are kept disabled in public builds until
+    /// licensing and redistribution terms are explicitly cleared by the owner.
+    static let allowsSupplementalKugouLyrics = false
+
+    /// Apple's iTunes Search API cover-image display is kept disabled in
+    /// public builds until partnership/display terms are explicitly cleared.
+    static let allowsAppleCatalogueArtwork = false
 }
 
 /// Backgrounds for the menu-bar window. All are dark, so its white text

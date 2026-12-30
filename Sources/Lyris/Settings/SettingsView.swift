@@ -310,16 +310,29 @@ private struct GeneralSettings: View {
                 )
             }
 
-            Section {
-                Toggle(tr("「音乐」App 不给封面时，到 Apple 的曲库里找", "When the Music app gives no cover, look it up in Apple’s catalogue"), isOn: Binding(
-                    get: { model.preferences.findsMusicArtworkOnline },
-                    set: { model.preferences.findsMusicArtworkOnline = $0 }
-                ))
-            } footer: {
-                SettingsNote(
-                    tr("默认关。Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色；打开后会到 Apple 的曲库里找。", "Off by default. Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors. Turn this on to look covers up in Apple’s catalogue."),
-                    details: tr("不管开没开，Lyris 都会先向「音乐」App 多要两次（1 秒和 3 秒后）。打开这一项后，还是没有时才向 Apple 的 iTunes 搜索接口按歌名和歌手找这首歌的封面。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一首歌（同歌手、时长相差 2 秒以内）或同一张专辑才用。关着的时候不会为封面向 Apple 发送任何东西。", "On or off, Lyris first asks the Music app twice more (after 1 and 3 seconds). With this on, if there is still no cover, it asks Apple’s iTunes Search API for the song’s cover by title and artist. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same song (same artist, length within 2 seconds) or the same album. While this is off, nothing is sent to Apple for covers.")
-                )
+            if PublicBuildPolicy.allowsAppleCatalogueArtwork {
+                Section {
+                    Toggle(tr("「音乐」App 不给封面时，到 Apple 的曲库里找", "When the Music app gives no cover, look it up in Apple’s catalogue"), isOn: Binding(
+                        get: { model.preferences.findsMusicArtworkOnline },
+                        set: { model.preferences.findsMusicArtworkOnline = $0 }
+                    ))
+                } footer: {
+                    SettingsNote(
+                        tr("默认关。Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色；打开后会到 Apple 的曲库里找。", "Off by default. Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors. Turn this on to look covers up in Apple’s catalogue."),
+                        details: tr("Lyris 会先向「音乐」App 读本机封面（在线播放但已在资料库或本地歌单里的歌也会直接取本地封面），并在 1 秒和 3 秒后再查两次。打开这一项后，只要首次没读到本机封面，就会立刻向 Apple 的 iTunes 搜索接口（含台港、日韩与美区曲库）按歌名和歌手补齐封面，随后若「音乐」App 又给出了原生封面会自动替换。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息；要同一首歌（同歌手、同版本、时长相差 2 秒以内）或同一张专辑才用。关着的时候不会为封面向 Apple 发送任何东西。", "Lyris first reads the cover from the Music app (including matching songs in your Library or local playlists) and checks again after 1 and 3 seconds. With this on, when the first local check finds no cover, Lyris immediately asks Apple’s iTunes Search API (across regional and US catalogues) for the song’s cover by title and artist, and still replaces it if Music later hands over a native cover. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same recording (same artist, same edition, length within 2 seconds) or the same album. While this is off, nothing is sent to Apple for covers.")
+                    )
+                }
+            } else {
+                Section {
+                    LabeledContent(tr("「音乐」App 封面来源", "Music app cover source")) {
+                        Text(tr("仅本机「音乐」App 与资料库", "Local Music app & Library only"))
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    SettingsNote(
+                        tr("Lyris 仅从本机「音乐」App（含资料库与本地歌单里的同曲）读取原生封面；公开版不会为封面联网请求 Apple 在线图片。", "Lyris reads native covers from the local Music app (including matching songs in your Library or local playlists); public builds do not fetch online Apple catalogue covers.")
+                    )
+                }
             }
 
             Section {
@@ -1316,14 +1329,24 @@ private struct LyricsSettings: View {
             }
 
             Section {
-                Toggle(tr("LRCLIB 找不到时，换美区的歌名再找一次", "When LRCLIB has nothing, try the song’s US name"), isOn: $preferences.findsLyricsByOtherName)
+                Toggle(tr("LRCLIB 找不到时，换跨区歌名与歌手名再找一次", "When LRCLIB has nothing, try cross-region title and artist names"), isOn: $preferences.findsLyricsByOtherName)
+                if PublicBuildPolicy.allowsSupplementalKugouLyrics {
+                    Toggle(tr("仍无时间轴歌词时，补充检索华语词库（酷狗）", "When timed lyrics are still missing, also check the Kugou LRC catalogue"), isOn: $preferences.findsLyricsFromSupplementalSources)
+                }
             } header: {
                 Text(tr("找歌词", "Finding lyrics"))
             } footer: {
-                SettingsNote(
-                    tr("只对日文、韩文、中文歌名生效：向 Apple 的 iTunes 搜索接口问这首歌在美区叫什么（比如「ヴァンパイア」是 Vampire），再去 LRCLIB 找。", "Only for Japanese, Korean and Chinese titles: asks Apple’s iTunes Search API what the song is called in the US (“ヴァンパイア” is “Vampire”), then looks on LRCLIB again."),
-                    details: tr("发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息。要同一个歌手、时长相差 2 秒以内才算同一首。结果和歌词一起缓存，找不到的 3 天内不再问。关掉后不再向 Apple 发送。", "Only the title and artist go to Apple: no sign-in, no account information. It counts as the same song only with the same artist and a length within 2 seconds. The answer is cached with the lyrics, and a miss is not asked about again for 3 days. Turn this off and nothing is sent to Apple.")
-                )
+                if PublicBuildPolicy.allowsSupplementalKugouLyrics {
+                    SettingsNote(
+                        tr("先用你导入或「音乐」App 内嵌的歌词，再查开源词库 LRCLIB 与 Apple 跨区曲库别名；仍没有带时间轴的歌词时，再去酷狗公开词库补查（默认关）。", "Uses imported or Music-app embedded lyrics first, then LRCLIB and Apple cross-region aliases; optional supplemental LRC lookup is off by default."),
+                        details: tr("• 跨区别名：当 LRCLIB 没找到带时间轴的歌词时（含纯英文标题，以识别美区英文上架的亚洲歌曲），向 Apple 的 iTunes 搜索接口查美区与台港/日韩区名称（比如「Rhythm of the Rain」对应「聽見下雨的聲音」、「孙燕姿」对应「Yanzi Sun」），再去 LRCLIB 找一次。\n• 补充词库（默认关）：开启后仅在前面仍未找到带时间轴的歌词时，经 HTTPS 向第三方公开歌词接口只发歌名、歌手和时长补查 LRC。\n• 两项都不用登录、不带 Cookie 与账号信息，找不到的结果缓存 3 天，随时可关。", "• Cross-region aliases: When LRCLIB has no timed lyrics (including for English-titled songs, to detect US-localized Asian releases), queries Apple’s public iTunes Search API across US and TW/HK/JP/KR storefronts, then checks LRCLIB again.\n• Supplemental LRC (off by default): Only when timed lyrics are still missing, checks the optional supplemental catalogue over HTTPS with title, artist, and duration only.\n• Neither uses an account, cookie, or identifier; misses are cached for 3 days, and either switch can be turned off anytime.")
+                    )
+                } else {
+                    SettingsNote(
+                        tr("先用你导入或「音乐」App 内嵌的歌词，再查开源词库 LRCLIB 与 Apple 跨区曲库别名；未核清公开授权的第三方词库在公开版中默认停用。", "Uses imported or Music-app embedded lyrics first, then LRCLIB and Apple cross-region aliases; unverified third-party catalogues stay disabled in public builds."),
+                        details: tr("• 跨区别名：当 LRCLIB 没找到带时间轴的歌词时（含纯英文标题，以识别美区英文上架的亚洲歌曲），向 Apple 的 iTunes 搜索接口查美区及台港/日韩区曲库名称与曲目编号，再去 LRCLIB 找一次。\n• 查询使用隔离无 Cookie 会话，不带任何账号信息，每分钟限流 15 次，找不到的结果缓存 3 天，随时可关。", "• Cross-region aliases: When LRCLIB has no timed lyrics (including for English-titled songs, to detect US-localized Asian releases), queries Apple’s public iTunes Search API across US and TW/HK/JP/KR storefronts to resolve localized titles, artists, and catalogue IDs, then checks LRCLIB again.\n• Requests run in an isolated cookie-free session with no account data, paced to 15 requests/minute; misses are cached for 3 days and can be turned off anytime.")
+                    )
+                }
             }
 
             Section {
@@ -1348,7 +1371,7 @@ private struct LyricsSettings: View {
                 Text(tr("歌词缓存", "Lyrics cache"))
             } footer: {
                 SettingsNote(
-                    tr("只清从 LRCLIB 下载的歌词，导入的歌词和翻译存档不动。", "Clears only lyrics downloaded from LRCLIB. Imported lyrics and the translation archive stay."),
+                    tr("只清从在线词库下载的歌词，导入的歌词和翻译存档不动。", "Clears only lyrics downloaded from online catalogues. Imported lyrics and the translation archive stay."),
                     details: tr("清空后再听会重新下载。文件名是「歌名 - 歌手 [短哈希].json」，在访达里能直接认出是哪首。", "Cleared lyrics download again the next time you listen. Files are named “Title - Artist [short hash].json”, so you can tell songs apart in Finder.")
                 )
             }

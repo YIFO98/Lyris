@@ -9,6 +9,9 @@ public struct UpNextItem: Equatable, Hashable, Sendable, Identifiable {
     public var duration: TimeInterval?
     /// Music only: the song's place in the playing playlist, to play it.
     public var playlistIndex: Int?
+    /// Music only: persistent ID of the track when reported by Music.app, used
+    /// to detect playlist reordering before jumping to `playlistIndex`.
+    public var persistentID: String?
     /// Spotify only: track URI (`spotify:track:...`) so clicking plays it.
     public var uri: String?
     /// A song from before the playing one: played earlier in this sitting
@@ -27,6 +30,7 @@ public struct UpNextItem: Equatable, Hashable, Sendable, Identifiable {
         artist: String,
         duration: TimeInterval? = nil,
         playlistIndex: Int? = nil,
+        persistentID: String? = nil,
         uri: String? = nil,
         isEarlier: Bool = false,
         isLiked: Bool? = nil
@@ -36,6 +40,7 @@ public struct UpNextItem: Equatable, Hashable, Sendable, Identifiable {
         self.artist = artist
         self.duration = duration
         self.playlistIndex = playlistIndex
+        self.persistentID = persistentID
         self.uri = uri
         self.isEarlier = isEarlier
         self.isLiked = isLiked
@@ -95,29 +100,53 @@ public struct MusicQueue: Equatable, Sendable {
     /// False when the playing song has no playlist to read: a song from
     /// Apple Music's online pages, a station, autoplay.
     public var isAvailable = true
+    /// True when the Music app did not answer in time (-1712), distinct from
+    /// an online page that genuinely has no playlist.
+    public var timedOut = false
 
-    public init(earlier: [UpNextItem] = [], next: [UpNextItem] = [], isAvailable: Bool = true) {
+    public init(
+        earlier: [UpNextItem] = [],
+        next: [UpNextItem] = [],
+        isAvailable: Bool = true,
+        timedOut: Bool = false
+    ) {
         self.earlier = earlier
         self.next = next
         self.isAvailable = isAvailable
+        self.timedOut = timedOut
     }
 }
 
 /// The Music app's songs around the playing one in its current playlist,
-/// one per line as title␟artist␟seconds␟index␟place␟favorited, where place
-/// is "e" for a song before the playing one. Music has no public "Up Next";
-/// with shuffle on, the real order is the app's own.
+/// one per line as title␟artist␟seconds␟index␟place␟favorited[␟persistentID],
+/// where place is "e" for a song before the playing one. Music has no public
+/// "Up Next"; with shuffle on, the real order is the app's own.
 public enum MusicUpNextOutput {
     public static let separator: Character = "\u{1F}"
     /// What the script answers when there is no playlist to read.
     public static let unavailable = "unavailable"
+    /// What the script answers when Music timed out (-1712) while reading the playlist.
+    public static let timedOut = "timedout"
 
     public static func queue(_ text: String) -> MusicQueue {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines) == unavailable {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == unavailable {
             return MusicQueue(isAvailable: false)
         }
+        if trimmed == timedOut {
+            return MusicQueue(isAvailable: true, timedOut: true)
+        }
+        let lines = text.split(whereSeparator: \.isNewline).map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        let didTimeOut = lines.contains(timedOut)
         let items = parse(text)
-        return MusicQueue(earlier: items.filter(\.isEarlier), next: items.filter { !$0.isEarlier })
+        return MusicQueue(
+            earlier: items.filter(\.isEarlier),
+            next: items.filter { !$0.isEarlier },
+            isAvailable: true,
+            timedOut: didTimeOut
+        )
     }
 
     public static func parse(_ text: String) -> [UpNextItem] {
@@ -129,12 +158,14 @@ public enum MusicUpNextOutput {
             let seconds = Double(fields[2].replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
             let place = fields.count > 4 ? fields[4].trimmingCharacters(in: .whitespaces) : ""
             let favorited = fields.count > 5 ? fields[5].trimmingCharacters(in: .whitespaces).lowercased() : ""
+            let rawPID = fields.count > 6 ? fields[6].trimmingCharacters(in: .whitespaces) : ""
             return UpNextItem(
                 id: "music-index:\(index)",
                 title: title,
                 artist: fields[1].trimmingCharacters(in: .whitespaces),
                 duration: seconds.flatMap { $0 > 0 ? $0 : nil },
                 playlistIndex: index,
+                persistentID: rawPID.isEmpty ? nil : rawPID,
                 isEarlier: place == "e",
                 isLiked: favorited == "true" ? true : (favorited == "false" ? false : nil)
             )
