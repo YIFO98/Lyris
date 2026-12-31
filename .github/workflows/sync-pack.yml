@@ -1,0 +1,117 @@
+name: Sync translations pack to Pages
+
+# Mirrors the latest Format-2 shared translation pack from
+# `YIFO98/Lyris-Translations` onto the China-direct Cloudflare Pages site
+# (`lyris.duyifo.com`) without cutting a new app release.
+#
+# Re-uses the exact `latest.json` and `Lyris-<version>.zip` from the latest
+# published GitHub Release (verified against SHA-256 and byte size) together
+# with `Packaging/site/`, so the updater manifest, download archive, and
+# `_worker.js` contribution gateway stay untouched.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-pages-pack
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Mirror translations-pack-v2.json to Cloudflare Pages
+    runs-on: ubuntu-latest
+    env:
+      CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+      PACK_REPO: YIFO98/Lyris-Translations
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Assemble site bundle with latest Release and Format-2 pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName')"
+          test -n "$TAG" || { echo "No published release found" >&2; exit 1; }
+          VERSION="${TAG#v}"
+          NAME="Lyris-${VERSION}.zip"
+          echo "Preserving latest published release: $TAG ($NAME)"
+
+          rm -rf .build/pages-dist .build/sync-tmp
+          mkdir -p .build/pages-dist .build/sync-tmp
+
+          gh release download "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "latest.json" \
+            --pattern "$NAME" \
+            --dir .build/sync-tmp
+
+          python3 - "$VERSION" ".build/sync-tmp/latest.json" ".build/sync-tmp/$NAME" <<'PY'
+          import hashlib, json, pathlib, sys
+          version, manifest_path, zip_path = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          raw_zip = zip_path.read_bytes()
+          actual_sha = hashlib.sha256(raw_zip).hexdigest()
+          assert manifest.get("version") == version, (manifest.get("version"), version)
+          assert manifest.get("sha256") == actual_sha, (manifest.get("sha256"), actual_sha)
+          assert manifest.get("size") == len(raw_zip), (manifest.get("size"), len(raw_zip))
+          print(f"Release integrity OK: v{version} ({len(raw_zip)} bytes, sha256={actual_sha[:16]}...)")
+          PY
+
+          # Pin to the exact main commit SHA to bypass raw.githubusercontent.com's branch cache.
+          PACK_SHA="$(gh api "repos/${PACK_REPO}/commits/main" --jq '.sha')"
+          test -n "$PACK_SHA" || { echo "Could not resolve ${PACK_REPO} main SHA" >&2; exit 1; }
+          echo "Fetching Format-2 pack from ${PACK_REPO}@${PACK_SHA:0:7}"
+
+          curl -fsSL --max-time 30 \
+            "https://raw.githubusercontent.com/${PACK_REPO}/${PACK_SHA}/translations-pack-v2.json" \
+            -o .build/sync-tmp/translations-pack-v2.json
+          curl -fsSL --max-time 30 \
+            "https://raw.githubusercontent.com/${PACK_REPO}/${PACK_SHA}/translations-meta.json" \
+            -o .build/sync-tmp/translations-meta.json
+
+          python3 -I scripts/check-translations-pack.py .build/sync-tmp/translations-pack-v2.json
+          python3 - ".build/sync-tmp/translations-pack-v2.json" ".build/sync-tmp/translations-meta.json" <<'PY'
+          import hashlib, json, pathlib, sys
+          raw = pathlib.Path(sys.argv[1]).read_bytes()
+          pack = json.loads(raw.decode("utf-8"))
+          meta = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+          assert pack.get("formatVersion") == 2
+          assert meta.get("formatVersion") == 2
+          assert meta.get("count") == len(pack.get("entries", []))
+          assert meta.get("bytes") == len(raw)
+          assert meta.get("sha256") == hashlib.sha256(raw).hexdigest()
+          print(f"Pack integrity OK: {meta['count']} songs, {meta.get('artistsCount')} artists, {len(raw)} bytes")
+          PY
+
+          cp Packaging/site/index.html .build/pages-dist/index.html
+          for extra in contribute.html _worker.js _routes.json; do
+            if [[ -f "Packaging/site/$extra" ]]; then
+              cp "Packaging/site/$extra" ".build/pages-dist/$extra"
+            fi
+          done
+          if [[ -d Packaging/site/assets ]]; then
+            cp -R Packaging/site/assets .build/pages-dist/assets
+          fi
+          cp .build/sync-tmp/latest.json .build/pages-dist/latest.json
+          cp ".build/sync-tmp/$NAME" ".build/pages-dist/$NAME"
+          cp ".build/sync-tmp/$NAME" .build/pages-dist/Lyris-latest.zip
+          cp .build/sync-tmp/translations-pack-v2.json .build/pages-dist/translations-pack-v2.json
+          ls -lh .build/pages-dist
+
+      # The Cloudflare token is given to this step alone, not to the whole job.
+      # wrangler stays pinned to the same version as release.yml.
+      - name: Deploy refreshed bundle to Cloudflare Pages
+        if: ${{ env.CF_PROJECT != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "Cloudflare secrets are not set: cannot deploy to Pages." >&2
+            exit 1
+          fi
+          npx --yes wrangler@4.173.1 pages deploy .build/pages-dist --project-name="$CF_PROJECT" --branch=main
