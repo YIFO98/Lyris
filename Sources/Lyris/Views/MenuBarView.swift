@@ -585,19 +585,19 @@ private struct PlayerStatusView: View {
                 }
             }
         case .notRunning:
-            if followsBoth {
+            let installedSources = PlayerSource.allCases.filter { PlayerBridge.isInstalled($0) }
+            if followsBoth && installedSources.count > 1 {
                 Notice(symbol: "moon.zzz", title: tr("没有在运行的播放器", "No player is running"), detail: tr("打开 Spotify 或 Apple Music 播放音乐，歌词会自动出现。", "Open Spotify or Apple Music and play something; lyrics appear on their own.")) {
                     HStack {
-                        ForEach(PlayerSource.allCases, id: \.self) { source in
-                            if PlayerBridge.isInstalled(source) {
-                                Button(tr("打开 \(source.displayName)", "Open \(source.displayName)")) { player.open(source) }
-                            }
+                        ForEach(installedSources, id: \.self) { source in
+                            Button(tr("打开 \(source.displayName)", "Open \(source.displayName)")) { player.open(source) }
                         }
                     }
                 }
             } else {
-                Notice(symbol: "moon.zzz", title: tr("\(name) 没有在运行", "\(name) is not running"), detail: tr("打开 \(name) 播放音乐，歌词会自动出现。", "Open \(name) and play something; lyrics appear on their own.")) {
-                    Button(tr("打开 \(name)", "Open \(name)")) { player.open(player.source) }
+                let target = (followsBoth ? installedSources.first : nil) ?? player.source
+                Notice(symbol: "moon.zzz", title: tr("\(target.displayName) 没有在运行", "\(target.displayName) is not running"), detail: tr("打开 \(target.displayName) 播放音乐，歌词会自动出现。", "Open \(target.displayName) and play something; lyrics appear on their own.")) {
+                    Button(tr("打开 \(target.displayName)", "Open \(target.displayName)")) { player.open(target) }
                 }
             }
         case .needsPermission:

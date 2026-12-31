@@ -1198,3 +1198,62 @@ private enum PureSHA256 {
     }
 }
 #endif
+
+// MARK: - Background Check & Prompt Policy
+
+/// Pure scheduling and de-duplication policy for automatic update checks and
+/// proactive "New Version Available" reminder prompts.
+public enum UpdatePromptPolicy {
+    /// Returns `true` when an automatic check is due given `lastCheckedAt`.
+    /// A future `lastCheckedAt` (e.g. from system clock adjustment) is treated
+    /// as due once more than `interval` away, preventing permanent lockouts.
+    public static func shouldAutoCheck(
+        autoCheckEnabled: Bool,
+        lastCheckedAt: Date?,
+        now: Date,
+        interval: TimeInterval
+    ) -> Bool {
+        guard autoCheckEnabled else { return false }
+        guard let lastCheckedAt else { return true }
+        let elapsed = now.timeIntervalSince(lastCheckedAt)
+        if elapsed < -interval { return true }
+        return elapsed >= interval
+    }
+
+    /// Computes how long the resident background loop should sleep before
+    /// re-evaluating `shouldAutoCheck`. Capped by `maxSleepStep` so waking
+    /// from macOS lid-sleep checks promptly instead of oversleeping.
+    public static func nextSleepDelay(
+        lastCheckedAt: Date?,
+        now: Date,
+        interval: TimeInterval,
+        minimumDelay: TimeInterval = 60,
+        maxSleepStep: TimeInterval = 3600
+    ) -> TimeInterval {
+        let clampedMin = max(1, minimumDelay)
+        let clampedMax = max(clampedMin, maxSleepStep)
+        guard let lastCheckedAt else { return clampedMax }
+        let remaining = interval - now.timeIntervalSince(lastCheckedAt)
+        if remaining <= 0 { return clampedMin }
+        return min(clampedMax, max(clampedMin, remaining))
+    }
+
+    /// Returns `true` when the app should present the proactive update window
+    /// for `release` — never for a skipped version, and at most once per
+    /// version during a single app session.
+    public static func shouldPresentPrompt(
+        release: UpdateRelease,
+        skippedVersion: String,
+        promptedVersionThisSession: String?
+    ) -> Bool {
+        let candidate = release.version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return false }
+        if !skippedVersion.isEmpty && skippedVersion == candidate {
+            return false
+        }
+        if let prompted = promptedVersionThisSession, prompted == candidate {
+            return false
+        }
+        return true
+    }
+}

@@ -76,6 +76,14 @@ struct SettingsView: View {
                     VStack(spacing: 4) {
                         Image(systemName: tab.symbol)
                             .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
+                            .overlay(alignment: .topTrailing) {
+                                if tab == .about, model.updater.unskippedAvailableRelease != nil {
+                                    Circle()
+                                        .fill(BrandBackdrop.coral)
+                                        .frame(width: 6, height: 6)
+                                        .offset(x: 4, y: -2)
+                                }
+                            }
                         Text(tab.title)
                             .font(.system(size: 11, weight: isSelected ? .medium : .regular))
                             .lineLimit(1)
@@ -2372,6 +2380,9 @@ private struct AboutSettings: View {
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
+        }
+        .onAppear {
+            model.updater.checkQuietlyIfDue()
         }
     }
 

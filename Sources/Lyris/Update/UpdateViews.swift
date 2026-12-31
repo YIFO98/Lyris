@@ -348,7 +348,7 @@ struct AboutUpdateCard: View {
 
             if !notes.isEmpty {
                 ScrollView(.vertical) {
-                    Text(notes)
+                    FormattedReleaseNotesText(notes: notes)
                         .font(.caption)
                         .foregroundStyle(.primary.opacity(0.88))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -414,5 +414,241 @@ struct AboutUpdateCard: View {
         formatter.dateStyle = .short
         formatter.timeStyle = .short
         return formatter.string(from: date)
+    }
+}
+
+/// Standalone proactive update reminder content presented by `UpdatePromptWindowController`.
+struct UpdatePromptView: View {
+    let model: AppModel
+    var onDismiss: () -> Void
+
+    private var activeRelease: UpdateRelease? {
+        if case .available(let release) = model.updater.state {
+            return release
+        }
+        return model.updater.pendingRelease
+    }
+
+    var body: some View {
+        let updater = model.updater
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 56, height: 56)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let release = activeRelease {
+                        Text(tr("发现新版本 Lyris \(release.version)", "Lyris \(release.version) is available"))
+                            .font(.title3.weight(.semibold))
+                        HStack(spacing: 8) {
+                            Text(tr("当前版本 \(updater.currentVersion) → \(release.version)", "Current \(updater.currentVersion) → \(release.version)"))
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.68))
+                            if release.size > 0 {
+                                Text("·")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.4))
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file))
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.68))
+                            }
+                        }
+                    } else {
+                        Text(tr("软件更新", "Software Update"))
+                            .font(.title3.weight(.semibold))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 24)
+
+            if let release = activeRelease {
+                let notes = release.localizedNotes
+                if !notes.isEmpty {
+                    let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    ScrollView(.vertical) {
+                        FormattedReleaseNotesText(notes: notes)
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineSpacing(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                    }
+                    .frame(minHeight: 150, maxHeight: 205)
+                    .background {
+                        shape.fill(.white.opacity(0.06))
+                        shape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6)
+                    }
+                }
+            }
+
+            stateSection(updater)
+
+            Spacer(minLength: 0)
+
+            actionRow(updater)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .frame(width: 460, height: 420, alignment: .topLeading)
+        .foregroundStyle(.white)
+        .ignoresSafeArea(.container, edges: .top)
+        .settingsTheme(model: model)
+    }
+
+    @ViewBuilder
+    private func stateSection(_ updater: UpdateController) -> some View {
+        switch updater.state {
+        case .downloading(let progress):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(tr("正在下载更新包…", "Downloading update…"))
+                        .font(.callout)
+                    Spacer()
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                ProgressView(value: min(1, max(0, progress)))
+                    .progressViewStyle(.linear)
+                    .tint(BrandBackdrop.coral)
+            }
+        case .installing:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(updater.verifiesSignatures
+                    ? tr("正在校验签名并安装更新，即将自动重启…", "Verifying signature and installing; restarting shortly…")
+                    : tr("正在安装更新，即将自动重启…", "Installing; restarting shortly…"))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .installedInFinder(let appURL):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    Text(tr(
+                        "新版本已通过校验，因当前目录不可直接写入，已在访达中打开，请拖入「应用程序」替换。",
+                        "Update verified. Because the current folder is not writable, it has been revealed in Finder—drag it into Applications."
+                    ))
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Button(tr("在访达中显示", "Show in Finder")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                }
+                .controlSize(.small)
+            }
+        case .failed(let message):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func actionRow(_ updater: UpdateController) -> some View {
+        switch updater.state {
+        case .downloading:
+            HStack {
+                Spacer()
+                Button(tr("取消下载", "Cancel")) {
+                    updater.cancelDownload()
+                }
+                .controlSize(.regular)
+            }
+        case .installing:
+            EmptyView()
+        case .installedInFinder:
+            HStack {
+                Spacer()
+                Button(tr("关闭", "Close")) {
+                    onDismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(BrandBackdrop.coral)
+            }
+        default:
+            HStack(spacing: 10) {
+                Button(tr("跳过此版本", "Skip This Version")) {
+                    updater.skipCurrentRelease()
+                    onDismiss()
+                }
+                .buttonStyle(.plain)
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.62))
+
+                Spacer()
+
+                Button(tr("稍后提醒", "Remind Me Later")) {
+                    onDismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(tr("立即更新", "Update Now")) {
+                    updater.downloadAndInstall()
+                }
+                .buttonStyle(CoralPrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+}
+
+/// Renders Markdown inline formatting (`**bold**`, `` `code` ``, links) in
+/// release notes while preserving line breaks, falling back cleanly to plain text.
+private struct FormattedReleaseNotesText: View {
+    let notes: String
+
+    var body: some View {
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        if let attributed = try? AttributedString(markdown: notes, options: options) {
+            Text(attributed)
+        } else {
+            Text(notes)
+        }
+    }
+}
+
+/// Always-vibrant coral primary action button for the update prompt window,
+/// keeping its brand accent even before the window becomes key.
+private struct CoralPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(
+                        BrandBackdrop.coral.opacity(
+                            configuration.isPressed ? 0.78 : hovering ? 1.0 : 0.92
+                        )
+                    )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .onHover { hovering = $0 }
+        }
     }
 }

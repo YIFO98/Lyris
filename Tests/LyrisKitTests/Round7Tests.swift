@@ -42,6 +42,45 @@ final class PlayerSourceChooserTests: XCTestCase {
     func testAFixedChoiceWins() {
         XCTAssertEqual(PlayerSourceChooser.choose(preference: .spotify, current: .appleMusic, states: [.appleMusic: .playing]), .spotify)
         XCTAssertEqual(PlayerSourceChooser.choose(preference: .appleMusic, current: .spotify, states: [.spotify: .playing]), .appleMusic)
+        XCTAssertEqual(
+            PlayerSourceChooser.choose(preference: .spotify, current: .spotify, states: [:], installed: [.appleMusic]),
+            .spotify
+        )
+    }
+
+    func testAutomaticFallsBackToInstalledAppWhenCurrentIsUninstalled() {
+        // Spotify uninstalled, Apple Music installed but not running: switch to Apple Music.
+        XCTAssertEqual(
+            PlayerSourceChooser.choose(preference: .automatic, current: .spotify, states: [:], installed: [.appleMusic]),
+            .appleMusic
+        )
+        // Apple Music unavailable, Spotify installed and idle: switch to Spotify.
+        XCTAssertEqual(
+            PlayerSourceChooser.choose(preference: .automatic, current: .appleMusic, states: [:], installed: [.spotify]),
+            .spotify
+        )
+        // Both installed and neither running: stay put so the UI does not flip-flop.
+        XCTAssertEqual(
+            PlayerSourceChooser.choose(preference: .automatic, current: .spotify, states: [:], installed: [.spotify, .appleMusic]),
+            .spotify
+        )
+        XCTAssertEqual(
+            PlayerSourceChooser.choose(preference: .automatic, current: .appleMusic, states: [:], installed: [.spotify, .appleMusic]),
+            .appleMusic
+        )
+        // Neither installed: stay on current.
+        XCTAssertEqual(
+            PlayerSourceChooser.choose(preference: .automatic, current: .spotify, states: [:], installed: []),
+            .spotify
+        )
+    }
+
+    func testInitialSourcePrefersRunningThenInstalled() {
+        XCTAssertEqual(PlayerSourceChooser.initialSource(running: [], installed: [.appleMusic]), .appleMusic)
+        XCTAssertEqual(PlayerSourceChooser.initialSource(running: [.appleMusic], installed: [.spotify, .appleMusic]), .appleMusic)
+        XCTAssertEqual(PlayerSourceChooser.initialSource(running: [.spotify, .appleMusic], installed: [.spotify, .appleMusic]), .spotify)
+        XCTAssertEqual(PlayerSourceChooser.initialSource(running: [], installed: [.spotify, .appleMusic]), .spotify)
+        XCTAssertEqual(PlayerSourceChooser.initialSource(running: [], installed: []), .spotify)
     }
 
     func testReadsWhoStartedPlayingFromTheNotification() {

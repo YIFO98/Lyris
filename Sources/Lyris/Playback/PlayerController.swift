@@ -17,10 +17,12 @@ final class PlayerController {
         case failed(String)
     }
 
-    /// The app followed now. With "自动" it moves to whichever app plays.
-    private(set) var source: PlayerSource = (!PlayerBridge.isRunning(.spotify) && PlayerBridge.isRunning(.appleMusic))
-        ? .appleMusic
-        : .spotify
+    /// The app followed now. With "自动" it moves to whichever app plays,
+    /// and prefers an installed app when neither is running.
+    private(set) var source: PlayerSource = PlayerSourceChooser.initialSource(
+        running: Set(PlayerSource.allCases.filter { PlayerBridge.isRunning($0) }),
+        installed: Set(PlayerSource.allCases.filter { PlayerBridge.isInstalled($0) })
+    )
     /// The last reading of each app, for settings.
     private(set) var sourceStatus: [PlayerSource: Status] = [:]
     var status: Status { sourceStatus[source] ?? .starting }
@@ -683,7 +685,18 @@ final class PlayerController {
             }
         }
 
-        var chosen = PlayerSourceChooser.choose(preference: sourcePreference, current: source, states: lastStates)
+        let installedSources = Set(PlayerSource.allCases.filter { candidate in
+            if let known = sourceStatus[candidate] {
+                return known != .notInstalled
+            }
+            return PlayerBridge.isInstalled(candidate)
+        })
+        var chosen = PlayerSourceChooser.choose(
+            preference: sourcePreference,
+            current: source,
+            states: lastStates,
+            installed: installedSources
+        )
         if fixed == nil, readings[chosen] == nil {
             chosen = source
         }
