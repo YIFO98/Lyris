@@ -38,6 +38,9 @@ final class UpdateController {
         didSet {
             guard !isSyncingDefaults else { return }
             defaults.set(autoCheck, forKey: Keys.autoCheck)
+            if autoCheck {
+                checkQuietlyIfDue()
+            }
         }
     }
 
@@ -79,6 +82,10 @@ final class UpdateController {
 
     private(set) var state: State = .idle
     private(set) var pendingRelease: UpdateRelease?
+    private(set) var promptedVersionThisSession: String?
+    /// Invoked once per version per app session when a quiet background check
+    /// discovers an unskipped update, so the app can present a gentle reminder window.
+    @ObservationIgnored var onPromptableRelease: (@MainActor (UpdateRelease) -> Void)?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let bundle: Bundle
@@ -86,6 +93,7 @@ final class UpdateController {
     @ObservationIgnored private var launchCheckScheduled = false
     @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
     @ObservationIgnored private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var periodicCheckTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
         self.defaults = defaults
@@ -114,6 +122,7 @@ final class UpdateController {
             NotificationCenter.default.removeObserver(defaultsObserver)
         }
         activeTask?.cancel()
+        periodicCheckTask?.cancel()
     }
 
     var currentVersion: String {
@@ -152,24 +161,74 @@ final class UpdateController {
         !skippedVersion.isEmpty && skippedVersion == release.version
     }
 
-    /// Performs a quiet background check at most once every 24 hours when
-    /// `autoCheck` is enabled. Never displays modal alerts or noisy offline errors.
+    /// Starts quiet background update checks: once shortly after launch when
+    /// due, and periodically every 24 hours while Lyris stays resident in the
+    /// menu bar. Never displays modal alerts or noisy offline errors.
     func scheduleLaunchCheckIfNeeded() {
         guard !launchCheckScheduled else { return }
         launchCheckScheduled = true
         guard ProcessInfo.processInfo.environment["LYRIS_RENDER_PREVIEWS"] == nil else { return }
-        syncFromDefaultsIfNeeded()
-        guard autoCheck else { return }
-        if let lastCheckedAt, Date().timeIntervalSince(lastCheckedAt) < Self.autoCheckInterval {
-            return
-        }
-        activeTask = Task { [weak self] in
+        periodicCheckTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, let self else { return }
-            self.syncFromDefaultsIfNeeded()
-            guard self.autoCheck, self.state == .idle else { return }
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.runQuietCheckIfDue()
+                let delay = UpdatePromptPolicy.nextSleepDelay(
+                    lastCheckedAt: self.lastCheckedAt,
+                    now: Date(),
+                    interval: Self.autoCheckInterval
+                )
+                try? await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
+    /// Triggers a quiet background check right away if `autoCheck` is enabled,
+    /// the updater is idle, and the 24-hour check interval has elapsed (e.g.
+    /// when opening Settings or the About tab).
+    func checkQuietlyIfDue() {
+        guard ProcessInfo.processInfo.environment["LYRIS_RENDER_PREVIEWS"] == nil else { return }
+        syncFromDefaultsIfNeeded()
+        guard canRunQuietCheckNow() else { return }
+        guard activeTask == nil else { return }
+        activeTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.activeTask = nil }
             await self.performCheck(quiet: true)
         }
+    }
+
+    /// Marks the currently offered version as already reminded during this
+    /// session (e.g. after clicking "稍后提醒" or closing the reminder window).
+    func dismissPromptForSession() {
+        if case .available(let release) = state {
+            promptedVersionThisSession = release.version
+        } else if let pendingRelease {
+            promptedVersionThisSession = pendingRelease.version
+        }
+    }
+
+    private func canRunQuietCheckNow() -> Bool {
+        let idleOrUpToDate: Bool
+        switch state {
+        case .idle, .upToDate:
+            idleOrUpToDate = true
+        default:
+            idleOrUpToDate = false
+        }
+        guard idleOrUpToDate else { return false }
+        return UpdatePromptPolicy.shouldAutoCheck(
+            autoCheckEnabled: autoCheck,
+            lastCheckedAt: lastCheckedAt,
+            now: Date(),
+            interval: Self.autoCheckInterval
+        )
+    }
+
+    private func runQuietCheckIfDue() async {
+        syncFromDefaultsIfNeeded()
+        guard activeTask == nil, canRunQuietCheckNow() else { return }
+        await performCheck(quiet: true)
     }
 
     func checkNow() {
@@ -182,15 +241,19 @@ final class UpdateController {
         }
         activeTask?.cancel()
         activeTask = Task { [weak self] in
-            await self?.performCheck(quiet: false)
+            guard let self else { return }
+            defer { self.activeTask = nil }
+            await self.performCheck(quiet: false)
         }
     }
 
     func skipCurrentRelease() {
         if case .available(let release) = state {
             skippedVersion = release.version
+            promptedVersionThisSession = release.version
         } else if let pendingRelease {
             skippedVersion = pendingRelease.version
+            promptedVersionThisSession = pendingRelease.version
         }
     }
 
@@ -351,6 +414,14 @@ final class UpdateController {
                 lastCheckedAt = Date()
                 pendingRelease = candidate
                 state = .available(candidate)
+                if quiet, UpdatePromptPolicy.shouldPresentPrompt(
+                    release: candidate,
+                    skippedVersion: skippedVersion,
+                    promptedVersionThisSession: promptedVersionThisSession
+                ) {
+                    promptedVersionThisSession = candidate.version
+                    onPromptableRelease?(candidate)
+                }
             case .upToDate:
                 lastCheckedAt = Date()
                 pendingRelease = nil

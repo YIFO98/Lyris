@@ -57,6 +57,7 @@ final class AppModel {
     @ObservationIgnored private var lyricsWindow: LyricsWindowController?
     @ObservationIgnored private var immersiveWindow: ImmersiveWindowController?
     @ObservationIgnored private var settingsWindow: SettingsWindowController?
+    @ObservationIgnored private var updatePromptWindow: UpdatePromptWindowController?
     @ObservationIgnored private var started = false
     /// The lookup switches as last seen, to tell "just turned on".
     @ObservationIgnored private var foundCoversOnline = false
@@ -209,6 +210,9 @@ final class AppModel {
             let turnedOn = on && !self.foundLyricsFromSupplementalSources
             self.foundLyricsFromSupplementalSources = on
             if turnedOn { self.lyrics.retryIfNotFound() }
+        }
+        updater.onPromptableRelease = { [weak self] release in
+            self?.presentUpdatePrompt(for: release)
         }
         updater.scheduleLaunchCheckIfNeeded()
         sharedTranslations.scheduleLaunchSyncIfNeeded()
@@ -700,6 +704,16 @@ final class AppModel {
             settingsWindow = SettingsWindowController(model: self)
         }
         settingsWindow?.show()
+        updater.checkQuietlyIfDue()
+    }
+
+    func presentUpdatePrompt(for release: UpdateRelease) {
+        guard PreviewRenderer.outputFolder == nil else { return }
+        guard !updater.isSkipped(release) else { return }
+        if updatePromptWindow == nil {
+            updatePromptWindow = UpdatePromptWindowController(model: self)
+        }
+        updatePromptWindow?.show()
     }
 
     func openAboutSettings() {

@@ -685,4 +685,58 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(found.version, "2.1.0-beta.1")
     }
     #endif
+
+    func testUpdatePromptPolicyAutoCheckTimingAndSleepDelay() {
+        let interval: TimeInterval = 24 * 60 * 60
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Never checked before -> due when autoCheck is enabled, not due when disabled.
+        XCTAssertTrue(UpdatePromptPolicy.shouldAutoCheck(autoCheckEnabled: true, lastCheckedAt: nil, now: base, interval: interval))
+        XCTAssertFalse(UpdatePromptPolicy.shouldAutoCheck(autoCheckEnabled: false, lastCheckedAt: nil, now: base, interval: interval))
+
+        // Within 24h -> not due; at or after 24h -> due.
+        let twelveHoursAgo = base.addingTimeInterval(-12 * 3600)
+        XCTAssertFalse(UpdatePromptPolicy.shouldAutoCheck(autoCheckEnabled: true, lastCheckedAt: twelveHoursAgo, now: base, interval: interval))
+        let twentyFourHoursAgo = base.addingTimeInterval(-interval)
+        XCTAssertTrue(UpdatePromptPolicy.shouldAutoCheck(autoCheckEnabled: true, lastCheckedAt: twentyFourHoursAgo, now: base, interval: interval))
+
+        // Far-future clock skew (> interval ahead) must not permanently lock out auto-checks.
+        let twoDaysInFuture = base.addingTimeInterval(2 * interval)
+        XCTAssertTrue(UpdatePromptPolicy.shouldAutoCheck(autoCheckEnabled: true, lastCheckedAt: twoDaysInFuture, now: base, interval: interval))
+
+        // Sleep step caps at maxSleepStep (1h) so waking from lid sleep catches up promptly.
+        XCTAssertEqual(
+            UpdatePromptPolicy.nextSleepDelay(lastCheckedAt: twelveHoursAgo, now: base, interval: interval, minimumDelay: 60, maxSleepStep: 3600),
+            3600
+        )
+        // Near due time: sleeps the exact remaining time (down to minimumDelay).
+        let almostDue = base.addingTimeInterval(-(interval - 300))
+        XCTAssertEqual(
+            UpdatePromptPolicy.nextSleepDelay(lastCheckedAt: almostDue, now: base, interval: interval, minimumDelay: 60, maxSleepStep: 3600),
+            300
+        )
+        // Already overdue: clamps to minimumDelay.
+        XCTAssertEqual(
+            UpdatePromptPolicy.nextSleepDelay(lastCheckedAt: twentyFourHoursAgo, now: base, interval: interval, minimumDelay: 60, maxSleepStep: 3600),
+            60
+        )
+    }
+
+    func testUpdatePromptPolicyDeduplicatesSessionAndRespectsSkip() {
+        let v231 = UpdateRelease(version: "2.3.1", size: 100, sha256: String(repeating: "a", count: 64))
+        let v232 = UpdateRelease(version: "2.3.2", size: 100, sha256: String(repeating: "b", count: 64))
+
+        // First sighting of an unskipped version -> present reminder window.
+        XCTAssertTrue(UpdatePromptPolicy.shouldPresentPrompt(release: v231, skippedVersion: "", promptedVersionThisSession: nil))
+
+        // Same version already prompted or dismissed this session -> do not nag again.
+        XCTAssertFalse(UpdatePromptPolicy.shouldPresentPrompt(release: v231, skippedVersion: "", promptedVersionThisSession: "2.3.1"))
+
+        // A newer release arrives while the app is still running -> prompt for the new version.
+        XCTAssertTrue(UpdatePromptPolicy.shouldPresentPrompt(release: v232, skippedVersion: "", promptedVersionThisSession: "2.3.1"))
+
+        // Explicitly skipped version -> never prompt.
+        XCTAssertFalse(UpdatePromptPolicy.shouldPresentPrompt(release: v231, skippedVersion: "2.3.1", promptedVersionThisSession: nil))
+        XCTAssertTrue(UpdatePromptPolicy.shouldPresentPrompt(release: v232, skippedVersion: "2.3.1", promptedVersionThisSession: nil))
+    }
 }

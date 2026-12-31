@@ -82,13 +82,29 @@ public enum PlayerSourcePreference: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Picks the app to follow. Only a running app counts; `nil` in `states`
-/// means not running.
+/// Picks the app to follow. Only a running app counts in `states` (`nil` means
+/// not running). When no app is running in automatic mode and `installed` is
+/// supplied, falls back from an uninstalled source to an installed one so the
+/// UI never gets stuck nagging about a removed player.
 public enum PlayerSourceChooser {
+    public static func initialSource(
+        running: Set<PlayerSource>,
+        installed: Set<PlayerSource>
+    ) -> PlayerSource {
+        if !running.contains(.spotify), running.contains(.appleMusic) {
+            return .appleMusic
+        }
+        if !installed.contains(.spotify), installed.contains(.appleMusic) {
+            return .appleMusic
+        }
+        return .spotify
+    }
+
     public static func choose(
         preference: PlayerSourcePreference,
         current: PlayerSource,
-        states: [PlayerSource: PlayerState]
+        states: [PlayerSource: PlayerState],
+        installed: Set<PlayerSource>? = nil
     ) -> PlayerSource {
         if let fixed = preference.fixedSource { return fixed }
         let playing = PlayerSource.allCases.filter { states[$0] == .playing }
@@ -101,7 +117,14 @@ public enum PlayerSourceChooser {
         if states[current] == .paused { return current }
         if let paused = PlayerSource.allCases.first(where: { states[$0] == .paused }) { return paused }
         if states[current] != nil { return current }
-        return PlayerSource.allCases.first { states[$0] != nil } ?? current
+        if let open = PlayerSource.allCases.first(where: { states[$0] != nil }) { return open }
+        // Nothing running: if the current source is not installed on this Mac,
+        // move to one that is installed rather than staying on "not found".
+        if let installed, !installed.contains(current),
+           let available = PlayerSource.allCases.first(where: { installed.contains($0) }) {
+            return available
+        }
+        return current
     }
 
     /// The app a distributed notification is about, when it says a song
