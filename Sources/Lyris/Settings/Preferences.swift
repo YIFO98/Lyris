@@ -587,7 +587,14 @@ final class Preferences {
     }
 
     func price(for model: String) -> ModelPrice? {
-        modelPrices[ModelPricing.normalized(model)] ?? ModelPricing.builtIn(for: model)
+        resolvedPrice(for: model).price
+    }
+
+    func resolvedPrice(for model: String) -> (price: ModelPrice?, isCustom: Bool) {
+        if let custom = modelPrices[ModelPricing.normalized(model)] {
+            return (custom, true)
+        }
+        return (ModelPricing.builtIn(for: model), false)
     }
 
     /// How freely API engines translate.

@@ -261,7 +261,91 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(ModelPricing.builtIn(for: "gemini-3.8-flash", on: january)?.inputPerMillion, 1.50)
         XCTAssertEqual(ModelPricing.builtIn(for: "gemini-3.1-flash-lite")?.inputPerMillion, 0.25)
         XCTAssertEqual(ModelPricing.builtIn(for: "claude-haiku-5-5")?.outputPerMillion, 0.50)
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6.2-sol"), ModelPrice(inputPerMillion: 2.00, outputPerMillion: 10.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6.2-sol-healthcare"), ModelPrice(inputPerMillion: 2.00, outputPerMillion: 10.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6.1-sol"), ModelPrice(inputPerMillion: 2.00, outputPerMillion: 10.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6-sol"), ModelPrice(inputPerMillion: 2.00, outputPerMillion: 10.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6.2-astra"), ModelPrice(inputPerMillion: 8.00, outputPerMillion: 40.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6.3-astra"), ModelPrice(inputPerMillion: 8.00, outputPerMillion: 40.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6.1-terra"), ModelPrice(inputPerMillion: 1.00, outputPerMillion: 5.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gpt-6-luna"), ModelPrice(inputPerMillion: 0.10, outputPerMillion: 0.50))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-4-helium"), ModelPrice(inputPerMillion: 1.50, outputPerMillion: 7.50))
+        XCTAssertEqual(ModelPricing.builtIn(for: "models/gemini-helium"), ModelPrice(inputPerMillion: 1.50, outputPerMillion: 7.50))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-4-hydrogen"), ModelPrice(inputPerMillion: 1.50, outputPerMillion: 7.50))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-4-neon"), ModelPrice(inputPerMillion: 3.00, outputPerMillion: 15.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-4-carbon"), ModelPrice(inputPerMillion: 4.00, outputPerMillion: 20.00))
+        XCTAssertEqual(ModelPricing.builtIn(for: "gemini-4-argon"), ModelPrice(inputPerMillion: 4.00, outputPerMillion: 20.00))
         XCTAssertNil(ModelPricing.builtIn(for: "some-new-model"))
+    }
+
+    func testRecalculatesHistoricalTokensWhenPriceIsAddedOrCustomized() throws {
+        var ledger = UsageLedger()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+
+        // Recorded earlier while gpt-6.2-sol and gemini-4-helium had no built-in price.
+        ledger.record(
+            service: "OpenAI",
+            model: "gpt-6.2-sol",
+            usage: TokenUsage(inputTokens: 93_500, outputTokens: 73_100),
+            price: nil,
+            at: now
+        )
+        ledger.record(
+            service: "Gemini",
+            model: "gemini-4-helium",
+            usage: TokenUsage(inputTokens: 5_400, outputTokens: 3_100),
+            price: nil,
+            at: now
+        )
+        // Recorded earlier with a built-in price already present.
+        ledger.record(
+            service: "DeepSeek",
+            model: "deepseek-flash",
+            usage: TokenUsage(inputTokens: 192_900, outputTokens: 107_900),
+            price: ModelPrice(inputPerMillion: 0.30, outputPerMillion: 1.20),
+            at: now
+        )
+
+        // Built-in prices now recalculate previously unpriced entries automatically.
+        let totalWithBuiltIn = ledger.estimatedTotalCost(
+            priceFor: { (ModelPricing.builtIn(for: $0), false) },
+            rates: .defaults
+        )
+        let expectedSol = (93_500 * 2.0 + 73_100 * 10.0) / 1_000_000
+        let expectedHelium = (5_400 * 1.5 + 3_100 * 7.5) / 1_000_000
+        let expectedDeepSeek = (192_900 * 0.3 + 107_900 * 1.2) / 1_000_000
+        XCTAssertEqual(totalWithBuiltIn.unpricedCalls, 0)
+        XCTAssertTrue(totalWithBuiltIn.isRecalculated)
+        XCTAssertEqual(totalWithBuiltIn.dollars, expectedSol + expectedHelium + expectedDeepSeek, accuracy: 0.0001)
+
+        // A custom price overrides even an already-priced entry (including CNY conversion).
+        let rates = ExchangeRates(perDollar: [.cny: 8], checkedOn: "test")
+        let customDeepSeek = ModelPrice(inputPerMillion: 1.2, outputPerMillion: 4.8, currency: .cny)
+        let deepSeekEntry = try XCTUnwrap(ledger.entries.first { $0.model == "deepseek-flash" })
+        let customEstimate = deepSeekEntry.estimatedCost(price: customDeepSeek, isCustomPrice: true, rates: rates)
+        let expectedCustomUSD = ((192_900 * 1.2 + 107_900 * 4.8) / 1_000_000) / 8.0
+        XCTAssertTrue(customEstimate.isRecalculated)
+        XCTAssertEqual(customEstimate.unpricedCalls, 0)
+        XCTAssertEqual(customEstimate.dollars, expectedCustomUSD, accuracy: 0.0001)
+
+        // Clearing custom price falls back to historically recorded cost when unpricedSongs == 0.
+        let reverted = deepSeekEntry.estimatedCost(
+            price: ModelPrice(inputPerMillion: 99, outputPerMillion: 99),
+            isCustomPrice: false,
+            rates: rates
+        )
+        XCTAssertFalse(reverted.isRecalculated)
+        XCTAssertEqual(reverted.dollars, expectedDeepSeek, accuracy: 0.0001)
+
+        // An unpriced call with zero recorded tokens stays honestly unpriced instead of showing $0.
+        var zeroTokenLedger = UsageLedger()
+        zeroTokenLedger.record(service: "OpenAI", model: "gpt-6.2-sol", usage: nil, price: nil, at: now)
+        let zeroEstimate = zeroTokenLedger.estimatedTotalCost(
+            priceFor: { (ModelPricing.builtIn(for: $0), false) },
+            rates: .defaults
+        )
+        XCTAssertEqual(zeroEstimate.unpricedCalls, 1)
+        XCTAssertEqual(zeroEstimate.dollars, 0, accuracy: 0.0001)
     }
 
     func testRecordsSongsTokensAndCost() throws {
