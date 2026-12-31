@@ -35,7 +35,7 @@ public struct ModelPrice: Equatable, Codable, Sendable {
 /// rough cost estimate. Users can override any of them in Settings.
 public enum ModelPricing {
     /// When the prices below were read from the services' price pages.
-    public static let checkedOn = "2026-12-06"
+    public static let checkedOn = "2026-12-31"
 
     /// Official price pages, to check the built-in list against.
     public static let pricePages: [(service: String, url: URL)] = [
@@ -70,8 +70,15 @@ public enum ModelPricing {
         // https://www.alibabacloud.com/help/en/model-studio/model-pricing
         // Singapore, requests under 256K input tokens.
         Entry(prefix: "qwen-plus", price: .init(inputPerMillion: 0.40, outputPerMillion: 1.20)),
-        // https://aistudio.google.com/docs/pricing — Gemini 3.8 Flash has
-        // an introductory price until the end of 2026.
+        // https://aistudio.google.com/docs/pricing (checked 2026-12-31)
+        // Gemini 4 family (retired Argon routes to Carbon at Carbon rates).
+        Entry(prefix: "gemini-4-carbon", price: .init(inputPerMillion: 4.00, outputPerMillion: 20.00)),
+        Entry(prefix: "gemini-4-argon", price: .init(inputPerMillion: 4.00, outputPerMillion: 20.00)),
+        Entry(prefix: "gemini-4-neon", price: .init(inputPerMillion: 3.00, outputPerMillion: 15.00)),
+        Entry(prefix: "gemini-4-helium", price: .init(inputPerMillion: 1.50, outputPerMillion: 7.50)),
+        Entry(prefix: "gemini-helium", price: .init(inputPerMillion: 1.50, outputPerMillion: 7.50)),
+        Entry(prefix: "gemini-4-hydrogen", price: .init(inputPerMillion: 1.50, outputPerMillion: 7.50)),
+        // Gemini 3.8 Flash has an introductory price until the end of 2026.
         Entry(prefix: "gemini-3.8-flash", price: .init(inputPerMillion: 0.75, outputPerMillion: 3.75), until: day("2027-01-01")),
         Entry(prefix: "gemini-3.8-flash", price: .init(inputPerMillion: 1.50, outputPerMillion: 7.50)),
         Entry(prefix: "gemini-3.5-flash", price: .init(inputPerMillion: 1.50, outputPerMillion: 9.00)),
@@ -83,6 +90,14 @@ public enum ModelPricing {
         Entry(prefix: "claude-sonnet-5-5", price: .init(inputPerMillion: 2, outputPerMillion: 10)),
         // Prompts of 100K tokens or fewer, which covers any song.
         Entry(prefix: "claude-haiku-5-5", price: .init(inputPerMillion: 0.10, outputPerMillion: 0.50)),
+        // https://developers.openai.com/api/docs/pricing (checked 2026-12-31)
+        Entry(prefix: "gpt-6.3-astra", price: .init(inputPerMillion: 8.00, outputPerMillion: 40.00)),
+        Entry(prefix: "gpt-6.2-astra", price: .init(inputPerMillion: 8.00, outputPerMillion: 40.00)),
+        Entry(prefix: "gpt-6.2-sol", price: .init(inputPerMillion: 2.00, outputPerMillion: 10.00)),
+        Entry(prefix: "gpt-6.1-sol", price: .init(inputPerMillion: 2.00, outputPerMillion: 10.00)),
+        Entry(prefix: "gpt-6.1-terra", price: .init(inputPerMillion: 1.00, outputPerMillion: 5.00)),
+        Entry(prefix: "gpt-6-sol", price: .init(inputPerMillion: 2.00, outputPerMillion: 10.00)),
+        Entry(prefix: "gpt-6-luna", price: .init(inputPerMillion: 0.10, outputPerMillion: 0.50)),
         // https://developers.openai.com/api/docs/models/gpt-5.4-mini (checked 2026-12-19)
         Entry(prefix: "gpt-5.5", price: .init(inputPerMillion: 5.00, outputPerMillion: 30.00)),
         Entry(prefix: "gpt-5.4-mini", price: .init(inputPerMillion: 0.75, outputPerMillion: 4.50)),
@@ -104,6 +119,23 @@ public enum ModelPricing {
     }
 }
 
+/// Resolved display cost for one usage entry or the whole ledger,
+/// automatically recalculating from recorded tokens when a newly built-in or
+/// user-edited price is available.
+public struct UsageCostEstimate: Equatable, Sendable {
+    public var dollars: Double
+    /// Calls whose cost still could not be estimated (unknown price or zero recorded tokens).
+    public var unpricedCalls: Int
+    /// True when the estimate was recalculated from stored tokens.
+    public var isRecalculated: Bool
+
+    public init(dollars: Double, unpricedCalls: Int, isRecalculated: Bool = false) {
+        self.dollars = dollars
+        self.unpricedCalls = unpricedCalls
+        self.isRecalculated = isRecalculated
+    }
+}
+
 /// Running totals for one service and model.
 public struct UsageEntry: Equatable, Codable, Sendable, Identifiable {
     public var service: String
@@ -122,6 +154,29 @@ public struct UsageEntry: Equatable, Codable, Sendable, Identifiable {
     public var explanations: Int = 0
 
     public var id: String { service + "|" + model }
+    public var totalCalls: Int { songs + explanations }
+
+    /// Estimates this entry's cost in US dollars.
+    ///
+    /// When the user overrides the model price (`isCustomPrice == true`), or
+    /// when earlier calls were recorded without a price (`unpricedSongs > 0`)
+    /// and a price is now known, recalculates across all recorded tokens so
+    /// previously "price unknown" entries update automatically.
+    public func estimatedCost(
+        price: ModelPrice?,
+        isCustomPrice: Bool = false,
+        rates: ExchangeRates = .defaults
+    ) -> UsageCostEstimate {
+        let hasTokens = inputTokens > 0 || outputTokens > 0
+        if let price, hasTokens, (isCustomPrice || unpricedSongs > 0) {
+            let dollars = price.dollars(
+                for: TokenUsage(inputTokens: inputTokens, outputTokens: outputTokens),
+                rates: rates
+            )
+            return UsageCostEstimate(dollars: dollars, unpricedCalls: 0, isRecalculated: true)
+        }
+        return UsageCostEstimate(dollars: cost, unpricedCalls: unpricedSongs, isRecalculated: false)
+    }
 
     init(service: String, model: String, date: Date) {
         self.service = service
@@ -163,6 +218,31 @@ public struct UsageLedger: Equatable, Codable, Sendable {
 
     public var totalCost: Double { entries.reduce(0) { $0 + $1.cost } }
     public var totalSongs: Int { entries.reduce(0) { $0 + $1.songs } }
+    public var totalExplanations: Int { entries.reduce(0) { $0 + $1.explanations } }
+    public var totalCalls: Int { entries.reduce(0) { $0 + $1.totalCalls } }
+
+    /// Estimates combined ledger cost, automatically recalculating entries
+    /// whose price was newly added or customized by the user.
+    public func estimatedTotalCost(
+        priceFor: (String) -> (price: ModelPrice?, isCustom: Bool),
+        rates: ExchangeRates = .defaults
+    ) -> UsageCostEstimate {
+        var dollars = 0.0
+        var unpriced = 0
+        var recalculated = false
+        for entry in entries {
+            let resolved = priceFor(entry.model)
+            let estimate = entry.estimatedCost(
+                price: resolved.price,
+                isCustomPrice: resolved.isCustom,
+                rates: rates
+            )
+            dollars += estimate.dollars
+            unpriced += estimate.unpricedCalls
+            recalculated = recalculated || estimate.isRecalculated
+        }
+        return UsageCostEstimate(dollars: dollars, unpricedCalls: unpriced, isRecalculated: recalculated)
+    }
 
     public enum Kind: Sendable {
         case song

@@ -1399,7 +1399,7 @@ private struct LyricsSettings: View {
 
 // MARK: - Translation
 
-private struct TranslationSettings: View {
+struct TranslationSettings: View {
     let model: AppModel
 
     private enum NoteKind {
@@ -1415,7 +1415,13 @@ private struct TranslationSettings: View {
     @State private var folderNote: String?
     @State private var confirmsClear = false
     @State private var showsArchiveClear = false
+    @State private var showsUsageDetails: Bool
     @State private var isOrganizingArchive = false
+
+    init(model: AppModel, initialUsageExpanded: Bool = false) {
+        self.model = model
+        _showsUsageDetails = State(initialValue: initialUsageExpanded)
+    }
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -1985,59 +1991,117 @@ private struct TranslationSettings: View {
     private var usageSection: some View {
         @Bindable var preferences = model.preferences
         let ledger = model.usage.ledger
+        let totalEstimate = ledger.estimatedTotalCost(
+            priceFor: { preferences.resolvedPrice(for: $0) },
+            rates: preferences.exchangeRates
+        )
         Section {
-            if ledger.entries.isEmpty {
-                Text(tr("还没有用 API 翻译过歌。", "No songs translated with an API yet."))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(ledger.entries) { entry in
-                    UsageRow(model: model, entry: entry)
-                }
-                LabeledContent(tr("合计", "Total")) {
-                    Text(tr("\(ledger.totalSongs) 首 · 约 \(preferences.money(ledger.totalCost))", "\(ledger.totalSongs) songs · about \(preferences.money(ledger.totalCost))"))
-                }
-            }
-            LabeledContent(tr("存档命中", "Archive hits")) {
-                Text(tr("\(ledger.archiveHits) 次（0 消耗）", "\(ledger.archiveHits) (no cost)"))
-            }
-            // A spending stop, not something to manage day to day: songs
-            // already translated, Chinese songs and skipped languages never
-            // cost anything anyway.
-            Toggle(isOn: $preferences.translationAPIPaused) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tr("暂时不用付费翻译", "Pause paid translation"))
-                    Text(tr("平时不用开：翻过的歌读存档，中文歌和设成不翻的语言本来就不花钱。打开后新歌也只用系统翻译。", "Usually not needed: translated songs read the archive, and Chinese songs and languages set to skip cost nothing anyway. When on, new songs use only system translation."))
-                        .font(.caption)
+            DisclosureGroup(isExpanded: $showsUsageDetails) {
+                Divider()
+                    .padding(.vertical, 2)
+                if ledger.entries.isEmpty {
+                    Text(tr("还没有用 API 翻译过歌。", "No songs translated with an API yet."))
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Picker(tr("显示货币", "Display currency"), selection: $preferences.displayCurrency) {
-                ForEach(Currency.allCases) { currency in
-                    Text("\(currency.title) \(currency.symbol)").tag(currency)
-                }
-            }
-            RatesRow(model: model)
-            HStack {
-                Menu(tr("核对官方价格", "Check Official Prices")) {
-                    ForEach(ModelPricing.pricePages, id: \.service) { page in
-                        Button(page.service + tr(" 价目页", " pricing page")) { NSWorkspace.shared.open(page.url) }
+                } else {
+                    ForEach(ledger.entries) { entry in
+                        UsageRow(model: model, entry: entry)
+                    }
+                    LabeledContent(tr("合计", "Total")) {
+                        Text(totalCostText(ledger: ledger, total: totalEstimate, preferences: preferences))
+                            .monospacedDigit()
                     }
                 }
-                .menuStyle(.button)
-                .fixedSize()
-                Spacer()
-                Button(tr("清零统计", "Reset Statistics")) { model.usage.reset() }
-                    .disabled(ledger.entries.isEmpty && ledger.archiveHits == 0)
+                LabeledContent(tr("存档命中", "Archive hits")) {
+                    Text(tr("\(ledger.archiveHits) 次（0 消耗）", "\(ledger.archiveHits) (no cost)"))
+                        .monospacedDigit()
+                }
+                // A spending stop, not something to manage day to day: songs
+                // already translated, Chinese songs and skipped languages never
+                // cost anything anyway.
+                Toggle(isOn: $preferences.translationAPIPaused) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("暂时不用付费翻译", "Pause paid translation"))
+                        Text(tr("平时不用开：翻过的歌读存档，中文歌和设成不翻的语言本来就不花钱。打开后新歌也只用系统翻译。", "Usually not needed: translated songs read the archive, and Chinese songs and languages set to skip cost nothing anyway. When on, new songs use only system translation."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Picker(tr("显示货币", "Display currency"), selection: $preferences.displayCurrency) {
+                    ForEach(Currency.allCases) { currency in
+                        Text("\(currency.title) \(currency.symbol)").tag(currency)
+                    }
+                }
+                RatesRow(model: model)
+                HStack {
+                    Menu(tr("核对官方价格", "Check Official Prices")) {
+                        ForEach(ModelPricing.pricePages, id: \.service) { page in
+                            Button(page.service + tr(" 价目页", " pricing page")) { NSWorkspace.shared.open(page.url) }
+                        }
+                    }
+                    .menuStyle(.button)
+                    .fixedSize()
+                    Spacer()
+                    Button(tr("清零统计", "Reset Statistics")) { model.usage.reset() }
+                        .disabled(ledger.entries.isEmpty && ledger.archiveHits == 0)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(tr("用量明细与单价", "Usage & price details"))
+                    Spacer()
+                    if !showsUsageDetails {
+                        Text(usageSummaryText(ledger: ledger, total: totalEstimate, preferences: preferences))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
             }
         } header: {
             Text(tr("用量和花费", "Usage and cost"))
         } footer: {
             SettingsNote(
-                tr("按官方价目估算，以账单为准。点单价可以改。", "Estimated from official prices; your bill is the final word. Click a price to change it."),
-                details: tr("内置单价 \(ModelPricing.checkedOn) 核对。DeepSeek 按白天高峰价算，夜间时段半价；Gemini 3.8 Flash 到 2026 年底是优惠价。点某个模型的单价可以改成你账单上的价格，也可以用人民币等货币填，只影响之后的统计。\n\n各家没有公开的「查价格」接口，网页改版又快，所以 Lyris 不自动联网抓价格：点「核对官方价格」打开价目页，对一下就行。花费按美元记账，换显示货币只换算显示，改汇率不会改动已有记录。", "Built-in prices were checked on \(ModelPricing.checkedOn). DeepSeek is counted at the daytime peak price (nights are half price); Gemini 3.8 Flash has a promotional price until the end of 2026. Click a model’s price to change it to what your bill shows, in yuan or another currency if you like; it only affects later statistics.\n\nThe services have no public price-lookup API and their pages change often, so Lyris does not fetch prices online: click “Check Official Prices” to open the pricing pages and compare. Costs are recorded in US dollars; changing the display currency only converts what is shown, and changing exchange rates does not alter existing records.")
+                tr("按官方价目估算，以账单为准；修改或补全单价会自动按已有 token 回算。", "Estimated from official prices; your bill is the final word. Built-in or custom prices recalculate recorded tokens automatically."),
+                details: tr("内置单价 \(ModelPricing.checkedOn) 核对，覆盖主流 OpenAI（含 GPT-6 系列）、Gemini（含 Gemini 4 系列）、Claude、DeepSeek 与通义千问模型。DeepSeek 按白天高峰价算，夜间时段半价；Gemini 3.8 Flash 到 2026 年底是优惠价。点某个模型的单价可以改成你账单上的价格，也可以用人民币等货币填，会自动按该模型已记录的 token 重新估算花费。\n\n各家没有公开的「查价格」接口，网页改版又快，所以 Lyris 不自动联网抓价格：点「核对官方价格」打开价目页，对一下就行。花费按美元记账，换显示货币只换算显示，改汇率不会改动历史已记账目。", "Built-in prices were checked on \(ModelPricing.checkedOn), covering mainstream OpenAI (including GPT-6), Gemini (including Gemini 4), Claude, DeepSeek and Qwen models. DeepSeek is counted at the daytime peak price (nights are half price); Gemini 3.8 Flash has a promotional price until the end of 2026. Click a model’s price to enter what your bill shows, in yuan or another currency; Lyris automatically recalculates the estimate from that model’s recorded tokens.\n\nThe services have no public price-lookup API and their pages change often, so Lyris does not fetch prices online: click “Check Official Prices” to open the pricing pages and compare. Costs are recorded in US dollars; changing the display currency only converts what is shown, and changing exchange rates does not alter already-priced records.")
             )
         }
+    }
+
+    private func totalCostText(ledger: UsageLedger, total: UsageCostEstimate, preferences: Preferences) -> String {
+        let countLabel: String
+        if ledger.totalSongs > 0 {
+            countLabel = tr("\(ledger.totalSongs) 首", "\(ledger.totalSongs) songs")
+        } else {
+            countLabel = tr("\(ledger.totalExplanations) 次解释", "\(ledger.totalExplanations) explanations")
+        }
+        let calls = max(1, ledger.totalCalls)
+        if total.unpricedCalls >= calls && total.dollars == 0 {
+            return countLabel + tr(" · 单价未知", " · price unknown")
+        }
+        let money = tr("约 ", "about ") + preferences.money(total.dollars)
+        if total.unpricedCalls > 0 {
+            return countLabel + " · " + money + tr("（\(total.unpricedCalls) 次没算）", " (\(total.unpricedCalls) unpriced)")
+        }
+        return countLabel + " · " + money
+    }
+
+    private func usageSummaryText(ledger: UsageLedger, total: UsageCostEstimate, preferences: Preferences) -> String {
+        var parts: [String] = []
+        if !ledger.entries.isEmpty {
+            parts.append(totalCostText(ledger: ledger, total: total, preferences: preferences))
+        }
+        if ledger.archiveHits > 0 {
+            parts.append(tr("命中 \(ledger.archiveHits) 次", "\(ledger.archiveHits) hits"))
+        }
+        if preferences.translationAPIPaused {
+            parts.append(tr("已暂停付费", "Paid paused"))
+        }
+        if parts.isEmpty {
+            return tr("暂无 API 消费记录", "No API usage yet")
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: Key and test
@@ -2170,9 +2234,20 @@ private struct UsageRow: View {
     }
 
     private var costText: String {
-        if entry.unpricedSongs == entry.songs { return tr("单价未知", "Price unknown") }
-        let cost = tr("约 ", "about ") + model.preferences.money(entry.cost)
-        return entry.unpricedSongs > 0 ? cost + tr("（\(entry.unpricedSongs) 首没算）", " (\(entry.unpricedSongs) songs not counted)") : cost
+        let resolved = model.preferences.resolvedPrice(for: entry.model)
+        let estimate = entry.estimatedCost(
+            price: resolved.price,
+            isCustomPrice: resolved.isCustom,
+            rates: model.preferences.exchangeRates
+        )
+        let calls = max(1, entry.totalCalls)
+        if estimate.unpricedCalls >= calls && estimate.dollars == 0 {
+            return tr("单价未知", "Price unknown")
+        }
+        let cost = tr("约 ", "about ") + model.preferences.money(estimate.dollars)
+        return estimate.unpricedCalls > 0
+            ? cost + tr("（\(estimate.unpricedCalls) 首没算）", " (\(estimate.unpricedCalls) songs not counted)")
+            : cost
     }
 
     private var priceText: String {
@@ -2207,16 +2282,18 @@ private struct PriceEditor: View {
                     model.preferences.modelPrices[ModelPricing.normalized(modelName)] = nil
                     dismiss()
                 }
+                .disabled(model.preferences.modelPrices[ModelPricing.normalized(modelName)] == nil)
                 Spacer()
                 Button(tr("保存", "Save")) {
-                    if let inputPrice = Double(input), let outputPrice = Double(output) {
+                    if let inputPrice = Double(input), let outputPrice = Double(output),
+                       inputPrice >= 0, outputPrice >= 0 {
                         model.preferences.modelPrices[ModelPricing.normalized(modelName)] =
                             ModelPrice(inputPerMillion: inputPrice, outputPerMillion: outputPrice, currency: currency)
                     }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(Double(input) == nil || Double(output) == nil)
+                .disabled((Double(input) ?? -1) < 0 || (Double(output) ?? -1) < 0)
             }
         }
         .padding(16)
