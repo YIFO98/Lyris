@@ -19,25 +19,28 @@ struct ListeningHistorySettingsView: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         @Bindable var history = model.history
+        let availability = history.sourceAvailability
         let summary = history.summary(
             topTracksLimit: isRankingsExpanded ? 20 : ListeningHistoryAnalytics.topTracksLimit,
-            topArtistsLimit: isRankingsExpanded ? 10 : ListeningHistoryAnalytics.topArtistsLimit
+            topArtistsLimit: isRankingsExpanded ? 10 : ListeningHistoryAnalytics.topArtistsLimit,
+            availability: availability
         )
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
                 headerCard(preferences: preferences, history: history)
-                filterAndActionsCard(history: history, summary: summary)
-                statsGrid(summary: summary)
+                filterAndActionsCard(history: history, summary: summary, availability: availability)
+                statsGrid(summary: summary, availability: availability)
                 if summary.totalPlays > 0 {
                     rankingsCard(summary: summary)
                 }
-                tracksSection(history: history, summary: summary)
+                tracksSection(history: history, summary: summary, availability: availability)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
         .onAppear {
+            history.reconcileSourceFilter()
             history.refreshFromDisk(quiet: true)
         }
         .onChange(of: history.selectedRange) { _, _ in pageIndex = 0 }
@@ -156,13 +159,14 @@ struct ListeningHistorySettingsView: View {
 
     private func filterAndActionsCard(
         history: ListeningHistoryController,
-        summary: ListeningStatsSummary
+        summary: ListeningStatsSummary,
+        availability: ListeningHistoryAnalytics.SourceAvailability
     ) -> some View {
         @Bindable var history = history
         let rangeTitle = history.selectedRange.title
-        let scopeTag: String = history.sourceFilter == .all
+        let scopeTag: String = (!availability.showsSourceSelector || summary.sourceFilter == .all)
             ? rangeTitle
-            : "\(rangeTitle) · \(history.sourceFilter.title)"
+            : "\(rangeTitle) · \(summary.sourceFilter.title)"
 
         return FootprintGlassCard(padding: 12) {
             VStack(alignment: .leading, spacing: 9) {
@@ -195,22 +199,24 @@ struct ListeningHistorySettingsView: View {
                     .frame(height: 27)
                 }
 
-                HStack(spacing: 8) {
-                    Text(tr("来源", "Player"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .frame(width: 42, alignment: .leading)
-                    HStack(spacing: 5) {
-                        ForEach(ListeningSourceFilter.allCases) { filter in
-                            Button(filter.title) {
-                                withAnimation(.easeOut(duration: 0.16)) {
-                                    history.sourceFilter = filter
+                if availability.showsSourceSelector {
+                    HStack(spacing: 8) {
+                        Text(tr("来源", "Player"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .frame(width: 42, alignment: .leading)
+                        HStack(spacing: 5) {
+                            ForEach(availability.availableFilters) { filter in
+                                Button(filter.title) {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        history.sourceFilter = filter
+                                    }
                                 }
+                                .buttonStyle(ChipButtonStyle(selected: history.sourceFilter == filter))
                             }
-                            .buttonStyle(ChipButtonStyle(selected: history.sourceFilter == filter))
                         }
+                        Spacer(minLength: 4)
                     }
-                    Spacer(minLength: 4)
                 }
 
                 Rectangle()
@@ -266,8 +272,19 @@ struct ListeningHistorySettingsView: View {
 
     // MARK: - 3. Offline Statistics Cards
 
-    private func statsGrid(summary: ListeningStatsSummary) -> some View {
-        VStack(spacing: 10) {
+    private func statsGrid(
+        summary: ListeningStatsSummary,
+        availability: ListeningHistoryAnalytics.SourceAvailability
+    ) -> some View {
+        let tracksSubtitle: String = {
+            if !availability.showsSourceSelector {
+                return availability.showsAppleMusic ? "Apple Music" : "Spotify"
+            }
+            return summary.sourceFilter == .all
+                ? tr("跨播放器合计", "Across players")
+                : summary.sourceFilter.title
+        }()
+        return VStack(spacing: 10) {
             HStack(spacing: 10) {
                 MetricTile(
                     icon: "play.circle.fill",
@@ -281,9 +298,7 @@ struct ListeningHistorySettingsView: View {
                     accent: BrandBackdrop.magenta,
                     title: tr("听过不同曲目数", "Unique Tracks"),
                     value: tr("\(summary.uniqueTracks) 首", "\(summary.uniqueTracks)"),
-                    subtitle: summary.sourceFilter == .all
-                        ? tr("跨播放器合计", "Across players")
-                        : summary.sourceFilter.title
+                    subtitle: tracksSubtitle
                 )
             }
             HStack(spacing: 10) {
@@ -296,7 +311,7 @@ struct ListeningHistorySettingsView: View {
                         ? tr("按实际播放秒数累计", "Actual audio time played")
                         : tr("暂无播放记录", "No plays in period")
                 )
-                SourceShareTile(summary: summary)
+                SourceShareTile(summary: summary, availability: availability)
             }
         }
     }
@@ -431,7 +446,8 @@ struct ListeningHistorySettingsView: View {
 
     private func tracksSection(
         history: ListeningHistoryController,
-        summary: ListeningStatsSummary
+        summary: ListeningStatsSummary,
+        availability: ListeningHistoryAnalytics.SourceAvailability
     ) -> some View {
         let page = ListeningHistoryAnalytics.filterAndPaginate(
             items: summary.items,
@@ -527,10 +543,22 @@ struct ListeningHistorySettingsView: View {
                             Text(tr("当前筛选范围内还没有听歌记录", "No listening records in this filter range"))
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.85))
-                            Text(tr(
-                                "在 Apple Music 或 Spotify 实际播放一首歌满 30 秒（短曲满半首），记录就会自动保存在本机。",
-                                "Play any song in Apple Music or Spotify for at least 30 seconds (or 50% of a short song) to record it locally."
-                            ))
+                            Text(
+                                availability.showsSourceSelector
+                                    ? tr(
+                                        "在 Apple Music 或 Spotify 实际播放一首歌满 30 秒（短曲满半首），记录就会自动保存在本机。",
+                                        "Play any song in Apple Music or Spotify for at least 30 seconds (or 50% of a short song) to record it locally."
+                                    )
+                                    : availability.showsAppleMusic
+                                        ? tr(
+                                            "在 Apple Music 实际播放一首歌满 30 秒（短曲满半首），记录就会自动保存在本机。",
+                                            "Play any song in Apple Music for at least 30 seconds (or 50% of a short song) to record it locally."
+                                        )
+                                        : tr(
+                                            "在 Spotify 实际播放一首歌满 30 秒（短曲满半首），记录就会自动保存在本机。",
+                                            "Play any song in Spotify for at least 30 seconds (or 50% of a short song) to record it locally."
+                                        )
+                            )
                             .font(.system(size: 11.2))
                             .foregroundStyle(.white.opacity(0.56))
                             .multilineTextAlignment(.center)
@@ -782,11 +810,14 @@ private struct MetricTile: View {
 
 private struct SourceShareTile: View {
     let summary: ListeningStatsSummary
+    let availability: ListeningHistoryAnalytics.SourceAvailability
 
     var body: some View {
         let amPct = Int((summary.appleMusicShare * 100).rounded())
         let spPct = max(0, 100 - amPct)
         let hasPlays = (summary.appleMusicPlays + summary.spotifyPlays) > 0
+        let showsAppleMusic = availability.showsAppleMusic || summary.appleMusicPlays > 0
+        let showsSpotify = availability.showsSpotify || summary.spotifyPlays > 0
 
         return FootprintGlassCard(padding: 12) {
             VStack(alignment: .leading, spacing: 7) {
@@ -802,15 +833,19 @@ private struct SourceShareTile: View {
 
                 if hasPlays {
                     HStack(spacing: 10) {
-                        HStack(spacing: 4) {
-                            Circle().fill(BrandBackdrop.coral).frame(width: 6, height: 6)
-                            Text("Apple Music \(amPct)%")
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        if showsAppleMusic {
+                            HStack(spacing: 4) {
+                                Circle().fill(BrandBackdrop.coral).frame(width: 6, height: 6)
+                                Text("Apple Music \(amPct)%")
+                                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            }
                         }
-                        HStack(spacing: 4) {
-                            Circle().fill(BrandBackdrop.teal).frame(width: 6, height: 6)
-                            Text("Spotify \(spPct)%")
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        if showsSpotify {
+                            HStack(spacing: 4) {
+                                Circle().fill(BrandBackdrop.teal).frame(width: 6, height: 6)
+                                Text("Spotify \(spPct)%")
+                                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            }
                         }
                     }
                     .lineLimit(1)
@@ -834,10 +869,7 @@ private struct SourceShareTile: View {
                     }
                     .frame(height: 6)
 
-                    Text(tr(
-                        "Apple Music \(summary.appleMusicPlays) 次 · Spotify \(summary.spotifyPlays) 次",
-                        "Apple Music \(summary.appleMusicPlays) · Spotify \(summary.spotifyPlays)"
-                    ))
+                    Text(breakdownText(showsAppleMusic: showsAppleMusic, showsSpotify: showsSpotify))
                     .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.48))
                     .lineLimit(1)
@@ -845,11 +877,36 @@ private struct SourceShareTile: View {
                     Text("—")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white.opacity(0.5))
-                    Text(tr("Apple Music / Spotify", "Apple Music / Spotify"))
+                    Text(emptySourcesLabel(showsAppleMusic: showsAppleMusic, showsSpotify: showsSpotify))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.48))
                 }
             }
+        }
+    }
+
+    private func breakdownText(showsAppleMusic: Bool, showsSpotify: Bool) -> String {
+        switch (showsAppleMusic, showsSpotify) {
+        case (true, true):
+            return tr(
+                "Apple Music \(summary.appleMusicPlays) 次 · Spotify \(summary.spotifyPlays) 次",
+                "Apple Music \(summary.appleMusicPlays) · Spotify \(summary.spotifyPlays)"
+            )
+        case (true, false):
+            return tr("Apple Music \(summary.appleMusicPlays) 次", "Apple Music \(summary.appleMusicPlays)")
+        case (false, true):
+            return tr("Spotify \(summary.spotifyPlays) 次", "Spotify \(summary.spotifyPlays)")
+        case (false, false):
+            return "—"
+        }
+    }
+
+    private func emptySourcesLabel(showsAppleMusic: Bool, showsSpotify: Bool) -> String {
+        switch (showsAppleMusic, showsSpotify) {
+        case (true, true): return "Apple Music / Spotify"
+        case (true, false): return "Apple Music"
+        case (false, true): return "Spotify"
+        case (false, false): return "Apple Music"
         }
     }
 }

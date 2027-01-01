@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import LyrisKit
 
 struct Artwork: @unchecked Sendable {
     let image: NSImage
@@ -81,15 +82,12 @@ enum ArtworkPalette {
 
 /// Downloads cover art over an isolated ephemeral session (no cookies, no disk
 /// cache, HTTPS-only with domain-checked redirects and size cap) and keeps the
-/// last few remote covers in memory. Mutable local `file://` exports are always
-/// decoded fresh from disk so updated Music.app covers are never masked by stale
-/// path-keyed entries.
+/// last few remote covers in memory. Music.app data is decoded fresh.
 actor ArtworkLoader {
     private static let maximumRemoteBytes = 10 * 1024 * 1024
-    /// Native Music.app covers arrive as uncompressed TIFF/PNG on disk (e.g.
-    /// 2048×2048 RGBA TIFF ≈ 16 MiB), so keep local `file://` exports separate
-    /// from the 10 MiB remote download cap while still bounding malformed files.
-    private static let maximumLocalNativeBytes = 64 * 1024 * 1024
+    /// Native Music.app covers can be uncompressed (e.g. 2048×2048 RGBA
+    /// TIFF ≈ 16 MiB), so their cap stays separate from the remote one.
+    static let maximumLocalNativeBytes = 64 * 1024 * 1024
     private static let redirectDelegate = ArtworkRedirectDelegate()
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -109,37 +107,47 @@ actor ArtworkLoader {
     private let capacity = 24
     private let context = CIContext(options: [.workingColorSpace: NSNull()])
 
-    func artwork(for url: URL) async -> Artwork? {
+    func nativeArtwork(from data: Data) -> Artwork? {
+        guard !Task.isCancelled, !data.isEmpty, data.count <= Self.maximumLocalNativeBytes,
+              let image = NSImage(data: data) else { return nil }
+        return Artwork(image: image, tint: averageColor(of: data) ?? .darkGray)
+    }
+
+    func artwork(for url: URL, strictCatalogueHost: Bool = false, ignoreCache: Bool = false) async -> Artwork? {
+        guard !Task.isCancelled else { return nil }
         if url.isFileURL {
             if let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
                fileSize > Self.maximumLocalNativeBytes {
                 return nil
             }
-            guard let data = try? Data(contentsOf: url),
-                  !data.isEmpty,
-                  data.count <= Self.maximumLocalNativeBytes,
-                  let image = NSImage(data: data) else {
-                return nil
-            }
-            return Artwork(image: image, tint: averageColor(of: data) ?? .darkGray)
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return nativeArtwork(from: data)
         }
         guard url.scheme?.lowercased() == "https",
-              Self.isAllowedRemoteHost(url.host) else {
+              strictCatalogueHost ? MusicArtwork.isStrictCatalogueImage(url) : Self.isAllowedRemoteHost(url.host) else {
             return nil
         }
-        if let cached = cache[url] { return cached }
+        if !ignoreCache, let cached = cache[url] { return cached }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        if strictCatalogueHost {
+            let mutable = (request as NSURLRequest).mutableCopy() as! NSMutableURLRequest
+            URLProtocol.setProperty(true, forKey: ArtworkRedirectDelegate.strictCatalogueKey, in: mutable)
+            request = mutable as URLRequest
+        }
         guard let (data, response) = try? await Self.session.data(for: request),
+              !Task.isCancelled,
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
+              !strictCatalogueHost || MusicArtwork.isStrictCatalogueImage(http.url ?? url),
               !data.isEmpty,
               data.count <= Self.maximumRemoteBytes,
               let image = NSImage(data: data) else {
             return nil
         }
         let artwork = Artwork(image: image, tint: averageColor(of: data) ?? .darkGray)
+        guard !Task.isCancelled else { return nil }
         cache[url] = artwork
         order.append(url)
         if order.count > capacity {
@@ -186,6 +194,8 @@ actor ArtworkLoader {
 }
 
 private final class ArtworkRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let strictCatalogueKey = "LyrisStrictCatalogueHost"
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -193,9 +203,14 @@ private final class ArtworkRedirectDelegate: NSObject, URLSessionTaskDelegate, @
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
+        let requiresStrictMzstatic = task.originalRequest.flatMap {
+            URLProtocol.property(forKey: Self.strictCatalogueKey, in: $0) as? Bool
+        } == true
         guard let url = request.url,
               url.scheme?.lowercased() == "https",
-              ArtworkLoader.isAllowedRemoteHost(url.host) else {
+              ArtworkLoader.isAllowedRemoteHost(url.host),
+              !requiresStrictMzstatic || MusicArtwork.isStrictCatalogueImage(url),
+              !MusicArtwork.isCatalogueImage(task.originalRequest?.url) || MusicArtwork.isCatalogueImage(url) else {
             completionHandler(nil)
             return
         }

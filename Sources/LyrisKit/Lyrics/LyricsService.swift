@@ -40,7 +40,7 @@ public struct LyricsService: Sendable {
         let baseKey = track.lyricsKey
         let editionKey = track.editionStorageKey
         let editionQualifiers = MusicLibraryMatcher.recordingQualifiers(forTitle: track.title)
-        if let manual = await store.manualDocument(for: track) {
+        if let manual = await store.manualDocument(for: track, refreshIndex: refresh) {
             return .found(manual)
         }
 
@@ -287,6 +287,11 @@ public struct LyricsService: Sendable {
             // including when a custom resolver supplies the alternate names.
             return (resolved.filter {
                 !LyricsMatcher.hasConflictingAliasGuests(track, title: $0.title, artist: $0.artist)
+                    && !TextNormalizer.hasConflictingTitleSubtitle(track.title, $0.title)
+                    && !TextNormalizer.hasConflictingCreditDisambiguator(
+                        title: track.title, artist: track.artist,
+                        otherTitle: $0.title, otherArtist: $0.artist
+                    )
             }, false)
         } catch is CancellationError {
             if Task.isCancelled { throw CancellationError() }

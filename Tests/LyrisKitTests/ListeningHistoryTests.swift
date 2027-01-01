@@ -552,4 +552,105 @@ final class ListeningHistoryTests: XCTestCase {
         XCTAssertEqual(hit.pageIndex, 0)
         XCTAssertEqual(hit.items.first?.title, "晴天 Acoustic")
     }
+
+    // MARK: - 8. Dynamic Source Availability (Hide Uninstalled Empty Spotify)
+
+    func testSourceAvailabilityHidesSpotifyWhenUninstalledWithZeroPlays() {
+        let now = makeDate(2027, 1, 1, 10, 0, 0)
+        let amEntry = ListeningHistoryStore.StoredEntry(
+            fileURL: historyDirectory.appendingPathComponent("am.json"),
+            record: ListeningTrackRecord(
+                key: "apple:drip",
+                title: "DRIP",
+                artist: "BABYMONSTER",
+                album: "DRIP",
+                source: .appleMusic,
+                trackID: nil,
+                durationSeconds: 180,
+                totalPlays: 3,
+                plays: [ListeningPlayEvent(playedAt: now, listenedSeconds: 180)]
+            )
+        )
+
+        let amOnly = ListeningHistoryAnalytics.sourceAvailability(
+            entries: [amEntry],
+            appleMusicInstalled: true,
+            spotifyInstalled: false
+        )
+        XCTAssertTrue(amOnly.showsAppleMusic)
+        XCTAssertFalse(amOnly.showsSpotify)
+        XCTAssertFalse(amOnly.showsSourceSelector)
+        XCTAssertEqual(amOnly.availableFilters, [.all, .appleMusic])
+        XCTAssertEqual(amOnly.normalizedFilter(.spotify), .all)
+        XCTAssertEqual(amOnly.normalizedFilter(.appleMusic), .all)
+        XCTAssertEqual(amOnly.normalizedFilter(.all), .all)
+
+        // Keeping legacy Spotify history still shows Spotify even after uninstalling the app.
+        let spEntry = ListeningHistoryStore.StoredEntry(
+            fileURL: historyDirectory.appendingPathComponent("sp.json"),
+            record: ListeningTrackRecord(
+                key: "spotify:old",
+                title: "Old Track",
+                artist: "Artist",
+                album: "Album",
+                source: .spotify,
+                trackID: nil,
+                durationSeconds: 180,
+                totalPlays: 1,
+                plays: [ListeningPlayEvent(playedAt: now, listenedSeconds: 180)]
+            )
+        )
+        let withLegacySpotify = ListeningHistoryAnalytics.sourceAvailability(
+            entries: [amEntry, spEntry],
+            appleMusicInstalled: true,
+            spotifyInstalled: false
+        )
+        XCTAssertTrue(withLegacySpotify.showsAppleMusic)
+        XCTAssertTrue(withLegacySpotify.showsSpotify)
+        XCTAssertTrue(withLegacySpotify.showsSourceSelector)
+        XCTAssertEqual(withLegacySpotify.availableFilters, [.all, .appleMusic, .spotify])
+        XCTAssertEqual(withLegacySpotify.normalizedFilter(.spotify), .spotify)
+
+        // Installed Spotify with zero history still exposes the Spotify selector.
+        let installedSpotify = ListeningHistoryAnalytics.sourceAvailability(
+            entries: [amEntry],
+            appleMusicInstalled: true,
+            spotifyInstalled: true
+        )
+        XCTAssertTrue(installedSpotify.showsSourceSelector)
+        XCTAssertTrue(installedSpotify.showsSpotify)
+
+        // Empty-play Spotify stub does not falsely keep Spotify visible when uninstalled.
+        let emptySpEntry = ListeningHistoryStore.StoredEntry(
+            fileURL: historyDirectory.appendingPathComponent("sp-empty.json"),
+            record: ListeningTrackRecord(
+                key: "spotify:empty",
+                title: "Cleared",
+                artist: "Artist",
+                album: "Album",
+                source: .spotify,
+                trackID: nil,
+                durationSeconds: 180,
+                totalPlays: 0,
+                plays: []
+            )
+        )
+        let clearedSpotify = ListeningHistoryAnalytics.sourceAvailability(
+            entries: [amEntry, emptySpEntry],
+            appleMusicInstalled: true,
+            spotifyInstalled: false
+        )
+        XCTAssertFalse(clearedSpotify.showsSpotify)
+        XCTAssertFalse(clearedSpotify.showsSourceSelector)
+
+        // Fallback when neither app is installed and no history exists keeps Apple Music.
+        let fallback = ListeningHistoryAnalytics.sourceAvailability(
+            entries: [],
+            appleMusicInstalled: false,
+            spotifyInstalled: false
+        )
+        XCTAssertTrue(fallback.showsAppleMusic)
+        XCTAssertFalse(fallback.showsSpotify)
+        XCTAssertEqual(fallback.normalizedFilter(.spotify), .all)
+    }
 }

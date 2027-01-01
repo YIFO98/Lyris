@@ -74,10 +74,11 @@ struct PlayerBridge: Sendable {
 
     /// Returns `notrunning`, `stopped`, or a line for `SpotifyScriptOutput`
     /// or `MusicScriptOutput`.
-    func readState() async throws -> String {
+    func readState(expectedPID: pid_t? = nil) async throws -> String {
         let source = source
         return try await Self.events.perform {
             guard let app = Self.target(source) else { return "notrunning" }
+            if let expectedPID, app.processID != expectedPID { return "notrunning" }
             return try Self.guarded(app) {
                 switch source {
                 case .spotify: return try Self.spotifyState(app)
@@ -212,52 +213,52 @@ struct PlayerBridge: Sendable {
         return output ?? ""
     }
 
-    /// Writes the playing song's cover to `path`. Music has no cover
-    /// address like Spotify's, only the image data. When an online stream
-    /// (`URL track`) gives no cover of its own, checks a matching library
-    /// or playlist track before falling back to online lookup.
-    func exportArtwork(
-        to path: String,
-        includeLibraryFallback: Bool = true,
-        expectedTrackID: String? = nil
-    ) async -> Bool {
-        guard source == .appleMusic else { return false }
-        let written = try? await Self.slowEvents.perform {
-            guard var app = Self.target(.appleMusic) else { return false }
-            app.timeout = 5
-            let currentTrack = AppleEventTarget.property(Music.currentTrack)
-            if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
-                return false
-            }
-            if let data = Self.artworkData(of: currentTrack, in: app) {
-                if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
-                    return false
-                }
-                return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
-            }
-            if includeLibraryFallback,
-               (try? Self.value(app, currentTrack))?.objectClassCode == Music.urlTrack {
-                let title = (try? Self.value(app, AppleEventTarget.property(Music.name, of: currentTrack)))?.scriptText ?? ""
-                let artist = (try? Self.value(app, AppleEventTarget.property(Music.artist, of: currentTrack)))?.scriptText ?? ""
-                let durationText = (try? Self.value(app, AppleEventTarget.property(Music.duration, of: currentTrack)))?.scriptNumber ?? ""
-                if !title.isEmpty,
-                   let libTrack = Self.findLibraryTrack(
-                       app,
-                       title: title,
-                       artist: artist,
-                       duration: Double(durationText) ?? 0,
-                       includeUserPlaylists: true
-                   ),
-                   let data = Self.artworkData(of: libTrack, in: app) {
-                    if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
-                        return false
+    struct MusicArtworkRead: Sendable {
+        let data: Data
+        let fromLibrary: Bool
+    }
+
+    /// A floating radio track can change songs without changing persistent ID.
+    /// Bracket the read with all of the metadata and pass the bytes directly to
+    /// the decoder so successive generations never share an exported file.
+    func readMusicArtwork(for track: Track, includeLibraryFallback: Bool) async -> MusicArtworkRead? {
+        guard source == .appleMusic, !Task.isCancelled else { return nil }
+        let expected = MusicArtworkIdentity(track)
+        let cancellation = CancellationFlag()
+        return await withTaskCancellationHandler {
+            try? await Self.slowEvents.perform { () -> MusicArtworkRead? in
+                guard let app = Self.target(.appleMusic), !cancellation.isCancelled else { return nil }
+                let current = AppleEventTarget.property(Music.currentTrack)
+                func stillPlaying() throws -> Bool {
+                    guard !cancellation.isCancelled else { return false }
+                    func field(_ code: FourCharCode) throws -> NSAppleEventDescriptor? {
+                        try Self.value(app, AppleEventTarget.property(code, of: current))
                     }
-                    return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+                    return try MusicArtworkIdentity(
+                        persistentID: field(Music.persistentID)?.scriptText ?? "",
+                        title: field(Music.name)?.scriptText ?? "",
+                        artist: field(Music.artist)?.scriptText ?? "",
+                        album: field(Music.album)?.scriptText ?? "",
+                        duration: Double(field(Music.duration)?.scriptNumber ?? "") ?? 0
+                    ) == expected
                 }
+                guard try stillPlaying() else { return nil }
+                if let data = Self.artworkData(of: current, in: app) {
+                    guard try stillPlaying() else { return nil }
+                    return MusicArtworkRead(data: data, fromLibrary: false)
+                }
+                guard includeLibraryFallback, !cancellation.isCancelled,
+                      !track.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      MusicArtwork.hasArtist(track.artist),
+                      !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      try Self.value(app, current)?.objectClassCode == Music.urlTrack,
+                      let data = Self.libraryArtwork(for: track, in: app, cancellation: cancellation),
+                      try stillPlaying() else { return nil }
+                return MusicArtworkRead(data: data, fromLibrary: true)
             }
-            return false
+        } onCancel: {
+            cancellation.cancel()
         }
-        return written ?? false
     }
 
     private static func matchesExpectedTrackID(
@@ -312,28 +313,176 @@ struct PlayerBridge: Sendable {
 
     /// Music only: reads custom / ID3 lyrics embedded on the playing track
     /// (`lyrics of current track`), returning nil for streaming tracks that
-    /// carry none.
+    /// carry none. Verifies full track identity both before and after reading
+    /// (including library fallback) so radio same-ID switches or mid-read
+    /// changes never attach another song's embedded lyrics to the current track.
     func readCurrentTrackLyrics(expectedTrackID: String?) async -> String? {
         guard source == .appleMusic else { return nil }
+        let expectedTrack = Self.expectedLyricsTrack
         let text = try? await Self.slowEvents.perform { () -> String? in
             guard let app = Self.target(.appleMusic) else { return nil }
-            let currentTrack = AppleEventTarget.property(Music.currentTrack)
-            if let expectedTrackID, !Self.matchesExpectedTrackID(expectedTrackID, currentTrack: currentTrack, in: app) {
-                return nil
-            }
-            let direct = (try? Self.value(app, AppleEventTarget.property(Music.lyrics, of: currentTrack)))?.scriptText
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !direct.isEmpty { return direct }
 
-            if (try? Self.value(app, currentTrack))?.objectClassCode == Music.urlTrack {
-                let title = (try? Self.value(app, AppleEventTarget.property(Music.name, of: currentTrack)))?.scriptText ?? ""
-                let artist = (try? Self.value(app, AppleEventTarget.property(Music.artist, of: currentTrack)))?.scriptText ?? ""
-                let durationText = (try? Self.value(app, AppleEventTarget.property(Music.duration, of: currentTrack)))?.scriptNumber ?? ""
-                if !title.isEmpty,
-                   let libTrack = Self.findLibraryTrack(app, title: title, artist: artist, duration: Double(durationText) ?? 0) {
-                    let fromLib = (try? Self.value(app, AppleEventTarget.property(Music.lyrics, of: libTrack)))?.scriptText
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if !fromLib.isEmpty { return fromLib }
+            struct ExpectedLyricsIdentity {
+                var persistentID: String
+                var title: String
+                var artist: String
+                var album: String
+                var duration: TimeInterval
+            }
+
+            let expected: ExpectedLyricsIdentity? = {
+                if let expectedTrack {
+                    let target = MusicTrackTarget(track: expectedTrack)
+                    return ExpectedLyricsIdentity(
+                        persistentID: target.persistentID,
+                        title: target.title,
+                        artist: target.artist,
+                        album: expectedTrack.album,
+                        duration: target.duration
+                    )
+                }
+                guard let expectedTrackID, expectedTrackID.hasPrefix(MusicScriptOutput.idPrefix) else {
+                    return nil
+                }
+                let body = String(expectedTrackID.dropFirst(MusicScriptOutput.idPrefix.count))
+                if body.contains("|") {
+                    let parts = body.components(separatedBy: "|")
+                    return ExpectedLyricsIdentity(
+                        persistentID: "",
+                        title: parts.first ?? "",
+                        artist: parts.count > 1 ? parts[1] : "",
+                        album: parts.count > 2 ? parts[2] : "",
+                        duration: parts.count > 3 ? (Double(parts[3]) ?? 0) : 0
+                    )
+                }
+                let wantedPID = body.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !wantedPID.isEmpty else {
+                    return ExpectedLyricsIdentity(persistentID: "", title: "", artist: "", album: "", duration: 0)
+                }
+                let observed = Self.observedTrackLock.withLock { Self.lastObservedMusicTrack }
+                if let observed,
+                   observed.appPID == app.processID,
+                   observed.persistentID == wantedPID {
+                    return ExpectedLyricsIdentity(
+                        persistentID: wantedPID,
+                        title: observed.title,
+                        artist: observed.artist,
+                        album: observed.album,
+                        duration: observed.duration
+                    )
+                }
+                return ExpectedLyricsIdentity(persistentID: wantedPID, title: "", artist: "", album: "", duration: 0)
+            }()
+
+            func readVerifiedSnapshot() -> (snapshot: MusicTrackSnapshot, album: String)? {
+                guard let snapshot = try? Self.readConsistentCurrentTrackSnapshot(in: app) else {
+                    return nil
+                }
+                let album = (try? Self.value(app, AppleEventTarget.property(Music.album, of: snapshot.specifier)))?.scriptText ?? ""
+                if !snapshot.isConcrete {
+                    let pidRecheck = ((try? Self.value(app, AppleEventTarget.property(Music.persistentID, of: snapshot.specifier)))?.scriptText ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let titleRecheck = (try? Self.value(app, AppleEventTarget.property(Music.name, of: snapshot.specifier)))?.scriptText ?? ""
+                    let artistRecheck = (try? Self.value(app, AppleEventTarget.property(Music.artist, of: snapshot.specifier)))?.scriptText ?? ""
+                    guard pidRecheck == snapshot.persistentID,
+                          titleRecheck == snapshot.title,
+                          artistRecheck == snapshot.artist else {
+                        return nil
+                    }
+                }
+                if let expected {
+                    if expected.persistentID.isEmpty && expected.title.isEmpty {
+                        return nil
+                    }
+                    if !expected.persistentID.isEmpty {
+                        guard !snapshot.persistentID.isEmpty else { return nil }
+                        if !snapshot.isConcrete || expected.title.isEmpty {
+                            guard snapshot.persistentID == expected.persistentID else { return nil }
+                        }
+                    }
+                    if !expected.title.isEmpty {
+                        guard MusicLibraryMatcher.isSamePlayingSong(
+                            persistentID: expected.persistentID,
+                            title: expected.title,
+                            artist: expected.artist,
+                            duration: expected.duration,
+                            asPersistentID: snapshot.persistentID,
+                            title: snapshot.title,
+                            artist: snapshot.artist,
+                            duration: snapshot.duration
+                        ) else {
+                            return nil
+                        }
+                    }
+                    if !expected.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       !album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       !MusicArtwork.sameAlbum(expected.album, album) {
+                        return nil
+                    }
+                }
+                return (snapshot, album)
+            }
+
+            func snapshotsAgree(
+                _ before: (snapshot: MusicTrackSnapshot, album: String),
+                _ after: (snapshot: MusicTrackSnapshot, album: String)
+            ) -> Bool {
+                if !before.snapshot.isConcrete,
+                   !before.snapshot.persistentID.isEmpty,
+                   !after.snapshot.persistentID.isEmpty,
+                   before.snapshot.persistentID != after.snapshot.persistentID {
+                    return false
+                }
+                guard MusicLibraryMatcher.isSamePlayingSong(
+                    persistentID: before.snapshot.persistentID,
+                    title: before.snapshot.title,
+                    artist: before.snapshot.artist,
+                    duration: before.snapshot.duration,
+                    asPersistentID: after.snapshot.persistentID,
+                    title: after.snapshot.title,
+                    artist: after.snapshot.artist,
+                    duration: after.snapshot.duration
+                ) else {
+                    return false
+                }
+                if !before.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !after.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !MusicArtwork.sameAlbum(before.album, after.album) {
+                    return false
+                }
+                return true
+            }
+
+            guard let before = readVerifiedSnapshot() else { return nil }
+            let direct = (try? Self.value(app, AppleEventTarget.property(Music.lyrics, of: before.snapshot.specifier)))?.scriptText
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !direct.isEmpty {
+                guard let after = readVerifiedSnapshot(), snapshotsAgree(before, after) else {
+                    return nil
+                }
+                return direct
+            }
+
+            if before.snapshot.trackClass == Music.urlTrack,
+               !before.snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               MusicLibraryMatcher.hasReliableRecordingIdentity(
+                   title: before.snapshot.title,
+                   artist: before.snapshot.artist,
+                   duration: before.snapshot.duration
+               ),
+               let libTrack = Self.findLibraryTrack(
+                   app,
+                   title: before.snapshot.title,
+                   artist: before.snapshot.artist,
+                   duration: before.snapshot.duration
+               ) {
+                let fromLib = (try? Self.value(app, AppleEventTarget.property(Music.lyrics, of: libTrack)))?.scriptText
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !fromLib.isEmpty {
+                    guard let after = readVerifiedSnapshot(), snapshotsAgree(before, after) else {
+                        return nil
+                    }
+                    return fromLib
                 }
             }
             return nil
@@ -606,8 +755,25 @@ struct PlayerBridge: Sendable {
     /// Accessed exclusively on `events` (`AppleEventThread`).
     nonisolated(unsafe) private static var cachedLibraryLookup: LibraryLookupCache?
 
+    private struct ObservedMusicTrack: Sendable {
+        var appPID: pid_t
+        var persistentID: String
+        var title: String
+        var artist: String
+        var album: String
+        var duration: TimeInterval
+    }
+
     private static let favoritePlaylistLock = NSLock()
     nonisolated(unsafe) private static var cachedFavoritePlaylist: FavoritePlaylistCache?
+
+    /// Task-scoped full track identity passed by `LyricsController.load` so
+    /// embedded-lyrics reads verify full title/artist/album/duration/PID
+    /// without altering the `readCurrentTrackLyrics(expectedTrackID:)` signature.
+    @TaskLocal static var expectedLyricsTrack: Track?
+
+    private static let observedTrackLock = NSLock()
+    nonisolated(unsafe) private static var lastObservedMusicTrack: ObservedMusicTrack?
 
     private static func repeatName(_ descriptor: NSAppleEventDescriptor) -> String {
         switch descriptor.enumCodeValue {
@@ -696,6 +862,20 @@ struct PlayerBridge: Sendable {
 
         guard capturedConsistent else {
             throw PlayerBridgeError.timedOut
+        }
+
+        if !persistentID.isEmpty, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let observed = ObservedMusicTrack(
+                appPID: app.processID,
+                persistentID: persistentID,
+                title: title,
+                artist: artist,
+                album: album,
+                duration: Double(durationText) ?? 0
+            )
+            observedTrackLock.withLock {
+                lastObservedMusicTrack = observed
+            }
         }
 
         // Online Apple Music pages play a transient `URL track` whose own
@@ -818,7 +998,7 @@ struct PlayerBridge: Sendable {
            snapshot.persistentID != identity.persistentID {
             return nil
         }
-        guard MusicLibraryMatcher.isSameRecording(
+        guard MusicLibraryMatcher.isSamePlayingSong(
             persistentID: identity.persistentID,
             title: identity.title,
             artist: identity.artist,
@@ -831,7 +1011,7 @@ struct PlayerBridge: Sendable {
             return nil
         }
         if let target {
-            guard MusicLibraryMatcher.isSameRecording(
+            guard MusicLibraryMatcher.isSamePlayingSong(
                 persistentID: target.persistentID,
                 title: target.title,
                 artist: target.artist,
@@ -875,7 +1055,7 @@ struct PlayerBridge: Sendable {
         let persistentID = snapshot.persistentID
 
         if let target {
-            let matchesTarget = MusicLibraryMatcher.isSameRecording(
+            let matchesTarget = MusicLibraryMatcher.isSamePlayingSong(
                 persistentID: target.persistentID,
                 title: target.title,
                 artist: target.artist,
@@ -1703,10 +1883,13 @@ struct PlayerBridge: Sendable {
         title: String,
         artist: String,
         duration: TimeInterval,
-        propagateFatalErrors: Bool = false
+        propagateFatalErrors: Bool = false,
+        artworkAlbum: String? = nil,
+        shouldStop: (() -> Bool)? = nil
     ) throws -> [CollectedLibraryCandidate] {
         let property = AppleEventTarget.property
         for query in MusicLibraryMatcher.searchQueries(forTitle: title, artist: artist) {
+            if shouldStop?() == true { return [] }
             var parameters: [(FourCharCode, NSAppleEventDescriptor)] = [
                 (Music.searchFor, NSAppleEventDescriptor(string: query.term)),
             ]
@@ -1732,6 +1915,7 @@ struct PlayerBridge: Sendable {
             let prefilterByTitle = items.count > 20
             var collected: [CollectedLibraryCandidate] = []
             for item in items.prefix(scanCap) {
+                if shouldStop?() == true { return [] }
                 let kind = item.objectClassCode
                 let isLibraryKind = kind == Music.sharedTrack || kind == Music.fileTrack
                 guard isLibraryKind else { continue }
@@ -1742,8 +1926,15 @@ struct PlayerBridge: Sendable {
                     if propagateFatalErrors { throw error }
                     continue
                 }
-                if prefilterByTitle, !MusicLibraryMatcher.isTitleCandidate(itemTitle, forTitle: title) {
+                if prefilterByTitle || artworkAlbum != nil,
+                   !MusicLibraryMatcher.isTitleCandidate(itemTitle, forTitle: title) {
                     continue
+                }
+                // Filter before the query's early exit. Another release can
+                // be the first hit, even with the exact title and duration.
+                if let artworkAlbum {
+                    let album = try value(app, property(Music.album, item))?.scriptText ?? ""
+                    guard MusicArtwork.sameAlbum(artworkAlbum, album) else { continue }
                 }
                 let itemArtist: String
                 let itemDuration: TimeInterval
@@ -1787,14 +1978,59 @@ struct PlayerBridge: Sendable {
         return []
     }
 
+    /// Read-only and time-limited. Do not occupy the shared Apple-event
+    /// queue with an obsolete search when the listener skips a song.
+    private static func libraryArtwork(
+        for track: Track, in app: AppleEventTarget, cancellation: CancellationFlag
+    ) -> Data? {
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+        func shouldStop() -> Bool {
+            cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
+        }
+        func cover(in playlist: NSAppleEventDescriptor) -> Data? {
+            guard !shouldStop(), let items = try? collectPlaylistCandidates(
+                playlist, in: app, title: track.title, artist: track.artist, duration: track.duration,
+                propagateFatalErrors: true, artworkAlbum: track.album, shouldStop: shouldStop
+            ), !items.isEmpty else { return nil }
+            let candidates = items.enumerated().map { index, item in
+                MusicLibraryCandidate(index: index, title: item.title, artist: item.artist,
+                                      duration: item.duration, isLibraryKind: true)
+            }
+            for index in MusicLibraryMatcher.matchingIndices(
+                title: track.title, artist: track.artist, duration: track.duration, among: candidates
+            ) {
+                guard !shouldStop() else { return nil }
+                let item = items[index]
+                guard !TextNormalizer.hasConflictingCredits(
+                    title: track.title, artist: track.artist, otherTitle: item.title, otherArtist: item.artist
+                ) else { continue }
+                if let data = artworkData(of: item.specifier, in: app) { return data }
+            }
+            return nil
+        }
+        if let data = cover(in: AppleEventTarget.element(Music.libraryPlaylist, at: 1)) { return data }
+        guard !shouldStop(), let count = try? app.count(Music.playlist, of: .null()), count > 0 else { return nil }
+        // Favorite Songs is itself a user playlist. No smart-playlist
+        // discovery or mutation is needed when only borrowing a cover.
+        var checked = 0
+        for index in 1...min(count, 120) {
+            guard !shouldStop(), checked < 25 else { break }
+            let playlist = AppleEventTarget.element(Music.playlist, at: index)
+            guard (try? value(app, playlist))?.objectClassCode == Music.userPlaylist else { continue }
+            checked += 1
+            if let data = cover(in: playlist) { return data }
+        }
+        return nil
+    }
+
     private static func artworkData(of trackSpecifier: NSAppleEventDescriptor, in app: AppleEventTarget) -> Data? {
         let cover = AppleEventTarget.element(Music.artwork, at: 1, of: trackSpecifier)
         if let raw = (try? app.get(AppleEventTarget.property(Music.rawData, of: cover)))?.data,
-           !raw.isEmpty, NSImage(data: raw) != nil {
+           !raw.isEmpty, raw.count <= ArtworkLoader.maximumLocalNativeBytes, NSImage(data: raw) != nil {
             return raw
         }
         if let picture = (try? app.get(AppleEventTarget.property(Music.pictureData, of: cover)))?.data,
-           !picture.isEmpty, NSImage(data: picture) != nil {
+           !picture.isEmpty, picture.count <= ArtworkLoader.maximumLocalNativeBytes, NSImage(data: picture) != nil {
             return picture
         }
         return nil
@@ -2264,7 +2500,7 @@ struct PlayerBridge: Sendable {
         let currentPID = snapshot.persistentID
 
         if let expectedTrack {
-            let stillMatches = MusicLibraryMatcher.isSameRecording(
+            let stillMatches = MusicLibraryMatcher.isSamePlayingSong(
                 persistentID: expectedTrack.persistentID,
                 title: expectedTrack.title,
                 artist: expectedTrack.artist,
@@ -2525,76 +2761,42 @@ struct PlayerBridge: Sendable {
                 || resolvedTrack?.objectClassCode == Music.fileTrack
             let playTarget = isConcreteTrack ? resolvedTrack! : directTrack
             if let expected {
+                let expectedPID = expected.persistentID ?? ""
+                func matchesItem(_ pid: String) throws -> Bool {
+                    guard expectedPID.isEmpty || pid.isEmpty || expectedPID == pid else { return false }
+                    let title = try value(app, property(Music.name, playTarget))?.scriptText ?? ""
+                    let artist = try value(app, property(Music.artist, playTarget))?.scriptText ?? ""
+                    let duration = Double(try value(app, property(Music.duration, playTarget))?.scriptNumber ?? "") ?? 0
+                    guard !title.isEmpty else { return false }
+                    if MusicLibraryMatcher.isSamePlayingSong(
+                        persistentID: expectedPID, title: expected.title, artist: expected.artist,
+                        duration: expected.duration ?? 0, asPersistentID: pid,
+                        title: title, artist: artist, duration: duration
+                    ) { return true }
+                    return (expectedPID.isEmpty || pid.isEmpty)
+                        && expected.artist.isEmpty && (expected.duration ?? 0) <= 0
+                        && TextNormalizer.comparisonKey(title) == TextNormalizer.comparisonKey(expected.title)
+                        && MusicLibraryMatcher.recordingQualifiers(forTitle: title)
+                            == MusicLibraryMatcher.recordingQualifiers(forTitle: expected.title)
+                        && !TextNormalizer.hasConflictingTitleSubtitle(title, expected.title)
+                        && !TextNormalizer.hasConflictingAliasGuests(
+                            title: title, artist: "",
+                            otherTitle: expected.title, otherArtist: ""
+                        )
+                }
                 let actualPID = (try value(app, property(Music.persistentID, playTarget))?.scriptText ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                let actualTitle = try value(app, property(Music.name, playTarget))?.scriptText ?? ""
-                let actualArtist = try value(app, property(Music.artist, playTarget))?.scriptText ?? ""
-                let actualDuration = Double(try value(app, property(Music.duration, playTarget))?.scriptNumber ?? "") ?? 0
-                let matchesExpected: Bool
-                if let expectedPID = expected.persistentID, !expectedPID.isEmpty, !actualPID.isEmpty {
-                    matchesExpected = (expectedPID == actualPID)
-                } else {
-                    matchesExpected = MusicLibraryMatcher.isSameRecording(
-                        persistentID: expected.persistentID ?? "",
-                        title: expected.title,
-                        artist: expected.artist,
-                        duration: expected.duration ?? 0,
-                        asPersistentID: actualPID,
-                        title: actualTitle,
-                        artist: actualArtist,
-                        duration: actualDuration
-                    ) || (
-                        expected.artist.isEmpty && (expected.duration ?? 0) <= 0
-                            && !actualTitle.isEmpty
-                            && TextNormalizer.comparisonKey(actualTitle) == TextNormalizer.comparisonKey(expected.title)
-                            && MusicLibraryMatcher.recordingQualifiers(forTitle: actualTitle)
-                                == MusicLibraryMatcher.recordingQualifiers(forTitle: expected.title)
-                    )
-                }
-                guard matchesExpected else {
+                guard try matchesItem(actualPID) else {
                     throw PlayerBridgeError.scriptFailed("Playlist item changed")
                 }
-                // If we could not resolve a concrete object specifier and must
-                // address by playlist index, re-confirm full identity immediately
-                // before `play` so a reorder after reading duration cannot play
-                // a different track (even one sharing the same title without IDs).
+                // A floating index can change under us, even while the player
+                // keeps returning the same station ID. Recheck both immediately.
                 if !isConcreteTrack {
                     let finalPID = (try value(app, property(Music.persistentID, playTarget))?.scriptText ?? "")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let expectedPID = expected.persistentID, !expectedPID.isEmpty {
-                        guard finalPID == expectedPID else {
-                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
-                        }
-                    } else if !actualPID.isEmpty {
-                        guard finalPID == actualPID else {
-                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
-                        }
-                    } else {
-                        guard finalPID.isEmpty else {
-                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
-                        }
-                        let finalTitle = try value(app, property(Music.name, playTarget))?.scriptText ?? ""
-                        let finalArtist = try value(app, property(Music.artist, playTarget))?.scriptText ?? ""
-                        let finalDuration = Double(try value(app, property(Music.duration, playTarget))?.scriptNumber ?? "") ?? 0
-                        let finalMatches = MusicLibraryMatcher.isSameRecording(
-                            persistentID: "",
-                            title: expected.title,
-                            artist: expected.artist,
-                            duration: expected.duration ?? 0,
-                            asPersistentID: "",
-                            title: finalTitle,
-                            artist: finalArtist,
-                            duration: finalDuration
-                        ) || (
-                            expected.artist.isEmpty && (expected.duration ?? 0) <= 0
-                                && !finalTitle.isEmpty
-                                && TextNormalizer.comparisonKey(finalTitle) == TextNormalizer.comparisonKey(expected.title)
-                                && MusicLibraryMatcher.recordingQualifiers(forTitle: finalTitle)
-                                    == MusicLibraryMatcher.recordingQualifiers(forTitle: expected.title)
-                        )
-                        guard finalMatches else {
-                            throw PlayerBridgeError.scriptFailed("Playlist item changed")
-                        }
+                    guard finalPID == (expectedPID.isEmpty ? actualPID : expectedPID),
+                          try matchesItem(finalPID) else {
+                        throw PlayerBridgeError.scriptFailed("Playlist item changed")
                     }
                 }
             }

@@ -705,7 +705,7 @@ enum PreviewRenderer {
             LyricsSearchHit(id: 3, title: "ヴァンパイア", artist: "示例歌手", album: "", duration: 284, isSynced: false, lrc: "一行歌词\n第二行歌词"),
             LyricsSearchHit(id: 4, title: "Vampire", artist: "Another Band", album: "Other Songs", duration: 198, isSynced: true, lrc: "[00:05.00]A different song entirely"),
         ]
-        let searchSize = CGSize(width: 540, height: 460)
+        let searchSize = LyricAlignmentView.size
         snapshot(
             ManualLyricsSearchView(model: model, previewQuery: "Vampire Lyris Preview", previewHits: hits)
                 .background(Color(nsColor: .windowBackgroundColor)),

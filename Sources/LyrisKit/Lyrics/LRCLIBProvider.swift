@@ -445,8 +445,15 @@ public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
     init?(record: LRCLIBProvider.Record, fallbackID: Int) {
         let synced = record.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let plain = record.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasTimes = !synced.isEmpty && !LRCParser.parse(synced, source: LRCLIBProvider.sourceName).lines.isEmpty
-        guard hasTimes || !plain.isEmpty else { return nil }
+        // Some records put plain text in syncedLyrics. Preserve those words
+        // without treating them (or empty interlude stamps) as a timeline.
+        let parsed = LRCParser.parse(synced, source: LRCLIBProvider.sourceName)
+        let hasWords = parsed.lines.contains { line in
+            line.text.contains { $0.isLetter || $0.isNumber }
+        }
+        let hasTimes = parsed.kind == .synced && hasWords
+        let lyrics = hasTimes || (plain.isEmpty && hasWords) ? synced : plain
+        guard !lyrics.isEmpty else { return nil }
         self.init(
             id: record.id ?? fallbackID,
             title: record.trackName ?? "",
@@ -454,7 +461,7 @@ public struct LyricsSearchHit: Equatable, Sendable, Identifiable {
             album: record.albumName ?? "",
             duration: record.duration.flatMap { $0 > 0 ? $0 : nil },
             isSynced: hasTimes,
-            lrc: hasTimes ? synced : plain,
+            lrc: lyrics,
             source: LRCLIBProvider.sourceName
         )
     }

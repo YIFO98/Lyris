@@ -331,9 +331,9 @@ struct ConfigurationBackup: Codable {
             } else if !PublicBuildPolicy.allowsSupplementalKugouLyrics {
                 prefs.findsLyricsFromSupplementalSources = false
             }
-            if let value = section.findsMusicArtworkOnline {
-                prefs.findsMusicArtworkOnline = PublicBuildPolicy.allowsAppleCatalogueArtwork ? value : false
-            } else if !PublicBuildPolicy.allowsAppleCatalogueArtwork {
+            // A backup may turn this private preview feature off, but
+            // enabling a new destination requires a local opt-in.
+            if !PublicBuildPolicy.allowsAppleCatalogueArtwork || section.findsMusicArtworkOnline == false {
                 prefs.findsMusicArtworkOnline = false
             }
             if let value = section.recordsListeningHistory {
