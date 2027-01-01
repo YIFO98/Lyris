@@ -1,1 +1,3 @@
 "NSAppleEventsUsageDescription" = "Lyris reads the song and playback position from the Spotify or Music app on this Mac to keep the lyrics in sync, and uses the same access to pause, skip, change the volume and jump to a line.";
+"NSAudioCaptureUsageDescription" = "Only when you select Listen & Align, Lyris briefly analyzes the current player. It does not use the microphone, save audio or upload it.";
+"NSSpeechRecognitionUsageDescription" = "Lyris recognizes a few phrases on this Mac to align lyrics. If offline recognition is unavailable, it stops.";

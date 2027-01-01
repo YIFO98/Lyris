@@ -46,6 +46,23 @@ final class ListeningHistoryController {
         queueNoticeTask?.cancel()
     }
 
+    /// Player sources currently relevant on this Mac (installed or present in saved history).
+    var sourceAvailability: ListeningHistoryAnalytics.SourceAvailability {
+        ListeningHistoryAnalytics.sourceAvailability(
+            entries: entries,
+            appleMusicInstalled: PlayerBridge.isInstalled(.appleMusic),
+            spotifyInstalled: PlayerBridge.isInstalled(.spotify)
+        )
+    }
+
+    /// Resets `sourceFilter` to `.all` if the selected player is no longer installed or in history.
+    func reconcileSourceFilter() {
+        let normalized = sourceAvailability.normalizedFilter(sourceFilter)
+        if sourceFilter != normalized {
+            sourceFilter = normalized
+        }
+    }
+
     /// Live dashboard summary for the active time range, player filter, and sort order.
     var summary: ListeningStatsSummary {
         summary()
@@ -53,12 +70,15 @@ final class ListeningHistoryController {
 
     func summary(
         topTracksLimit: Int = ListeningHistoryAnalytics.topTracksLimit,
-        topArtistsLimit: Int = ListeningHistoryAnalytics.topArtistsLimit
+        topArtistsLimit: Int = ListeningHistoryAnalytics.topArtistsLimit,
+        availability: ListeningHistoryAnalytics.SourceAvailability? = nil
     ) -> ListeningStatsSummary {
-        ListeningHistoryAnalytics.summarize(
+        let resolvedAvailability = availability ?? sourceAvailability
+        let effectiveFilter = resolvedAvailability.normalizedFilter(sourceFilter)
+        return ListeningHistoryAnalytics.summarize(
             entries: entries,
             range: selectedRange,
-            sourceFilter: sourceFilter,
+            sourceFilter: effectiveFilter,
             sortOrder: sortOrder,
             topTracksLimit: topTracksLimit,
             topArtistsLimit: topArtistsLimit
@@ -81,6 +101,7 @@ final class ListeningHistoryController {
         Task { [weak self] in
             guard let self else { return }
             self.entries = await self.store.reloadFromDisk()
+            self.reconcileSourceFilter()
         }
 
         terminationObserver = NotificationCenter.default.addObserver(
@@ -174,6 +195,7 @@ final class ListeningHistoryController {
             guard let self else { return }
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 self.entries = reloaded
+                self.reconcileSourceFilter()
                 self.isRefreshing = false
             }
             guard !quiet else { return }
@@ -210,6 +232,7 @@ final class ListeningHistoryController {
             guard let self else { return }
             withAnimation(.easeOut(duration: 0.2)) {
                 self.entries = latest
+                self.reconcileSourceFilter()
             }
             self.statusMessage = tr(
                 "已将「\(title)」的原件移入废纸篓（可在访达废纸篓「放回原处」）。",
@@ -338,6 +361,7 @@ final class ListeningHistoryController {
     // MARK: - Export + Keep or Move Period Records to Trash
 
     func exportCurrentView() {
+        reconcileSourceFilter()
         let now = Date()
         let currentSummary = ListeningHistoryAnalytics.summarize(
             entries: entries,
@@ -433,6 +457,7 @@ final class ListeningHistoryController {
             guard let self else { return }
             withAnimation(.easeOut(duration: 0.22)) {
                 self.entries = remaining
+                self.reconcileSourceFilter()
                 self.refreshRevision &+= 1
             }
             if cleared.keptPartialTracks > 0 {
@@ -452,6 +477,7 @@ final class ListeningHistoryController {
     /// Moves listening records inside the currently selected period & player filter to the Trash
     /// after explicit confirmation, leaving plays outside that period intact.
     func clearCurrentRange() {
+        reconcileSourceFilter()
         let now = Date()
         let currentSummary = ListeningHistoryAnalytics.summarize(
             entries: entries,
@@ -505,6 +531,7 @@ final class ListeningHistoryController {
             guard let self else { return }
             withAnimation(.easeOut(duration: 0.22)) {
                 self.entries = remaining
+                self.reconcileSourceFilter()
                 self.refreshRevision &+= 1
             }
             if cleared.keptPartialTracks > 0 {

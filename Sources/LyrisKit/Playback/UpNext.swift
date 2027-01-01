@@ -53,7 +53,19 @@ public struct UpNextItem: Equatable, Hashable, Sendable, Identifiable {
 public struct PlayHistory: Equatable, Sendable {
     public static let defaultLimit = 30
 
-    public private(set) var items: [UpNextItem] = []
+    private var tracks: [Track] = []
+    public var items: [UpNextItem] {
+        tracks.map { track in
+            UpNextItem(
+                id: Self.itemID(for: track),
+                title: track.title,
+                artist: track.artist,
+                duration: track.duration > 0 ? track.duration : nil,
+                uri: track.id.hasPrefix("spotify:") ? track.id : nil,
+                isEarlier: true
+            )
+        }
+    }
     public var limit: Int
 
     public init(limit: Int = PlayHistory.defaultLimit) {
@@ -64,26 +76,28 @@ public struct PlayHistory: Equatable, Sendable {
     /// twice is listed once, at its latest place.
     public mutating func record(_ track: Track) {
         guard !track.title.isEmpty, !track.id.hasPrefix("spotify:ad:") else { return }
-        forget(trackID: track.id)
-        items.append(UpNextItem(
-            id: Self.itemID(for: track.id),
-            title: track.title,
-            artist: track.artist,
-            duration: track.duration > 0 ? track.duration : nil,
-            uri: track.id.hasPrefix("spotify:") ? track.id : nil,
-            isEarlier: true
-        ))
-        if items.count > limit { items.removeFirst(items.count - limit) }
+        forget(track)
+        tracks.append(track)
+        if tracks.count > limit { tracks.removeFirst(tracks.count - limit) }
     }
 
     /// The playing song is not also listed as an earlier one.
+    public mutating func forget(_ track: Track) {
+        tracks.removeAll { MusicLibraryMatcher.isSamePlayingSong($0, as: track) }
+    }
+
     public mutating func forget(trackID: String) {
-        let id = Self.itemID(for: trackID)
-        items.removeAll { $0.id == id }
+        tracks.removeAll { $0.id == trackID }
     }
 
     public mutating func removeAll() {
-        items.removeAll()
+        tracks.removeAll()
+    }
+
+    private static func itemID(for track: Track) -> String {
+        guard PlayerSource(trackID: track.id) == .appleMusic else { return itemID(for: track.id) }
+        let fields = [track.id, track.title, track.artist, track.album, String(track.duration)]
+        return "earlier:music:" + fields.map { "\($0.utf8.count):\($0)" }.joined()
     }
 
     /// Never the same as a queue item's id, so one list can hold both.

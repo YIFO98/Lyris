@@ -146,7 +146,7 @@ struct OnlineArtworkHint: View {
                     model.enableOnlineArtworkLookup()
                 } label: {
                     Label(
-                        compact ? tr("自动找封面", "Load cover") : tr("自动补齐在线封面", "Load covers online"),
+                        compact ? tr("开启在线补图", "Enable online art") : tr("开启 Apple 在线补图", "Enable Apple cover lookup"),
                         systemImage: "photo.badge.plus"
                     )
                     .labelStyle(.titleAndIcon)
@@ -157,8 +157,8 @@ struct OnlineArtworkHint: View {
                 .buttonStyle(.plain)
                 .noKeyboardFocus()
                 .help(tr(
-                    "「音乐」App 未提供这首在线歌曲的封面；点一下开启从 Apple 曲库自动找封面（默认关，随时可在「设置 › 通用」关掉）",
-                    "Music gave no cover for this online song. Click to turn on automatic cover lookup in Apple’s catalogue (off by default; can be turned off anytime in Settings › General)"
+                    "开启后，缺图时会把歌名、歌手或目录 ID 发给 Apple。可在「设置 › 通用」关闭。",
+                    "When enabled, sends the title, artist or catalogue ID to Apple for missing artwork. Turn off in Settings › General."
                 ))
 
                 Button {
@@ -412,6 +412,23 @@ struct PlaybackMenu: View {
             Divider()
             Button(tr("刷新歌单列表", "Refresh playlists")) { player.loadMusicPlaylists() }
         }
+        if player.track != nil {
+            Divider()
+            Button(tr("重新获取当前封面", "Reload current artwork")) { player.retryMusicArtwork() }
+            if PublicBuildPolicy.allowsAppleCatalogueArtwork
+                && model.preferences.findsMusicArtworkOnline
+                && player.artwork != nil
+                && !player.usesOnlineArtwork {
+                Button(
+                    player.isCheckingOnlineArtwork
+                        ? tr("正在核对 Apple 专辑图…", "Checking Apple catalogue cover…")
+                        : tr("封面不对？核对 Apple 专辑图", "Wrong cover? Check Apple catalogue")
+                ) {
+                    player.verifyMusicArtworkFromCatalogue()
+                }
+                .disabled(player.isCheckingOnlineArtwork)
+            }
+        }
         if PublicBuildPolicy.allowsAppleCatalogueArtwork
             && !model.preferences.findsMusicArtworkOnline
             && player.artwork == nil
@@ -420,6 +437,10 @@ struct PlaybackMenu: View {
             Button(tr("到 Apple 曲库自动找封面", "Look up missing covers in Apple’s catalogue")) {
                 model.enableOnlineArtworkLookup()
             }
+        }
+        if let notice = player.musicArtworkNotice {
+            Divider()
+            Text(notice)
         }
         if let message = player.musicPlaylistMessage {
             Divider()

@@ -159,7 +159,7 @@ struct UpNextList: View {
                 recentBody
             }
         }
-        .task(id: model.player.track?.id) { model.refreshUpNext() }
+        .task(id: model.player.queueRevision) { model.refreshUpNext() }
     }
 
     private var header: some View {

@@ -320,14 +320,14 @@ private struct GeneralSettings: View {
 
             if PublicBuildPolicy.allowsAppleCatalogueArtwork {
                 Section {
-                    Toggle(tr("「音乐」App 不给封面时，到 Apple 的曲库里找", "When the Music app gives no cover, look it up in Apple’s catalogue"), isOn: Binding(
+                    Toggle(tr("找封面 · 缺图时向 Apple 查询", "Look up missing covers with Apple"), isOn: Binding(
                         get: { model.preferences.findsMusicArtworkOnline },
                         set: { model.preferences.findsMusicArtworkOnline = $0 }
                     ))
                 } footer: {
                     SettingsNote(
-                        tr("默认关。Apple Music 在线页面里的歌常常没有封面可读，灵动岛和皮肤就没法跟着封面变色；打开后会到 Apple 的曲库里找。", "Off by default. Songs from Apple Music’s online pages often come without a readable cover, so the island and the skins cannot take its colors. Turn this on to look covers up in Apple’s catalogue."),
-                        details: tr("Lyris 会先向「音乐」App 读本机封面（在线播放但已在资料库或本地歌单里的歌也会直接取本地封面），并在 1 秒和 3 秒后再查两次。打开这一项后，只要首次没读到本机封面，就会立刻向 Apple 的 iTunes 搜索接口（含台港、日韩与美区曲库）按歌名和歌手补齐封面，随后若「音乐」App 又给出了原生封面会自动替换。发给 Apple 的只有歌名和歌手，不用登录，不带任何账号信息；要同一首歌（同歌手、同版本、时长相差 2 秒以内）或同一张专辑才用。关着的时候不会为封面向 Apple 发送任何东西。", "Lyris first reads the cover from the Music app (including matching songs in your Library or local playlists) and checks again after 1 and 3 seconds. With this on, when the first local check finds no cover, Lyris immediately asks Apple’s iTunes Search API (across regional and US catalogues) for the song’s cover by title and artist, and still replaces it if Music later hands over a native cover. Only the title and artist go to Apple: no sign-in, no account information. A cover is used only from the same recording (same artist, same edition, length within 2 seconds) or the same album. While this is off, nothing is sent to Apple for covers.")
+                        tr("个人试用版，默认关闭。打开后，电台等歌曲缺图时会把歌名、歌手或目录 ID 发给 Apple。", "Personal preview, off by default. For missing covers, sends the title, artist or catalogue ID to Apple."),
+                        details: tr("优先使用「音乐」App 的原生封面，稍后会再试。开启后，缺图时也会查询 Apple 曲库，不带账号或 Cookie。若原生封面稍后出现，会自动替换补图。关闭后不再为封面发起查询。", "Lyris checks the local Music app first and retries later. When enabled, it also checks Apple’s catalogue for missing artwork without an account or cookies. A native image that arrives later replaces the fallback. Turning this off stops new cover requests.")
                     )
                 }
             } else {
@@ -508,7 +508,12 @@ private struct SpotifyAccountSection: View {
                 }
             } else {
                 TextField("Client ID", text: $preferences.spotifyClientID, prompt: Text(tr("粘贴你自己的 Client ID", "Paste your own Client ID")))
-                    .onSubmit { editsClientID = false }
+                    .onSubmit {
+                        editsClientID = false
+                        if !hasClientID, !account.isSignedIn, account.state != .signingIn {
+                            clearClientID(account, preferences: preferences)
+                        }
+                    }
             }
             HStack {
                 switch account.state {
@@ -527,6 +532,11 @@ private struct SpotifyAccountSection: View {
                         account.signIn()
                     }
                     .disabled(!hasClientID)
+                    if hasClientID {
+                        Button(tr("清除 Client ID", "Clear Client ID"), role: .destructive) {
+                            clearClientID(account, preferences: preferences)
+                        }
+                    }
                 }
                 Spacer()
             }
@@ -614,6 +624,15 @@ private struct SpotifyAccountSection: View {
     private func submitPasted(_ account: SpotifyAccount) {
         pasteRejected = !account.completeSignIn(pastedAddress: pastedAddress)
         if !pasteRejected { pastedAddress = "" }
+    }
+
+    private func clearClientID(_ account: SpotifyAccount, preferences: Preferences) {
+        editsClientID = false
+        revealsClientID = false
+        pastedAddress = ""
+        pasteRejected = false
+        preferences.spotifyClientID = ""
+        account.signOut()
     }
 
     /// "5eba••••4d0": enough to recognize, not enough to copy.
@@ -2473,7 +2492,7 @@ private struct AboutSettings: View {
             Text(tr("版本 \(AppModel.version)", "Version \(AppModel.version)"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Text(tr("常驻菜单栏的 Spotify 和 Apple Music 歌词", "Spotify and Apple Music lyrics that live in your menu bar"))
+            Text(tr("常驻菜单栏的 Apple Music 和 Spotify 歌词", "Apple Music and Spotify lyrics that live in your menu bar"))
                 .font(.callout)
             AboutUpdateCard(updater: model.updater)
                 .padding(.top, 4)
@@ -2496,12 +2515,12 @@ struct AuthorNote: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(tr(
-                "我一直很喜欢 Spotify，可惜官方始终没有一款好用的桌面歌词工具。我原本不太会写代码，借助 Claude 和 Antigravity，一步步做出了 Lyris。",
-                "I have always loved Spotify, but it never came with a good desktop lyrics tool. I was not much of a programmer, so I built Lyris step by step with the help of Claude and Antigravity."
+                "我最初是冲着 Spotify 做的 Lyris，结果 Spotify 接连封号掉订阅，身边的朋友和我都遭了殃，只好彻底回归 Apple Music。我原本不太会写代码，借助 AI 工具一步步把这款自己顺手的桌面歌词打磨了出来。",
+                "I originally built Lyris for Spotify, but after Spotify’s wave of account suspensions and dropped subscriptions hit both me and many others, I moved back to Apple Music for good. I was not much of a programmer, so I built this desktop lyrics tool step by step with AI."
             ))
             Text(tr(
-                "项目完全开源，代码都在 GitHub 上。用着顺手的话，欢迎去点个 Star；也欢迎把源码拿回去，按自己的喜好加功能、改样式。目前主要围绕 Spotify 打磨，Apple Music 精力有限，常用功能也会尽量兼顾。",
-                "Lyris is fully open source, and all the code is on GitHub. If it works well for you, a star there means a lot. You are also welcome to take the source and add features or restyle it to your own taste. Most of my effort goes into Spotify for now. I have less time for Apple Music, but I try to keep its everyday features working too."
+                "项目完全开源，代码都在 GitHub 上。用着顺手的话，欢迎去点个 Star；也欢迎把源码拿回去，按自己的喜好加功能、改样式。今后主要围绕 Apple Music 全力打磨，Spotify 的既有功能也会继续保留兼容。",
+                "Lyris is fully open source, and all the code is on GitHub. If it works well for you, a star there means a lot. You are also welcome to take the source and add features or restyle it to your own taste. Going forward I am focusing primarily on Apple Music, while keeping existing Spotify support working."
             ))
         }
         .font(.callout)

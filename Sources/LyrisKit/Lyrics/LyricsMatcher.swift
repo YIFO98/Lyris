@@ -66,6 +66,10 @@ public enum LyricsMatcher {
             return nil
         }
 
+        if TextNormalizer.hasConflictingTitleSubtitle(track.title, candidate.title) {
+            return nil
+        }
+
         if track.duration > 0, candidate.duration > 0 {
             let difference = abs(candidate.duration - track.duration)
             guard difference <= maximumDurationDifference else { return nil }
@@ -116,6 +120,10 @@ public enum LyricsMatcher {
         let wantedCreditKeys = Set(TextNormalizer.recordingCreditKeys(title: creditTitle, artist: track.artist))
         let foundCreditKeys = Set(TextNormalizer.recordingCreditKeys(title: candidate.title, artist: candidate.artist))
         guard !TextNormalizer.conflictingCreditKeys(wantedCreditKeys, foundCreditKeys) else { return nil }
+        guard !TextNormalizer.hasConflictingCreditDisambiguator(
+            title: creditTitle, artist: track.artist,
+            otherTitle: candidate.title, otherArtist: candidate.artist
+        ) else { return nil }
         let wantedCollabKeys = Set(TextNormalizer.artistCollaborators(track.artist)
             .map(TextNormalizer.comparisonKey).filter { !$0.isEmpty })
         let foundCollabKeys = Set(TextNormalizer.artistCollaborators(candidate.artist)
@@ -363,100 +371,14 @@ public enum LyricsMatcher {
     /// Each remaining explicit guest needs a distinct possible translation on
     /// the other side. A single non-Latin name cannot explain two Latin changes.
     static func hasConflictingAliasGuests(_ track: Track, title: String, artist: String) -> Bool {
-        let wanted = TextNormalizer.recordingCreditKeys(title: track.title, artist: track.artist)
-        guard wanted.count > 1 else { return false }
-        let found = TextNormalizer.recordingCreditKeys(title: title, artist: artist)
-        guard found.count > 1 else { return false }
-        let sharedLead = found.contains(wanted[0]) || wanted.contains(found[0])
-        let missing = Set(wanted.dropFirst(sharedLead ? 0 : 1)).subtracting(found)
-        let added = Set(found.dropFirst(sharedLead ? 0 : 1)).subtracting(wanted)
-        guard !missing.isEmpty, !added.isEmpty else { return false }
-
-        // A shorter credit can omit guests. Match every name on its side,
-        // moving an earlier pairing if a later name has fewer possible partners.
-        let (guests, partners) = missing.count <= added.count ? (missing, added) : (added, missing)
-        var paired: [String: String] = [:]
-        func assign(_ guest: String, visited: inout Set<String>) -> Bool {
-            for partner in partners {
-                // These are normalized, explicitly credited guests. Short
-                // ASCII stage names are distinct too, unlike loose lead hints.
-                guard !visited.contains(partner),
-                      !(guest.utf8.allSatisfy({ $0 < 128 }) && partner.utf8.allSatisfy({ $0 < 128 })),
-                      !hasConflictingSameScriptArtists(wanted: guest, found: partner) else { continue }
-                visited.insert(partner)
-                if let previous = paired[partner], !assign(previous, visited: &visited) { continue }
-                paired[partner] = guest
-                return true
-            }
-            return false
-        }
-        for guest in guests {
-            var visited = Set<String>()
-            if !assign(guest, visited: &visited) { return true }
-        }
-        return false
+        TextNormalizer.hasConflictingAliasGuests(
+            title: track.title, artist: track.artist,
+            otherTitle: title, otherArtist: artist
+        )
     }
 
     private static func hasConflictingSameScriptArtists(wanted: String, found: String) -> Bool {
-        let wantedSimp = TextNormalizer.toSimplified(wanted).lowercased()
-        let foundSimp = TextNormalizer.toSimplified(found).lowercased()
-        let genericCredits = ["群星", "合辑", "原声", "影视", "various", "soundtrack", "original cast", "unknown"]
-        if genericCredits.contains(where: { wantedSimp.contains($0) || foundSimp.contains($0) }) {
-            return false
-        }
-        if containsHan(wantedSimp), containsHan(foundSimp) {
-            return true
-        }
-        if containsHangul(wantedSimp), containsHangul(foundSimp) {
-            return true
-        }
-        if containsKana(wantedSimp), containsKana(foundSimp) {
-            return true
-        }
-        if isPlainLatinArtist(wanted), isPlainLatinArtist(found) {
-            return true
-        }
-        return false
-    }
-
-    private static func isPlainLatinArtist(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.contains("?"),
-              !trimmed.contains("？"),
-              trimmed.unicodeScalars.allSatisfy(\.isASCII) else {
-            return false
-        }
-        let key = TextNormalizer.comparisonKey(TextNormalizer.primaryArtist(trimmed))
-        // A literal number is not an ambiguous initialism. Matching albums
-        // cannot turn "10" into a credit for "10,000 Maniacs".
-        return key.count >= 3 || (!key.isEmpty && key.allSatisfy(\.isNumber))
-    }
-
-    private static func containsHan(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            (0x3400...0x4DBF).contains(scalar.value)
-                || (0x4E00...0x9FFF).contains(scalar.value)
-                || (0xF900...0xFAFF).contains(scalar.value)
-                || (0x20000...0x2FA1F).contains(scalar.value)
-        }
-    }
-
-    private static func containsHangul(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            (0x1100...0x11FF).contains(scalar.value)
-                || (0x3130...0x318F).contains(scalar.value)
-                || (0xAC00...0xD7AF).contains(scalar.value)
-        }
-    }
-
-    private static func containsKana(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            (0x3041...0x3096).contains(scalar.value)
-                || (0x30A1...0x30FA).contains(scalar.value)
-                || (0x31F0...0x31FF).contains(scalar.value)
-                || (0xFF66...0xFF9D).contains(scalar.value)
-        }
+        TextNormalizer.hasConflictingSameScriptArtists(wanted: wanted, found: found)
     }
 
     // A localized credit and its original spelling identify the same recording.

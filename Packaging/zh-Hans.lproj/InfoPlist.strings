@@ -1,1 +1,3 @@
 "NSAppleEventsUsageDescription" = "Lyris 需要读取本机 Spotify 或「音乐」App 正在播放的歌曲和进度，才能同步显示歌词；也用它来暂停、切歌、调音量和跳到某一句。";
+"NSAudioCaptureUsageDescription" = "仅在你点「听歌对齐」后，短时分析当前播放器的声音来校准歌词。不开麦克风，不保存或上传音频。";
+"NSSpeechRecognitionUsageDescription" = "仅在本机识别当前歌曲的几句人声，用于校准歌词。设备不支持离线识别时会停止。";

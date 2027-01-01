@@ -439,7 +439,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
     /// recording qualifiers contradict `track` (e.g. a reused ID pointing to a
     /// different artist or a Live track 40 seconds longer than the studio track).
     static func isCompatibleAlias(_ song: Song, for track: Track, sourceSong: Song? = nil) -> Bool {
-        guard !LyricsMatcher.hasConflictingAliasGuests(track, title: song.title, artist: song.artist) else {
+        guard !LyricsMatcher.hasConflictingAliasGuests(track, title: song.title, artist: song.artist),
+              !TextNormalizer.hasConflictingTitleSubtitle(track.title, song.title),
+              !TextNormalizer.hasConflictingCreditDisambiguator(
+                  title: track.title, artist: track.artist,
+                  otherTitle: song.title, otherArtist: song.artist
+              ) else {
             return false
         }
         if let sourceArtistID = sourceSong?.artistId,
@@ -470,7 +475,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
             .filter { song in
                 guard let duration = song.duration,
                       abs(duration - track.duration) <= durationTolerance else { return false }
-                guard MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers else {
+                guard MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers,
+                      !TextNormalizer.hasConflictingTitleSubtitle(track.title, song.title),
+                      !TextNormalizer.hasConflictingCreditDisambiguator(
+                          title: track.title, artist: track.artist,
+                          otherTitle: song.title, otherArtist: song.artist
+                      ) else {
                     return false
                 }
                 return !artists.isDisjoint(with: artistKeys(song.artist))
@@ -486,7 +496,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
             .filter { song in
                 guard let duration = song.duration,
                       abs(duration - track.duration) <= durationTolerance else { return false }
-                guard MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers else {
+                guard MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers,
+                      !TextNormalizer.hasConflictingTitleSubtitle(track.title, song.title),
+                      !TextNormalizer.hasConflictingCreditDisambiguator(
+                          title: track.title, artist: track.artist,
+                          otherTitle: song.title, otherArtist: song.artist
+                      ) else {
                     return false
                 }
                 return !titles.isDisjoint(with: titleKeys(song.title))
@@ -516,7 +531,8 @@ public struct ITunesAliasResolver: TrackAliasResolver {
     public func artworkURL(for track: Track, side: Int = 600) async throws -> URL? {
         try await checkAllowed(.artwork)
         let storefronts = Self.artworkStorefronts(for: track)
-        guard !storefronts.isEmpty else { return nil }
+        guard !storefronts.isEmpty, MusicArtwork.hasArtist(track.artist),
+              track.duration > 0 || !MusicArtwork.albumKey(track.album).isEmpty else { return nil }
         let titleScripts = Self.scripts(in: track.title)
         let artistScripts = Self.scripts(in: track.artist)
         let wantedTitles = Self.titleKeys(track.title)
@@ -525,9 +541,18 @@ public struct ITunesAliasResolver: TrackAliasResolver {
 
         for storefront in storefronts {
             try await checkAllowed(.artwork)
-            let songs = try await search(track, in: storefront, purpose: .artwork)
+            let firstAttempt = try await searchObservingCache(track, in: storefront, purpose: .artwork)
+            var songs = firstAttempt.songs
             if let cover = Self.cover(for: track, among: songs) {
                 return Self.artworkURL(cover, side: side)
+            }
+            if firstAttempt.fromCache {
+                // Cached response may come from another album/edition sharing the
+                // same search terms (e.g. `Lake` vs `Lake Deluxe`). Refresh once.
+                songs = try await search(track, in: storefront, purpose: .artwork, bypassCache: true)
+                if let cover = Self.cover(for: track, among: songs) {
+                    return Self.artworkURL(cover, side: side)
+                }
             }
             guard track.duration > 0 else { continue }
 
@@ -537,12 +562,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
             if storefront != "us", titleScripts.isEmpty {
                 let candidates = Self.artistAndDurationMatches(track, among: songs)
                     .filter { !Self.scripts(in: $0.title).isEmpty }
-                for candidate in candidates.prefix(2) {
+                for candidate in Self.artworkCandidates(for: track, among: candidates) {
                     try await checkAllowed(.artwork)
                     if let usSong = try await lookUp(candidate.id, in: "us", purpose: .artwork),
                        !wantedTitles.isDisjoint(with: Self.titleKeys(usSong.title)),
                        MusicLibraryMatcher.recordingQualifiers(forTitle: usSong.title) == wantedQualifiers,
-                       let cover = candidate.artwork ?? usSong.artwork {
+                       let cover = Self.localizedCover(for: track, from: candidate, verifiedBy: usSong) {
                         return Self.artworkURL(cover, side: side)
                     }
                 }
@@ -552,11 +577,11 @@ public struct ITunesAliasResolver: TrackAliasResolver {
             if storefront != "us", artistScripts.isEmpty, !wantedArtists.isEmpty {
                 let candidates = Self.titleAndDurationMatches(track, among: songs)
                     .filter { !Self.scripts(in: $0.artist).isEmpty }
-                for candidate in candidates.prefix(2) {
+                for candidate in Self.artworkCandidates(for: track, among: candidates) {
                     try await checkAllowed(.artwork)
                     if let usSong = try await lookUp(candidate.id, in: "us", purpose: .artwork),
                        !wantedArtists.isDisjoint(with: Self.artistKeys(usSong.artist)),
-                       let cover = candidate.artwork ?? usSong.artwork {
+                       let cover = Self.localizedCover(for: track, from: candidate, verifiedBy: usSong) {
                         return Self.artworkURL(cover, side: side)
                     }
                 }
@@ -567,12 +592,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
                 let verifyStores = Self.verificationStorefronts(forArtistScripts: artistScripts)
                 let candidates = Self.titleAndDurationMatches(track, among: songs)
                     .filter { Self.scripts(in: $0.artist).isEmpty }
-                for candidate in candidates.prefix(2) {
+                for candidate in Self.artworkCandidates(for: track, among: candidates) {
                     for verifyStore in verifyStores {
                         try await checkAllowed(.artwork)
                         if let homeSong = try await lookUp(candidate.id, in: verifyStore, purpose: .artwork),
                            !wantedArtists.isDisjoint(with: Self.artistKeys(homeSong.artist)),
-                           let cover = homeSong.artwork ?? candidate.artwork {
+                           let cover = Self.localizedCover(for: track, from: homeSong, verifiedBy: candidate) {
                             return Self.artworkURL(cover, side: side)
                         }
                     }
@@ -582,17 +607,442 @@ public struct ITunesAliasResolver: TrackAliasResolver {
         return nil
     }
 
-    /// The same recording's cover; failing that the cover of the same
-    /// album by the same artist, which is the same picture.
+    /// Strict per-track Apple catalogue cover verification for explicit manual
+    /// cover correction when Music.app hands over a wrong cover.
+    /// Unlike automatic missing-cover fallback, this NEVER borrows another song
+    /// from the same album, requires known artist + album + positive duration
+    /// (≤2.0 s tolerance), matching title + edition + non-conflicting credits,
+    /// strict `https://*.mzstatic.com` artwork URLs, and bypasses stale shared
+    /// query caches while keeping policy checks and request pacing intact.
+    public func verifiedArtworkURL(for track: Track, side: Int = 600) async throws -> URL? {
+        try await checkAllowed(.artwork)
+        let storefronts = Self.artworkStorefronts(for: track)
+        guard !storefronts.isEmpty,
+              MusicArtwork.hasArtist(track.artist),
+              track.duration > 0,
+              !MusicArtwork.albumKey(track.album).isEmpty,
+              !["variousartists", "群星", "众艺人"].contains(TextNormalizer.comparisonKey(track.artist)) else {
+            return nil
+        }
+        let titleScripts = Self.scripts(in: track.title)
+        let artistScripts = Self.scripts(in: track.artist)
+        let wantedArtists = Self.artistKeys(track.artist)
+        let wantedQualifiers = MusicLibraryMatcher.recordingQualifiers(forTitle: track.title)
+
+        for storefront in storefronts {
+            try await checkAllowed(.artwork)
+            let firstAttempt = try await searchObservingCache(track, in: storefront, purpose: .artwork)
+            var songs = firstAttempt.songs
+            switch Self.strictVerifiedCoverResult(for: track, among: songs) {
+            case .matched(let cover):
+                return Self.artworkURL(cover, side: side)
+            case .ambiguous:
+                return nil
+            case .none:
+                break
+            }
+            if firstAttempt.fromCache {
+                // Cached response came from another duration/edition/album; fetch
+                // a fresh catalogue page before concluding there is no match.
+                songs = try await search(track, in: storefront, purpose: .artwork, bypassCache: true)
+                switch Self.strictVerifiedCoverResult(for: track, among: songs) {
+                case .matched(let cover):
+                    return Self.artworkURL(cover, side: side)
+                case .ambiguous:
+                    return nil
+                case .none:
+                    break
+                }
+            }
+
+            // Cross-storefront localized track verification (strict album, ≤2.0 s duration,
+            // exact edition qualifiers, exact complete credit count & guests, strict title/artist,
+            // and strict mzstatic URL).
+            // Verify the bounded set (at most 2 lookups per group) before choosing a release.
+            // Identity is verified BEFORE checking artwork availability, and an unruled-out
+            // competing release with unchecked tracks always fails closed as ambiguous.
+            var verifiedReleases: [Int: URL?] = [:]
+            var unruledOutCompetingRelease = false
+
+            if storefront != "us", titleScripts.isEmpty {
+                let candidates = Self.artistAndDurationMatches(track, among: songs)
+                    .filter { !Self.scripts(in: $0.title).isEmpty }
+                let plan = Self.strictArtworkCandidatePlan(for: track, among: candidates)
+                if plan.tooManyReleases { return nil }
+                if plan.groups.count == 1, let group = plan.groups.first {
+                    for candidate in group.tracks.prefix(2) {
+                        try await checkAllowed(.artwork)
+                        if let usSong = try await lookUp(candidate.id, in: "us", purpose: .artwork, bypassCache: true),
+                           TextNormalizer.strictManualTitleKey(usSong.title) == TextNormalizer.strictManualTitleKey(track.title),
+                           MusicLibraryMatcher.recordingQualifiers(forTitle: usSong.title) == wantedQualifiers,
+                           let verified = Self.localizedStrictVerification(for: track, from: candidate, verifiedBy: usSong) {
+                            verifiedReleases[group.releaseID] = verified.artwork
+                            break
+                        }
+                    }
+                } else if plan.groups.count == 2 {
+                    for group in plan.groups {
+                        guard let candidate = group.tracks.first else { continue }
+                        try await checkAllowed(.artwork)
+                        if let usSong = try await lookUp(candidate.id, in: "us", purpose: .artwork, bypassCache: true),
+                           TextNormalizer.strictManualTitleKey(usSong.title) == TextNormalizer.strictManualTitleKey(track.title),
+                           MusicLibraryMatcher.recordingQualifiers(forTitle: usSong.title) == wantedQualifiers,
+                           let verified = Self.localizedStrictVerification(for: track, from: candidate, verifiedBy: usSong) {
+                            verifiedReleases[group.releaseID] = verified.artwork
+                        } else if group.tracks.count > 1 {
+                            unruledOutCompetingRelease = true
+                        }
+                    }
+                }
+            }
+
+            if storefront != "us", artistScripts.isEmpty, !wantedArtists.isEmpty {
+                let candidates = Self.titleAndDurationMatches(track, among: songs)
+                    .filter { !Self.scripts(in: $0.artist).isEmpty }
+                let plan = Self.strictArtworkCandidatePlan(for: track, among: candidates)
+                if plan.tooManyReleases { return nil }
+                if plan.groups.count == 1, let group = plan.groups.first {
+                    for candidate in group.tracks.prefix(2) {
+                        guard verifiedReleases[group.releaseID] == nil else { break }
+                        try await checkAllowed(.artwork)
+                        if let usSong = try await lookUp(candidate.id, in: "us", purpose: .artwork, bypassCache: true),
+                           let verified = Self.localizedStrictVerification(for: track, from: candidate, verifiedBy: usSong) {
+                            verifiedReleases[group.releaseID] = verified.artwork
+                            break
+                        }
+                    }
+                } else if plan.groups.count == 2 {
+                    for group in plan.groups {
+                        guard verifiedReleases[group.releaseID] == nil,
+                              let candidate = group.tracks.first else { continue }
+                        try await checkAllowed(.artwork)
+                        if let usSong = try await lookUp(candidate.id, in: "us", purpose: .artwork, bypassCache: true),
+                           let verified = Self.localizedStrictVerification(for: track, from: candidate, verifiedBy: usSong) {
+                            verifiedReleases[group.releaseID] = verified.artwork
+                        } else if group.tracks.count > 1 {
+                            unruledOutCompetingRelease = true
+                        }
+                    }
+                }
+            }
+
+            if storefront == "us", !artistScripts.isEmpty, !wantedArtists.isEmpty {
+                let verifyStores = Self.verificationStorefronts(forArtistScripts: artistScripts)
+                let candidates = Self.titleAndDurationMatches(track, among: songs)
+                    .filter { Self.scripts(in: $0.artist).isEmpty }
+                let plan = Self.strictArtworkCandidatePlan(for: track, among: candidates)
+                if plan.tooManyReleases { return nil }
+                if plan.groups.count == 1, let group = plan.groups.first {
+                    outerSingle: for candidate in group.tracks.prefix(2) {
+                        guard verifiedReleases[group.releaseID] == nil else { break }
+                        for verifyStore in verifyStores {
+                            try await checkAllowed(.artwork)
+                            if let homeSong = try await lookUp(candidate.id, in: verifyStore, purpose: .artwork, bypassCache: true),
+                               let verified = Self.localizedStrictVerification(for: track, from: homeSong, verifiedBy: candidate) {
+                                verifiedReleases[group.releaseID] = verified.artwork
+                                break outerSingle
+                            }
+                        }
+                    }
+                } else if plan.groups.count == 2 {
+                    for group in plan.groups {
+                        guard verifiedReleases[group.releaseID] == nil,
+                              let candidate = group.tracks.first else { continue }
+                        var matched = false
+                        for verifyStore in verifyStores {
+                            try await checkAllowed(.artwork)
+                            if let homeSong = try await lookUp(candidate.id, in: verifyStore, purpose: .artwork, bypassCache: true),
+                               let verified = Self.localizedStrictVerification(for: track, from: homeSong, verifiedBy: candidate) {
+                                verifiedReleases[group.releaseID] = verified.artwork
+                                matched = true
+                                break
+                            }
+                        }
+                        if !matched, group.tracks.count > 1 {
+                            unruledOutCompetingRelease = true
+                        }
+                    }
+                }
+            }
+            guard verifiedReleases.count <= 1 else { return nil }
+            if verifiedReleases.count == 1 {
+                guard !unruledOutCompetingRelease else { return nil }
+                if let url = verifiedReleases.values.first ?? nil {
+                    return Self.artworkURL(url, side: side)
+                }
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private static let strictManualDurationTolerance: TimeInterval = 2.0
+
+    private enum StrictCoverResolution {
+        case matched(URL)
+        case ambiguous
+        case none
+    }
+
+    private struct StrictCandidatePlan {
+        struct ReleaseGroup {
+            let releaseID: Int
+            let tracks: [Song]
+        }
+        let groups: [ReleaseGroup]
+        let tooManyReleases: Bool
+    }
+
+    private struct LocalizedCoverVerification {
+        let artwork: URL?
+    }
+
+    /// Strict same-recording + same-album + ≤2.0 s + strict `mzstatic.com` matcher
+    /// for manual cover verification (never borrows another track on the album,
+    /// preserves parenthetical chapters/subtitles/artist disambiguators, and
+    /// requires complete performer credit set equality).
+    static func strictVerifiedCover(for track: Track, among songs: [Song]) -> URL? {
+        if case .matched(let url) = strictVerifiedCoverResult(for: track, among: songs) {
+            return url
+        }
+        return nil
+    }
+
+    private static func strictVerifiedCoverResult(for track: Track, among songs: [Song]) -> StrictCoverResolution {
+        guard MusicArtwork.hasArtist(track.artist),
+              track.duration > 0,
+              !MusicArtwork.albumKey(track.album).isEmpty,
+              !["variousartists", "群星", "众艺人"].contains(TextNormalizer.comparisonKey(track.artist)) else {
+            return .none
+        }
+        let wantedStrictTitle = TextNormalizer.strictManualTitleKey(track.title)
+        let wantedStrictCredits = Set(TextNormalizer.strictManualCreditKeys(title: track.title, artist: track.artist))
+        let wantedQualifiers = MusicLibraryMatcher.recordingQualifiers(forTitle: track.title)
+        guard !wantedStrictTitle.isEmpty, !wantedStrictCredits.isEmpty else { return .none }
+
+        let recordings = songs.filter { song in
+            guard MusicArtwork.hasArtist(song.artist),
+                  MusicArtwork.sameAlbum(track.album, song.album),
+                  let songDuration = song.duration, songDuration > 0,
+                  abs(songDuration - track.duration) <= strictManualDurationTolerance,
+                  TextNormalizer.strictManualTitleKey(song.title) == wantedStrictTitle,
+                  MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers else {
+                return false
+            }
+            let songStrictCredits = Set(TextNormalizer.strictManualCreditKeys(title: song.title, artist: song.artist))
+            return songStrictCredits == wantedStrictCredits
+        }
+        guard !recordings.isEmpty else { return .none }
+        guard !hasAmbiguousRelease(recordings) else { return .ambiguous }
+        let eligible = recordings.filter { MusicArtwork.isStrictCatalogueImage($0.artwork) }
+        guard let url = eligible.min(by: { lhs, rhs in
+            abs((lhs.duration ?? .greatestFiniteMagnitude) - track.duration)
+                < abs((rhs.duration ?? .greatestFiniteMagnitude) - track.duration)
+        })?.artwork else { return .none }
+        return .matched(url)
+    }
+
+    /// Reject missing identifiers and mismatched guest lists before they consume
+    /// the two cross-store lookups. Groups candidates by `collectionId` and
+    /// prioritizes exact-album releases first WITHOUT discarding translated-album
+    /// releases (so a non-matching song on a literal-album release cannot block
+    /// the unique translated-album match). Fails closed whenever more than two
+    /// distinct releases remain plausible.
+    private static func strictArtworkCandidatePlan(for track: Track, among songs: [Song]) -> StrictCandidatePlan {
+        let wanted = TextNormalizer.strictManualCreditKeys(title: track.title, artist: track.artist)
+        let names = Set(wanted)
+        let guests = Set(wanted.dropFirst())
+        let eligible = songs.filter { song in
+            guard song.id > 0, (song.artistId ?? 0) > 0, (song.collectionId ?? 0) > 0,
+                  MusicArtwork.hasArtist(song.artist) else { return false }
+            let credits = TextNormalizer.strictManualCreditKeys(title: song.title, artist: song.artist)
+            return credits.count == wanted.count && (Set(credits) == names || Set(credits.dropFirst()) == guests)
+        }
+        let title = TextNormalizer.strictManualTitleKey(track.title)
+        let exact = eligible.filter { TextNormalizer.strictManualTitleKey($0.title) == title }
+        let pool = exact.isEmpty ? eligible : exact
+
+        var order: [Int] = []
+        var grouped: [Int: [Song]] = [:]
+        for song in pool {
+            guard let releaseID = song.collectionId else { continue }
+            if grouped[releaseID] == nil { order.append(releaseID) }
+            grouped[releaseID, default: []].append(song)
+        }
+        guard order.count <= 2 else {
+            return StrictCandidatePlan(groups: [], tooManyReleases: true)
+        }
+        let prioritizedOrder = order.sorted { lhs, rhs in
+            let lSame = grouped[lhs]?.contains(where: { MusicArtwork.sameAlbum(track.album, $0.album) }) ?? false
+            let rSame = grouped[rhs]?.contains(where: { MusicArtwork.sameAlbum(track.album, $0.album) }) ?? false
+            if lSame != rSame { return lSame }
+            return false
+        }
+        let groups = prioritizedOrder.map { releaseID in
+            let sortedTracks = (grouped[releaseID] ?? []).sorted { lhs, rhs in
+                let lSame = MusicArtwork.sameAlbum(track.album, lhs.album)
+                let rSame = MusicArtwork.sameAlbum(track.album, rhs.album)
+                if lSame != rSame { return lSame }
+                return abs((lhs.duration ?? .greatestFiniteMagnitude) - track.duration)
+                    < abs((rhs.duration ?? .greatestFiniteMagnitude) - track.duration)
+            }
+            return StrictCandidatePlan.ReleaseGroup(releaseID: releaseID, tracks: sortedTracks)
+        }
+        return StrictCandidatePlan(groups: groups, tooManyReleases: false)
+    }
+
+    private static func localizedStrictVerification(
+        for track: Track, from local: Song, verifiedBy other: Song
+    ) -> LocalizedCoverVerification? {
+        guard local.id > 0, local.id == other.id,
+              let artistID = local.artistId, artistID > 0, other.artistId == artistID,
+              let releaseID = local.collectionId, releaseID > 0, other.collectionId == releaseID,
+              track.duration > 0,
+              !MusicArtwork.albumKey(track.album).isEmpty else { return nil }
+        let wantedStrictTitle = TextNormalizer.strictManualTitleKey(track.title)
+        let wantedCredits = TextNormalizer.strictManualCreditKeys(title: track.title, artist: track.artist)
+        let wantedQualifiers = MusicLibraryMatcher.recordingQualifiers(forTitle: track.title)
+        guard !wantedStrictTitle.isEmpty, let wantedLead = wantedCredits.first else { return nil }
+        let wantedGuests = Set(wantedCredits.dropFirst())
+        let wantedCreditSet = Set(wantedCredits)
+
+        // At least one of the two store entries must match the track's strict title,
+        // and the two storefronts must not explicitly contradict each other's
+        // non-edition chapter/subtitle (`云（下）` vs `云（上）`) or same-script
+        // artist disambiguator (`乐团（伦敦）` vs `乐团（巴黎）`).
+        guard !TextNormalizer.hasConflictingTitleSubtitle(local.title, other.title),
+              !TextNormalizer.hasConflictingCreditDisambiguator(
+                  title: local.title, artist: local.artist,
+                  otherTitle: other.title, otherArtist: other.artist
+              ) else { return nil }
+        let titleMatched = TextNormalizer.strictManualTitleKey(local.title) == wantedStrictTitle
+            || TextNormalizer.strictManualTitleKey(other.title) == wantedStrictTitle
+        guard titleMatched else { return nil }
+
+        var exactCreditMatchCount = 0
+        for song in [local, other] {
+            guard MusicArtwork.hasArtist(song.artist),
+                  let duration = song.duration, duration > 0,
+                  abs(duration - track.duration) <= strictManualDurationTolerance,
+                  MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers else {
+                return nil
+            }
+            let songCredits = TextNormalizer.strictManualCreditKeys(title: song.title, artist: song.artist)
+            guard songCredits.count == wantedCredits.count else { return nil }
+            let songSet = Set(songCredits)
+            if songSet == wantedCreditSet {
+                exactCreditMatchCount += 1
+            } else {
+                // Translated primary artist (e.g. `林` ↔ `Lin`) must still preserve
+                // every guest credit identically (rejects `T23` Pine→Moss and `T34` missing Pine).
+                let songGuests = Set(songCredits.dropFirst())
+                guard songGuests == wantedGuests,
+                      songCredits.first != wantedLead || songSet == wantedCreditSet else {
+                    return nil
+                }
+            }
+        }
+        guard exactCreditMatchCount >= 1 else { return nil }
+
+        let localImage = MusicArtwork.isStrictCatalogueImage(local.artwork) ? local.artwork : nil
+        let otherImage = MusicArtwork.isStrictCatalogueImage(other.artwork) ? other.artwork : nil
+        if MusicArtwork.sameAlbum(track.album, local.album) {
+            return LocalizedCoverVerification(artwork: localImage ?? otherImage)
+        }
+        if MusicArtwork.sameAlbum(track.album, other.album) {
+            return LocalizedCoverVerification(artwork: otherImage ?? localImage)
+        }
+        return nil
+    }
+
+    /// Keep the two-lookup budget, but don't spend both on other releases
+    /// when a regional result already names the album we need.
+    private static func artworkCandidates(for track: Track, among songs: [Song]) -> ArraySlice<Song> {
+        // A conflicting guest must neither consume a verification slot nor
+        // make the remaining, otherwise unique release look ambiguous.
+        let eligible = songs.filter {
+            !LyricsMatcher.hasConflictingAliasGuests(track, title: $0.title, artist: $0.artist)
+        }
+        let album = MusicArtwork.albumKey(track.album)
+        if album.isEmpty {
+            guard !hasAmbiguousRelease(eligible) else { return [] }
+            return eligible.prefix(2)
+        }
+        return eligible.sorted {
+            MusicArtwork.albumKey($0.album) == album && MusicArtwork.albumKey($1.album) != album
+        }.prefix(2)
+    }
+
+    /// A translated title or artist is evidence for the recording only.
+    /// Require the release to match in at least one of the two stores.
+    private static func localizedCover(for track: Track, from local: Song, verifiedBy other: Song) -> URL? {
+        guard local.id == other.id else { return nil }
+        if let a = local.artistId, let b = other.artistId, a != b { return nil }
+        if let a = local.collectionId, let b = other.collectionId, a != b { return nil }
+        for song in [local, other] {
+            guard !LyricsMatcher.hasConflictingAliasGuests(track, title: song.title, artist: song.artist),
+                  !TextNormalizer.hasConflictingTitleSubtitle(track.title, song.title),
+                  !TextNormalizer.hasConflictingCreditDisambiguator(
+                      title: track.title, artist: track.artist,
+                      otherTitle: song.title, otherArtist: song.artist
+                  ),
+                  let duration = song.duration, abs(duration - track.duration) <= durationTolerance,
+                  MusicLibraryMatcher.recordingQualifiers(forTitle: song.title)
+                      == MusicLibraryMatcher.recordingQualifiers(forTitle: track.title) else { return nil }
+        }
+        let localImage = MusicArtwork.isCatalogueImage(local.artwork) ? local.artwork : nil
+        let otherImage = MusicArtwork.isCatalogueImage(other.artwork) ? other.artwork : nil
+        if MusicArtwork.albumKey(track.album).isEmpty { return localImage ?? otherImage }
+        if MusicArtwork.sameAlbum(track.album, local.album) { return localImage ?? otherImage }
+        if MusicArtwork.sameAlbum(track.album, other.album) { return otherImage ?? localImage }
+        return nil
+    }
+
+    private static func hasAmbiguousRelease(_ songs: [Song]) -> Bool {
+        Set(songs.map { MusicArtwork.albumKey($0.album) }).count > 1
+            || Set(songs.compactMap(\.collectionId)).count > 1
+    }
+
+    /// Match the release before ranking recordings by duration. A single,
+    /// compilation or remaster can have exactly the same audio.
     static func cover(for track: Track, among songs: [Song]) -> URL? {
-        if track.duration > 0, let cover = match(track, among: songs)?.artwork { return cover }
-        let album = TextNormalizer.comparisonKey(track.album)
-        guard !album.isEmpty else { return nil }
+        guard MusicArtwork.hasArtist(track.artist) else { return nil }
+        let album = MusicArtwork.albumKey(track.album)
         let artists = artistKeys(track.artist)
-        return songs.first { song in
-            song.artwork != nil
-                && TextNormalizer.comparisonKey(song.album) == album
-                && !artists.isDisjoint(with: artistKeys(song.artist))
+        let wanted = Set(TextNormalizer.recordingCreditKeys(title: track.title, artist: track.artist))
+        let candidates = songs.filter { song in
+            guard MusicArtwork.hasArtist(song.artist),
+                  album.isEmpty || MusicArtwork.albumKey(song.album) == album,
+                  !TextNormalizer.hasConflictingCreditDisambiguator(
+                      title: "", artist: track.artist,
+                      otherTitle: "", otherArtist: song.artist
+                  ) else { return false }
+            if !artists.isDisjoint(with: artistKeys(song.artist)) { return true }
+            return !wanted.isEmpty && wanted == Set(TextNormalizer.recordingCreditKeys(title: song.title, artist: song.artist))
+        }
+        let available = candidates.filter { MusicArtwork.isCatalogueImage($0.artwork) }
+        guard !available.isEmpty else { return nil }
+        if track.duration > 0, let cover = match(track, among: available)?.artwork {
+            // A release without a picture still counts when deciding whether
+            // two same-name records could be the one currently playing.
+            if hasAmbiguousRelease(candidates) {
+                let recordings = candidates.filter { match(track, among: [$0]) != nil }
+                guard !hasAmbiguousRelease(recordings) else { return nil }
+            }
+            return cover
+        }
+        // Another song from this artist on this album shares the image.
+        // Don't infer that across different collections or performer credits.
+        guard !album.isEmpty, !hasAmbiguousRelease(candidates),
+              !["variousartists", "群星", "众艺人"].contains(TextNormalizer.comparisonKey(track.artist)) else { return nil }
+        return available.first { song in
+            // Let a regional title go through the two-store guest check
+            // instead of short-circuiting it on a shared album name.
+            if wanted.count > 1, track.duration > 0, scripts(in: track.title).isEmpty,
+               !scripts(in: song.title).isEmpty { return false }
+            return !TextNormalizer.hasConflictingCredits(
+                title: track.title, artist: track.artist, otherTitle: song.title, otherArtist: song.artist
+            )
         }?.artwork
     }
 
@@ -800,21 +1250,30 @@ public struct ITunesAliasResolver: TrackAliasResolver {
         var releaseYear: Int?
     }
 
-    private func search(_ track: Track, in storefront: String, purpose: RequestPurpose) async throws -> [Song] {
+    private func search(_ track: Track, in storefront: String, purpose: RequestPurpose, bypassCache: Bool = false) async throws -> [Song] {
+        try await searchObservingCache(track, in: storefront, purpose: purpose, bypassCache: bypassCache).songs
+    }
+
+    private func searchObservingCache(
+        _ track: Track,
+        in storefront: String,
+        purpose: RequestPurpose,
+        bypassCache: Bool = false
+    ) async throws -> (songs: [Song], fromCache: Bool) {
         let term = [TextNormalizer.primaryTitle(track.title), TextNormalizer.primaryArtist(track.artist)]
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        return try await songs(path: "search", query: [
+        return try await songsObservingCache(path: "search", query: [
             ("term", term),
             ("country", storefront),
             ("media", "music"),
             ("entity", "song"),
             ("limit", "25"),
-        ], purpose: purpose)
+        ], purpose: purpose, bypassCache: bypassCache)
     }
 
-    private func lookUp(_ id: Int, in storefront: String, purpose: RequestPurpose) async throws -> Song? {
-        try await songs(path: "lookup", query: [("id", String(id)), ("country", storefront)], purpose: purpose)
+    private func lookUp(_ id: Int, in storefront: String, purpose: RequestPurpose, bypassCache: Bool = false) async throws -> Song? {
+        try await songs(path: "lookup", query: [("id", String(id)), ("country", storefront)], purpose: purpose, bypassCache: bypassCache)
             .first { $0.id == id }
     }
 
@@ -978,7 +1437,16 @@ public struct ITunesAliasResolver: TrackAliasResolver {
         return nil
     }
 
-    private func songs(path: String, query: [(String, String)], purpose: RequestPurpose) async throws -> [Song] {
+    private func songs(path: String, query: [(String, String)], purpose: RequestPurpose, bypassCache: Bool = false) async throws -> [Song] {
+        try await songsObservingCache(path: path, query: query, purpose: purpose, bypassCache: bypassCache).songs
+    }
+
+    private func songsObservingCache(
+        path: String,
+        query: [(String, String)],
+        purpose: RequestPurpose,
+        bypassCache: Bool = false
+    ) async throws -> (songs: [Song], fromCache: Bool) {
         try await checkAllowed(purpose)
         let cacheKey = Self.requestCacheKey(path: path, query: query)
         let pacer = self.pacer
@@ -986,10 +1454,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
         let baseURL = self.baseURL
         let userAgent = self.userAgent
         let isAllowed = allowedPredicate(for: purpose)
-        return try await cache.value(for: cacheKey, isAllowed: isAllowed) { canProceed in
+        let fetchedLive = LiveFetchFlag()
+        let fetch: @Sendable (@escaping @Sendable () async -> Bool) async throws -> [Song] = { canProceed in
             guard await canProceed() else { throw CancellationError() }
             try await pacer.acquire()
             guard await canProceed() else { throw CancellationError() }
+            await fetchedLive.mark()
             var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
             components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
             let response = try await client.send(HTTPRequest(
@@ -1002,6 +1472,21 @@ public struct ITunesAliasResolver: TrackAliasResolver {
             }
             return try Self.parseSongs(response.data)
         }
+        if bypassCache {
+            let fresh = try await fetch(isAllowed)
+            if !Task.isCancelled, await isAllowed() {
+                await cache.store(fresh, for: cacheKey)
+            }
+            return (fresh, false)
+        }
+        let result = try await cache.value(for: cacheKey, isAllowed: isAllowed, requiresArtwork: purpose == .artwork, fetch: fetch)
+        let wasLive = await fetchedLive.value
+        return (result, !wasLive)
+    }
+
+    private actor LiveFetchFlag {
+        private(set) var value = false
+        func mark() { value = true }
     }
 
     private static func requestCacheKey(path: String, query: [(String, String)]) -> String {
@@ -1065,7 +1550,12 @@ public struct ITunesAliasResolver: TrackAliasResolver {
             let gap = abs(duration - track.duration)
             guard gap <= durationTolerance,
                   MusicLibraryMatcher.recordingQualifiers(forTitle: song.title) == wantedQualifiers,
-                  !titles.isDisjoint(with: titleKeys(song.title)) else { continue }
+                  !titles.isDisjoint(with: titleKeys(song.title)),
+                  !TextNormalizer.hasConflictingTitleSubtitle(track.title, song.title),
+                  !TextNormalizer.hasConflictingCreditDisambiguator(
+                      title: track.title, artist: track.artist,
+                      otherTitle: song.title, otherArtist: song.artist
+                  ) else { continue }
             let credits = Set(TextNormalizer.recordingCreditKeys(title: song.title, artist: song.artist))
             guard !TextNormalizer.conflictingCreditKeys(wantedCredits, credits) else { continue }
             // Catalogues may reverse co-artists. Require actual artist fields:
@@ -1132,6 +1622,7 @@ private actor ResponseCache {
     func value(
         for key: String,
         isAllowed: @escaping @Sendable () async -> Bool,
+        requiresArtwork: Bool,
         fetch: @escaping @Sendable (@escaping @Sendable () async -> Bool) async throws -> [ITunesAliasResolver.Song]
     ) async throws -> [ITunesAliasResolver.Song] {
         try Task.checkCancellation()
@@ -1139,9 +1630,14 @@ private actor ResponseCache {
 
         let now = ProcessInfo.processInfo.systemUptime
         if let hit = entries[key], now - hit.storedAt < Self.ttl {
-            return hit.songs
+            // Don't let an empty response defeat the user's artwork retry.
+            // The original alias caller can still reuse its cached response.
+            if !requiresArtwork || hit.songs.contains(where: { MusicArtwork.isCatalogueImage($0.artwork) }) {
+                return hit.songs
+            }
+        } else {
+            entries[key] = nil
         }
-        entries[key] = nil
 
         let waiterID = UUID()
         let entryID: UUID
@@ -1228,6 +1724,18 @@ private actor ResponseCache {
         } else {
             inFlight[key] = current
         }
+    }
+
+    func store(_ songs: [ITunesAliasResolver.Song], for key: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if entries.count >= Self.maxEntries {
+            entries = entries.filter { now - $0.value.storedAt < Self.ttl }
+            if entries.count >= Self.maxEntries,
+               let oldestKey = entries.min(by: { $0.value.storedAt < $1.value.storedAt })?.key {
+                entries[oldestKey] = nil
+            }
+        }
+        entries[key] = CachedEntry(songs: songs, storedAt: now)
     }
 
     private func completeSuccess(key: String, id: UUID, songs: [ITunesAliasResolver.Song]) {

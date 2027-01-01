@@ -6,7 +6,7 @@
 
 > **English**: Lyris is a native macOS menu bar app that shows time-synced lyrics for Spotify and Apple Music, with automatic translation, an Island for notched displays, a card, desktop lyrics and an immersive full-screen view. The interface is available in English and Simplified Chinese (Settings › General › Language). Requires an Apple Silicon Mac with macOS 14 or later.
 
-**[下载 2.3.2](https://github.com/YIFO98/Lyris/releases/tag/v2.3.2)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
+**[下载 2.4.0](https://github.com/YIFO98/Lyris/releases/tag/v2.4.0)** · [所有版本](https://github.com/YIFO98/Lyris/releases) · macOS 14 或更新，Apple Silicon（M 系列芯片）
 
 <p align="center"><img src="docs/images/immersive.webp" alt="沉浸全屏：大封面和双语歌词" width="860"></p>
 
@@ -68,7 +68,8 @@
 ## 其他功能
 
 - **歌词窗口**：封面颜色做的渐变背景，整页歌词跟着播放滚动，点任意一句跳过去；可以导入、导出 LRC，手动校准时间。
-- **手动搜索歌词**：没找到歌词时，自己输入歌名和歌手搜 LRCLIB，点「搜索」后才会发给 LRCLIB 公开词库，结果锁定绑定到当前播放的这首歌。入口在「没有找到歌词」的提示和悬浮歌词的右键菜单里。
+- **手动搜索歌词**　点「搜索」才会把搜索词发给 LRCLIB。保留默认的歌名和歌手时，如果没找到匹配的带时间歌词，Lyris 会再用歌名查一次。自己改写的搜索词只查一次。同名歌可能完全不同，列表里的时长差只能帮助挑选版本。
+- **本曲对齐**　手动搜索后可在有人声的段落点「听歌选词并对齐」，用同一段声音比对前 8 份带时间歌词，按结果顺序尝试最多 3 种本机可用的离线语言。简体和繁体中文可以共用一个本机模型。也可以核对单份结果，或在歌词窗口点波形按钮校准现有歌词。预览合拍再保存。点一句可把那句对到当前播放位置，越唱越偏时勾选「再点一句校速」，再点相隔至少 20 秒的一句。校准只影响这首歌的这份时间轴，原始 LRC、译文与全局延迟保持不变。
 - **卡片缩放和队列回看**：小卡片拖边或拖角自由缩放，够大时显示大封面；队列往上滚能回看之前播过的歌，登录 Spotify 后收藏过的歌带红心标记。
 - **唱到哪亮到哪**：LRC 没有逐字时间，按这句大概要唱多久推进，句后长间奏不会拖慢。
 - **快捷键和自动隐藏**：全局快捷键（默认 ⌃⌥⌘ 加 L / S / ← / → / F）显示隐藏、收藏、校准、沉浸全屏；指定的应用（默认 OBS）运行时自动隐藏屏幕上的歌词；`lyris://hide` 等链接可以交给「快捷指令」按专注模式自动隐藏。
@@ -91,7 +92,8 @@ scripts/build-app.sh --install
 - 歌词：先用你导入的 LRC 和「音乐」App 曲目内嵌的时间轴歌词，再查本地缓存，接着查开源词库 [LRCLIB](https://lrclib.net)。找不到的结果缓存 3 天，避免反复请求。
 - 换名再找：当 LRCLIB 没找到带时间轴的歌词时（包括日文、韩文、中文歌曲以及纯英文标题的曲目，因为纯英文标题也可能是美区上架的亚洲曲库发行），Lyris 会经无 Cookie 的隔离会话向 Apple 公开的 [iTunes Search API](https://performance-partners.apple.com/search-api) 查美区及台港/日韩区的歌名、歌手名和曲目/专辑目录 ID（比如「ヴァンパイア」是 Vampire、「Rhythm of the Rain」是「聽見下雨的聲音」、「孙燕姿」是 Yanzi Sun），拿到对应别名后再查一次 LRCLIB。发给 Apple 的只有歌名、歌手或目录 ID，不用登录、不带账号和 Cookie；要同歌手且时长与版本相符才采用；每分钟最多 15 次请求。可以在「设置 › 歌词 › 找歌词」随时关掉（关掉后不向 Apple 发任何别名查询）。
 - 第三方补充词库（公开版默认停用）：未核清公开授权的第三方歌词源（如酷狗公开接口）在公开构建中保持停用，且设置开关默认关闭，不会在未授权时对外发送歌词查询或手动搜索词。
-- 找封面（公开版仅读本机）：「音乐」App 有时不给 Apple Music 在线歌曲的封面。Lyris 优先读取本机「音乐」App 原生封面（包括资料库和本地歌单里的同曲），并在 1 秒和 3 秒后复查；未核清展示授权的 Apple 在线封面补图在公开构建中保持停用，不向外部发封面请求。
+- **Apple Music 封面**　每次切歌或曲目信息更新都会重新核对封面。缺图时会查本机资料库和歌单里的同曲同专辑，并在约 1、3、7、15 秒后复查「音乐」App。可从播放菜单选择「重新获取当前封面」。公开构建停用 Apple 目录在线补图。
+- **听歌对齐的隐私**　仅在主动点击后，才会请求 macOS 的语音识别与系统音频权限。需要 macOS 14.2 或更新版本和可用的本机离线识别。只短时分析当前播放器的输出，最多 20 秒。不开麦克风，不保存或上传音频、识别稿，也不调用翻译 API 做校准。受保护的音源、远端播放、静音或无法确认唱词时，可直接点一句。采用新歌词后仍按原有自动翻译设置处理，在线翻译可能产生费用。
 - 检查更新：Lyris 每天最多自动检查一次有没有新版本，在「设置 › 关于」可以关，也可以手动点「检查更新」。请求发给 GitHub Releases（`github.com`，那里还没有更新清单时再问一次 `api.github.com`）。官方发布的包如果带了更新公钥，会先问项目自己的下载源，GitHub 连不上时再试 `ghfast.top` 和 `gh-proxy.com` 这两个第三方加速站。请求里只有 Lyris 的版本号，没有账号和听歌信息；和打开任何网站一样，对方能看到你的 IP。点「立即更新」才会下载安装包，大小和 SHA-256 对得上才装（带公钥的包还要过 Ed25519 签名）；旧版本移到废纸篓，不删除。
 - 共享译文库（默认不联网）：在「设置 › 翻译」点「同步最新共享译文库」时，Lyris 下载一个整包的静态文件 `translations-pack-v2.json`，在本机按歌词指纹匹配，不按单首歌查询，同步时也不上传任何东西；打开「每周自动同步」后每 7 天下载一次。下载顺序是项目自己的下载源（官方发布的包才有）、`raw.githubusercontent.com` 上的 [Lyris-Translations](https://github.com/YIFO98/Lyris-Translations) 仓库、`ghfast.top` 和 `gh-proxy.com` 两个第三方加速站。词包里没有歌词原文：每句原文只留一段哈希，Lyris 拿你正在看的歌词算出同样的哈希来对上译文。词包没有签名校验，里面的内容只当译文显示，不会盖掉你自己翻的。「导出我的脱敏译文贡献包」只在本机写一个文件，里面有歌名、歌手、每句原文的哈希和译文，不含原文、翻译时间、播放器和接口地址；交不交给词库由你决定。「一键投稿新译文…」只在你点了确认后才上传：Lyris 先下载当前词包，算出词库还没收录的歌，在弹窗里列给你看；确认后把这些歌的歌名、歌手、每句原文的哈希和译文发到 `lyris.duyifo.com/api/contribute`，网关校验后写进 Lyris-Translations 仓库的一个待审 PR，审过才进词库。网关会看到你的 IP，只用来做每小时 3 次的限流，不写进仓库。
 - 翻译：只翻歌词里不重复的句子，整首一次发出，结果按原句挂回时间轴，所以不会和原文错开。中文歌（简体、繁体、中英混唱）和自带双语的歌词不翻。API Key 存在钥匙串里。
@@ -147,7 +149,7 @@ python3 scripts/icon/make-icns.py  # 改了图标母版后重新生成 Lyris.icn
 - [x] 唱到哪亮到哪、封面渐变卡片和菜单栏弹窗、紧凑卡片、灵动岛短句收窄、可读的存档文件名、多币种用量
 - [x] Spotify 加到歌单、翻译语言规则、形态直接互切、弹窗和设置界面新外观
 - [x] Apple Music（谁在放跟谁）
-- [ ] 每首歌单独的时间校准
+- [x] 每首歌单独的时间校准
 - [ ] macOS 15 上的系统翻译
 - [x] 新图标「刘海里的光」和菜单栏图标，名字保留 Lyris
 - [x] 菜单栏实时歌词、灵动岛内嵌队列、Spotify 后台切歌、存档按歌手分文件夹、配置导出导入

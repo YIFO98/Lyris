@@ -493,6 +493,33 @@ final class Preferences {
         didSet { defaults.set(lyricOffset, forKey: Keys.lyricOffset) }
     }
 
+    /// Monotonic edit counter per timing key so a queued adoption can detect
+    /// that the user manually changed and returned to the starting timing.
+    @ObservationIgnored private var songTimingRevisions: [String: UInt64] = [:]
+
+    /// Corrections stay on this Mac. Store only a draft digest and numbers,
+    /// never the lines, audio or speech recognition result.
+    func lyricTiming(for key: String) -> LyricTiming {
+        guard let pair = defaults.array(forKey: Keys.songTiming + key) as? [Double],
+              pair.count == 2 else { return .original }
+        return LyricTiming(offset: pair[0], rate: pair[1]) ?? .original
+    }
+
+    func lyricTimingRevision(for key: String) -> UInt64 {
+        songTimingRevisions[key, default: 0]
+    }
+
+    func saveLyricTiming(_ timing: LyricTiming, for key: String, manualEdit: Bool = true) {
+        if manualEdit {
+            songTimingRevisions[key, default: 0] &+= 1
+        }
+        if timing == .original {
+            defaults.removeObject(forKey: Keys.songTiming + key)
+        } else {
+            defaults.set([timing.offset, timing.rate], forKey: Keys.songTiming + key)
+        }
+    }
+
     /// Translate lyrics in other languages as soon as they load.
     var translationEnabled: Bool {
         didSet { defaults.set(translationEnabled, forKey: Keys.translationEnabled) }
@@ -747,7 +774,7 @@ final class Preferences {
         organizesArchiveByArtist = defaults.object(forKey: Keys.organizesArchiveByArtist) as? Bool ?? true
         findsLyricsByOtherName = defaults.object(forKey: Keys.findsLyricsByOtherName) as? Bool ?? true
         findsLyricsFromSupplementalSources = defaults.object(forKey: Keys.findsLyricsFromSupplementalSources) as? Bool ?? false
-        findsMusicArtworkOnline = defaults.object(forKey: Keys.findsMusicArtworkOnline) as? Bool ?? false
+        findsMusicArtworkOnline = PublicBuildPolicy.allowsAppleCatalogueArtwork && defaults.bool(forKey: Keys.findsMusicArtworkOnline)
         recordsListeningHistory = defaults.object(forKey: Keys.recordsListeningHistory) as? Bool ?? true
         prismLensMotion = defaults.object(forKey: Keys.prismLensMotion) as? Bool ?? true
         appLanguage = AppLanguage.stored
@@ -796,6 +823,7 @@ final class Preferences {
         static let cardSize = "v2.card.size"
         static let showsTranslation = "v2.showsTranslation"
         static let lyricOffset = "v2.lyricOffset"
+        static let songTiming = "v2.lyricTiming."
         static let sweepLyrics = "v2.sweepLyrics"
         static let popupBackdrop = "v2.popup.backdrop"
         static let popupStyle = "v2.popup.style"
@@ -836,7 +864,8 @@ final class Preferences {
         static let organizesArchiveByArtist = "v2.translation.groupByArtist"
         static let findsLyricsByOtherName = "v2.lyrics.otherNameLookup"
         static let findsLyricsFromSupplementalSources = "v2.lyrics.supplementalLookup"
-        static let findsMusicArtworkOnline = "v2.music.artworkLookup"
+        // Never inherit an old experimental setting as personal-build consent.
+        static let findsMusicArtworkOnline = "v2.music.personalArtworkLookup"
         static let recordsListeningHistory = "v2.history.enabled"
         static let prismLensMotion = "v2.prismLensMotion"
         // Read once for migration from the first 2.0 builds.
@@ -857,7 +886,11 @@ enum PublicBuildPolicy {
 
     /// Apple's iTunes Search API cover-image display is kept disabled in
     /// public builds until partnership/display terms are explicitly cleared.
+    #if LYRIS_PERSONAL_ARTWORK
+    static let allowsAppleCatalogueArtwork = true
+    #else
     static let allowsAppleCatalogueArtwork = false
+    #endif
 }
 
 /// Backgrounds for the menu-bar window. All are dark, so its white text

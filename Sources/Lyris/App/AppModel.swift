@@ -114,6 +114,10 @@ final class AppModel {
             guard await artworkAllowed() else { return nil }
             return try? await iTunes.artworkURL(for: track)
         }
+        player.artworkVerification = { track in
+            guard await artworkAllowed() else { return nil }
+            return try? await iTunes.verifiedArtworkURL(for: track)
+        }
     }
 
     func start() {
@@ -143,7 +147,7 @@ final class AppModel {
         }
         trackChanges { [weak self] in
             guard let self else { return }
-            self.notePlaying(self.player.track, from: self.player.source)
+            self.notePlaying(self.player.queueTrack, from: self.player.source)
         }
         autoHide.onQuit = { [weak self] bundleID in
             self?.snoozedApps.remove(bundleID)
@@ -484,14 +488,19 @@ final class AppModel {
     /// Keeps the list of earlier songs: the song that was playing joins it,
     /// the one playing now leaves it. Starts over with another player.
     private func notePlaying(_ track: Track?, from source: PlayerSource) {
-        if let lastPlayed, lastPlayed.source == source, lastPlayed.track?.id == track?.id { return }
+        if let lastPlayed, lastPlayed.source == source,
+           MusicLibraryMatcher.isSamePlayingSong(lastPlayed.track, as: track) {
+            // Remember late metadata for replay without recording a second play.
+            self.lastPlayed = (track, source)
+            return
+        }
         if let lastPlayed, lastPlayed.source != source {
             playHistory.removeAll()
         } else if let previous = lastPlayed?.track, track != nil {
             // Nothing playing (player closed, stopped) is not a song change.
             playHistory.record(previous)
         }
-        if let track { playHistory.forget(trackID: track.id) }
+        if let track { playHistory.forget(track) }
         if track != nil || lastPlayed?.source != source {
             lastPlayed = (track, source)
         }
@@ -537,16 +546,20 @@ final class AppModel {
     func playUpNext(_ item: UpNextItem) {
         if player.source == .appleMusic {
             if item.playlistIndex != nil {
+                guard player.upNext.contains(item) || player.upEarlier.contains(item) else { return }
                 player.playPlaylistTrack(item)
                 return
             }
+            let revision = player.queueRevision
             Task { @MainActor [weak self] in
+                guard let self, self.player.source == .appleMusic, self.player.queueRevision == revision,
+                      item.isEarlier, item.uri == nil, self.upEarlier.contains(item) else { return }
                 let ok = (try? await PlayerBridge(source: .appleMusic).playMusicLibraryTrack(
                     title: item.title,
                     artist: item.artist,
                     duration: item.duration ?? 0
                 )) ?? false
-                if ok { self?.player.refresh() }
+                if ok, self.player.source == .appleMusic { self.player.refresh() }
             }
             return
         }
@@ -738,9 +751,24 @@ final class AppModel {
 
     // MARK: Lyrics timing
 
+    /// The player can update just before the observation that reloads the
+    /// lyrics. Never apply an action to a sheet left over from the last song.
+    func isPlayingTrack(_ target: Track, generation: UInt) -> Bool {
+        guard lyrics.trackGeneration == generation, lyrics.track == target,
+              let playing = player.track else { return false }
+        return playing.id == target.id && playing.title == target.title
+            && playing.artist == target.artist && playing.album == target.album
+            && playing.duration.rounded() == target.duration.rounded()
+    }
+
     /// Playback position on the lyric timeline (calibration applied).
     func lyricPosition() -> TimeInterval {
-        player.position() - preferences.lyricOffset
+        lyrics.timing.lyricTime(at: player.position() - preferences.lyricOffset)
+    }
+
+    private var lyricEnd: TimeInterval {
+        guard let duration = player.track?.duration, duration > 0 else { return 0 }
+        return lyrics.timing.lyricTime(at: duration - preferences.lyricOffset)
     }
 
     func moment() -> LyricMoment {
@@ -755,8 +783,8 @@ final class AppModel {
             previous: index > 0 ? lines[index - 1] : nil,
             current: lines[index],
             next: index + 1 < lines.count ? lines[index + 1] : nil,
-            progress: document.lineProgress(at: position, trackDuration: player.track?.duration ?? 0),
-            sung: document.sweepProgress(at: position, trackDuration: player.track?.duration ?? 0)
+            progress: document.lineProgress(at: position, trackDuration: lyricEnd),
+            sung: document.sweepProgress(at: position, trackDuration: lyricEnd)
         )
     }
 
@@ -776,15 +804,14 @@ final class AppModel {
     /// Sweep progress for `line` when it is the playing line of `document`.
     func sweep(for line: LyricLine, in document: LyricsDocument) -> Double? {
         guard preferences.sweepLyrics, !line.isInterlude else { return nil }
-        return document.sweepProgress(at: lyricPosition(), trackDuration: player.track?.duration ?? 0)
+        return document.sweepProgress(at: lyricPosition(), trackDuration: lyricEnd)
     }
 
     /// Seconds the current line lasts, for scrolling long lines in time.
     func lineDuration(_ moment: LyricMoment) -> TimeInterval {
         guard let current = moment.current else { return 4 }
-        if let next = moment.next { return max(1, next.time - current.time) }
-        let end = player.track?.duration ?? current.time + 4
-        return max(1, end - current.time)
+        let end = moment.next?.time ?? (lyricEnd > 0 ? lyricEnd : current.time + 4)
+        return max(1, (end - current.time) * lyrics.timing.rate)
     }
 
     /// What goes under the current line: its translation when there is one
@@ -852,7 +879,9 @@ final class AppModel {
 
     /// Seeks so that `line` starts now.
     func seek(to line: LyricLine) {
-        player.seek(to: max(0, line.time + preferences.lyricOffset + 0.05))
+        let time = lyrics.timing.playbackTime(for: line.time) + preferences.lyricOffset + 0.05
+        let duration = player.track?.duration ?? 0
+        player.seek(to: max(0, duration > 0 ? min(time, duration) : time))
     }
 }
 

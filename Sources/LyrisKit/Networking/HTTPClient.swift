@@ -176,6 +176,15 @@ private final class IsolatedRedirectDelegate: NSObject, URLSessionTaskDelegate, 
             return
         }
         let sameOrigin = (originalOrigin == nextOrigin)
+        // These queries carry listening metadata or the listener's typed
+        // search, even when they have no sensitive headers. Image downloads
+        // use ArtworkLoader's separate CDN policy.
+        if originalOrigin.host == "itunes.apple.com" || originalOrigin.host == "lrclib.net" {
+            guard sameOrigin, request.url?.user == nil, request.url?.password == nil else {
+                completionHandler(nil)
+                return
+            }
+        }
         if !sameOrigin {
             let sensitive = Self.hasSensitivePayload(task.originalRequest)
                 || Self.hasSensitivePayload(task.currentRequest)

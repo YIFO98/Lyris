@@ -94,6 +94,7 @@ struct LyricsWindowView: View {
     let model: AppModel
 
     var body: some View {
+        let lyrics = model.lyrics
         HStack(spacing: 0) {
             NowPlayingColumn(model: model)
                 .frame(width: 300)
@@ -116,12 +117,30 @@ struct LyricsWindowView: View {
         // Not SwiftUI's `.sheet`: see `WindowSheet`.
         .background {
             WindowSheet(
-                isPresented: model.lyrics.showsManualSearch,
-                onDismiss: { model.lyrics.showsManualSearch = false }
+                isPresented: lyrics.showsManualSearch || (lyrics.showsTiming && lyrics.timingKey != nil),
+                onDismiss: {
+                    lyrics.showsManualSearch = false
+                    lyrics.showsTiming = false
+                }
             ) {
-                ManualLyricsSearchView(model: model)
+                if lyrics.showsManualSearch {
+                    ManualLyricsSearchView(model: model)
+                } else if let track = lyrics.track, let document = lyrics.document, let key = lyrics.timingKey {
+                    let generation = lyrics.trackGeneration
+                    LyricAlignmentView(
+                        model: model, track: track, generation: generation, document: document,
+                        cancel: { lyrics.showsTiming = false }
+                    ) { timing in
+                        if model.isPlayingTrack(track, generation: generation) {
+                            lyrics.setTiming(timing, key: key, generation: generation)
+                        }
+                        lyrics.showsTiming = false
+                    }
+                }
             }
         }
+        .onChange(of: lyrics.timingKey) { _, _ in lyrics.showsTiming = false }
+        .onChange(of: lyrics.trackGeneration) { _, _ in lyrics.showsTiming = false }
     }
 }
 
@@ -295,8 +314,11 @@ private struct LyricsToolbar: View {
                 if let source = lyrics.document?.source {
                     Text(tr("歌词来源：\(source)", "Lyrics source: \(L10n.service(source))"))
                 }
+                if lyrics.timing != .original {
+                    Text(tr("本曲：\(lyrics.timing.label)", "This song: \(lyrics.timing.label)"))
+                }
                 if preferences.lyricOffset != 0 {
-                    Text(tr("时间校准：\(OffsetFormatter.string(preferences.lyricOffset))", "Timing offset: \(OffsetFormatter.string(preferences.lyricOffset))"))
+                    Text(tr("全局：\(OffsetFormatter.string(preferences.lyricOffset))", "Global: \(OffsetFormatter.string(preferences.lyricOffset))"))
                 }
                 if let status = LyricsToolbarStatus.text(lyrics.translation) {
                     Text(status)
@@ -306,6 +328,13 @@ private struct LyricsToolbar: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             Spacer()
+            if lyrics.timingKey != nil {
+                Button { lyrics.showsTiming = true } label: {
+                    Image(systemName: "waveform").font(.system(size: 15))
+                }
+                .buttonStyle(.plain)
+                .help(tr("本曲对齐 · 听歌或点一句", "Align this song by listening or tapping a line"))
+            }
             ScreenStyleMenu(model: model, size: 15)
             Menu {
                 Button(tr("重新搜索歌词", "Search for lyrics again")) { lyrics.retry() }
@@ -338,9 +367,11 @@ private struct LyricsToolbar: View {
                 }
                 ImmersiveMenuItems(model: model)
                 Divider()
-                Button(tr("歌词提前 0.5 秒", "Lyrics 0.5 s earlier")) { preferences.lyricOffset -= 0.5 }
-                Button(tr("歌词推后 0.5 秒", "Lyrics 0.5 s later")) { preferences.lyricOffset += 0.5 }
-                Button(tr("时间校准归零", "Reset timing offset")) { preferences.lyricOffset = 0 }
+                Button(tr("本曲对齐…", "Align This Song…"), systemImage: "waveform") { lyrics.showsTiming = true }
+                    .disabled(lyrics.timingKey == nil)
+                Button(tr("全部歌曲提前 0.5 秒", "All songs 0.5 s earlier")) { preferences.lyricOffset -= 0.5 }
+                Button(tr("全部歌曲推后 0.5 秒", "All songs 0.5 s later")) { preferences.lyricOffset += 0.5 }
+                Button(tr("全局时间校准归零", "Reset global timing")) { preferences.lyricOffset = 0 }
                     .disabled(preferences.lyricOffset == 0)
                 Divider()
                 Button(tr("听歌足迹与统计…", "Listening History & Stats…")) { model.openHistorySettings() }

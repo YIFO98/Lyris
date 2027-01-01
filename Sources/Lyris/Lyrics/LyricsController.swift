@@ -53,6 +53,13 @@ final class LyricsController {
 
     private(set) var state: State = .idle
     private(set) var track: Track?
+    private(set) var trackGeneration: UInt = 0
+    private(set) var timing = LyricTiming.original
+    private var originalTimingKey: String?
+    var timingKey: String? {
+        guard track != nil, document?.kind == .synced else { return nil }
+        return originalTimingKey
+    }
     private(set) var translation: TranslationStatus = .idle
     private(set) var explanation: LineExplanation?
     /// Main language of the current lyrics, when detected.
@@ -63,8 +70,96 @@ final class LyricsController {
         return nil
     }
 
-    /// The lyrics window's "搜 LRCLIB" sheet is open.
-    var showsManualSearch = false
+    /// Snapshot of the current track's loaded lyrics & manual file identity
+    /// used to guard plain-text and timed adoption previews and prevent stale
+    /// confirmations from overwriting a late-arriving synced draft or externally
+    /// modified/created direct manual file.
+    struct ManualAdoptionBaseline: Equatable, Sendable {
+        let existingState: ManualLyricsSearch.ExistingLyricsState
+        let documentKind: LyricsDocument.Kind?
+        let documentSource: String?
+        let documentSignature: String?
+        let manualOrigin: LyricsDocument.ManualOrigin?
+        /// True when controller state was `.unknown` (e.g. `.failed` or `.loading`),
+        /// an explicit on-disk inspection finished, and confirmed NO direct manual
+        /// file existed for this recording at inspection time.
+        var verifiedNoDirectManual: Bool = false
+
+        var expectedManualDraft: LyricsStore.ExpectedManualDraft? {
+            if let manualOrigin { return .exact(manualOrigin) }
+            if verifiedNoDirectManual { return .absent }
+            switch existingState {
+            case .noneOrUnsynced, .synced:
+                // Any displayed document without a direct `manualOrigin` (LRCLIB,
+                // `.notFound`, borrowed +2 s draft, or cross-era read-only legacy file)
+                // means NO direct manual file exists at `track.editionStorageKey`.
+                return .absent
+            case .unknown:
+                return nil
+            }
+        }
+    }
+
+    func existingLyricsState(for targetTrack: Track) -> ManualLyricsSearch.ExistingLyricsState {
+        guard track == targetTrack else { return .unknown }
+        switch state {
+        case .loaded(let document):
+            return document.kind == .synced ? .synced : .noneOrUnsynced
+        case .notFound:
+            return .noneOrUnsynced
+        case .idle, .loading, .failed:
+            return .unknown
+        }
+    }
+
+    func manualAdoptionBaseline(for targetTrack: Track) -> ManualAdoptionBaseline {
+        let existing = existingLyricsState(for: targetTrack)
+        guard track == targetTrack, case .loaded(let doc) = state else {
+            return ManualAdoptionBaseline(
+                existingState: existing,
+                documentKind: nil,
+                documentSource: nil,
+                documentSignature: nil,
+                manualOrigin: nil
+            )
+        }
+        let body = doc.lines.map { "\($0.time.bitPattern):\($0.text)" }.joined(separator: "\n")
+        let sig = UpdateVerifier.sha256Hex(of: Data(body.utf8))
+        return ManualAdoptionBaseline(
+            existingState: existing,
+            documentKind: doc.kind,
+            documentSource: doc.source,
+            documentSignature: sig,
+            manualOrigin: doc.manualDraftOrigin
+        )
+    }
+
+    /// Reads the current on-disk manual draft directly from the serialized store
+    /// when controller state is `.loading` or `.failed`, so review sheets can
+    /// warn accurately and bind compare-and-swap protection to the actual file.
+    func inspectDiskManualDocument(for targetTrack: Track) async -> LyricsDocument? {
+        await store.manualDocument(for: targetTrack, refreshIndex: true)
+    }
+
+    /// A request from an overlay must not enqueue a second AppKit sheet.
+    private enum Sheet { case search, timing }
+    private var sheet: Sheet?
+
+    var showsManualSearch: Bool {
+        get { sheet == .search }
+        set {
+            guard sheet != .timing else { return }
+            sheet = newValue ? .search : nil
+        }
+    }
+
+    var showsTiming: Bool {
+        get { sheet == .timing }
+        set {
+            guard sheet != .search else { return }
+            sheet = newValue && timingKey != nil ? .timing : nil
+        }
+    }
 
     @ObservationIgnored private let service: LyricsService
     @ObservationIgnored private let lrclib: LRCLIBProvider
@@ -75,8 +170,34 @@ final class LyricsController {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var translationTask: Task<Void, Never>?
     @ObservationIgnored private var explanationTask: Task<Void, Never>?
+    /// Monotonic counter for manual-lyrics adoption submissions so an earlier
+    /// adoption's reload cannot wipe a newer queued adoption's conflict notice.
+    @ObservationIgnored private var adoptionGeneration: UInt64 = 0
+    @ObservationIgnored private var appliedAdoptionTimingIDs: [String: UInt64] = [:]
     /// The lyrics as loaded, before translation.
-    @ObservationIgnored private var original: LyricsDocument?
+    @ObservationIgnored private var original: LyricsDocument? {
+        didSet {
+            originalTimingKey = track.flatMap { target in
+                original.flatMap { LyricTiming.key(for: target, document: $0) }
+            }
+            timing = originalTimingKey.map(preferences.lyricTiming(for:)) ?? .original
+        }
+    }
+
+    /// A translation completing during alignment does not change the draft.
+    /// Replacing the lyrics or switching away and back invalidates the sheet.
+    @discardableResult
+    func setTiming(_ value: LyricTiming, key: String, generation: UInt) -> Bool {
+        guard generation == trackGeneration, timingKey == key else { return false }
+        preferences.saveLyricTiming(value, for: key)
+        timing = value
+        return true
+    }
+
+    func savedTiming(for target: Track, document: LyricsDocument) -> LyricTiming {
+        guard let key = LyricTiming.key(for: target, document: document) else { return .original }
+        return preferences.lyricTiming(for: key)
+    }
 
     init(
         directory: URL,
@@ -120,7 +241,9 @@ final class LyricsController {
         guard newTrack?.editionStorageKey != track?.editionStorageKey
             || newTrack?.lyricsKey != track?.lyricsKey
             || newTrack?.id != track?.id
-            || newTrack?.artist != track?.artist || newTrack?.title != track?.title else { return }
+            || newTrack?.artist != track?.artist || newTrack?.title != track?.title
+            || newTrack?.album != track?.album else { return }
+        trackGeneration &+= 1
         track = newTrack
         load(refresh: false)
     }
@@ -160,22 +283,25 @@ final class LyricsController {
         }
         state = .loading
         let service = service
+        let generation = trackGeneration
         let isAppleMusic = PlayerSource(trackID: track.id) == .appleMusic
         let isPreview = ProcessInfo.processInfo.environment["LYRIS_RENDER_PREVIEWS"] != nil
         task = Task {
             do {
                 var embeddedLyrics: String?
                 if isAppleMusic, !isPreview {
-                    embeddedLyrics = await PlayerBridge(source: .appleMusic)
-                        .readCurrentTrackLyrics(expectedTrackID: track.id)
-                    guard !Task.isCancelled, self.track == track else { return }
+                    embeddedLyrics = await PlayerBridge.$expectedLyricsTrack.withValue(track) {
+                        await PlayerBridge(source: .appleMusic)
+                            .readCurrentTrackLyrics(expectedTrackID: track.id)
+                    }
+                    guard !Task.isCancelled, self.track == track, self.trackGeneration == generation else { return }
                 }
                 let result = try await service.lyrics(
                     for: track,
                     embeddedLyrics: embeddedLyrics,
                     refresh: refresh
                 )
-                guard !Task.isCancelled, self.track == track else { return }
+                guard !Task.isCancelled, self.track == track, self.trackGeneration == generation else { return }
                 switch result {
                 case .found(let document):
                     state = .loaded(document)
@@ -187,7 +313,7 @@ final class LyricsController {
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, self.track == track else { return }
+                guard !Task.isCancelled, self.track == track, self.trackGeneration == generation else { return }
                 state = .failed(Self.message(for: error))
             }
         }
@@ -633,6 +759,11 @@ final class LyricsController {
         PublicBuildPolicy.allowsSupplementalKugouLyrics && preferences.findsLyricsFromSupplementalSources
     }
 
+    var mayTranslateNewImportOnline: Bool {
+        preferences.translationEnabled && !preferences.translationAPIPaused &&
+            preferences.translationEngine.keychainAccount != nil
+    }
+
     /// Searches LRCLIB for words typed by hand, ranking closest hits for `targetTrack`.
     /// Free-text input is sent ONLY to LRCLIB unless the user explicitly opts in
     /// to an enabled, policy-allowed supplemental source (`includeSupplemental`).
@@ -640,20 +771,29 @@ final class LyricsController {
         _ text: String,
         for targetTrack: Track? = nil,
         includeSupplemental: Bool = false
-    ) async throws -> [LyricsSearchHit] {
+    ) async throws -> ManualLyricsSearch.ResultPage {
         let rankingTrack = targetTrack ?? track
+        let generation = trackGeneration
+        guard rankingTrack == track else { throw CancellationError() }
         let useSupplemental = includeSupplemental
             && PublicBuildPolicy.allowsSupplementalKugouLyrics
             && preferences.findsLyricsFromSupplementalSources
         let lrclib = lrclib
         let kugou = kugou
-        guard useSupplemental else {
-            let hits = try await lrclib.hits(matching: text)
-            guard let rankingTrack else { return hits }
-            return LyricsSearchHit.ranked(hits, for: rankingTrack)
+        let searchPrimary: @Sendable () async throws -> ManualLyricsSearch.ResultPage = {
+            try await ManualLyricsSearch.search(text, for: rankingTrack) { [weak self] query in
+                guard let self, await self.trackGeneration == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                return try await lrclib.hits(matching: query)
+            }
         }
-        async let primaryTask: Result<[LyricsSearchHit], Error> = {
-            do { return .success(try await lrclib.hits(matching: text)) }
+        guard useSupplemental else {
+            let page = try await searchPrimary()
+            guard generation == trackGeneration else { throw CancellationError() }
+            return page
+        }
+        async let primaryTask: Result<ManualLyricsSearch.ResultPage, Error> = {
+            do { return .success(try await searchPrimary()) }
             catch { return .failure(error) }
         }()
         async let supplementalTask: Result<[LyricsSearchHit], Error> = {
@@ -663,31 +803,42 @@ final class LyricsController {
         let primary = await primaryTask
         let extra = await supplementalTask
         try Task.checkCancellation()
+        guard generation == trackGeneration else { throw CancellationError() }
         let supplementalStillAllowed = PublicBuildPolicy.allowsSupplementalKugouLyrics
             && preferences.findsLyricsFromSupplementalSources
         let combined: [LyricsSearchHit]
         switch (primary, extra) {
         case (.success(let a), .success(let b)):
-            combined = supplementalStillAllowed ? (a + b) : a
+            combined = supplementalStillAllowed ? (a.hits + b) : a.hits
         case (.success(let a), .failure(let err)):
-            if a.isEmpty, supplementalStillAllowed, !(err is CancellationError) {
+            if a.hits.isEmpty, supplementalStillAllowed, !(err is CancellationError) {
                 throw err
             }
-            combined = a
+            combined = a.hits
         case (.failure(let err), .success(let b)):
             if !supplementalStillAllowed || b.isEmpty { throw err }
             combined = b
         case (.failure(let err), .failure):
             throw err
         }
-        guard let rankingTrack else { return combined }
-        return LyricsSearchHit.ranked(combined, for: rankingTrack)
+        let page = try? primary.get()
+        return ManualLyricsSearch.ResultPage(
+            hits: rankingTrack.map { ManualLyricsSearch.ranked(combined, for: $0) } ?? combined,
+            usedTitleOnly: page?.usedTitleOnly ?? false,
+            fallbackFailed: page?.fallbackFailed ?? false
+        )
     }
 
     /// Keeps a picked search result as the locked song's lyrics, refusing to
-    /// overwrite another song if playback changed while the sheet was open.
+    /// overwrite another song if playback changed while the sheet was open, and
+    /// verifying `expectedBaseline` / on-disk manual bytes before mutating disk.
     @discardableResult
-    func useLyrics(_ hit: LyricsSearchHit, for expectedTrack: Track? = nil) -> Bool {
+    func useLyrics(
+        _ hit: LyricsSearchHit,
+        for expectedTrack: Track? = nil,
+        timing: LyricTiming? = nil,
+        expectedBaseline: ManualAdoptionBaseline? = nil
+    ) -> Bool {
         guard let current = track else { return false }
         if let expectedTrack {
             guard current == expectedTrack else {
@@ -695,17 +846,72 @@ final class LyricsController {
             }
         }
         let targetTrack = expectedTrack ?? current
+        let expectedExisting: LyricsStore.ExpectedManualDraft?
+        if let expectedBaseline {
+            // Never silently drop write preconditions when a baseline was supplied
+            // in `.unknown` state without completing disk verification.
+            guard let precondition = expectedBaseline.expectedManualDraft else {
+                return false
+            }
+            let live = manualAdoptionBaseline(for: targetTrack)
+            if live.existingState != .unknown && live != expectedBaseline {
+                return false
+            }
+            expectedExisting = precondition
+        } else {
+            expectedExisting = nil
+        }
         let key = targetTrack.editionStorageKey
+        let generation = trackGeneration
+        adoptionGeneration &+= 1
+        let adoptionID = adoptionGeneration
         let store = store
+        // The preview and the playing draft can have different timing keys.
+        // Remember the user's manual edit revision before queuing the save, so
+        // manual edits (even returning to the same numeric offset) win over
+        // pending adoptions while a newer queued adoption cleanly supersedes an
+        // earlier queued adoption's timing.
+        let change = timing.flatMap { proposed -> (key: String, revision: UInt64, value: LyricTiming)? in
+            let document = LRCParser.parse(hit.lrc, source: hit.source)
+            guard let key = LyricTiming.key(for: targetTrack, document: document) else { return nil }
+            return (key, preferences.lyricTimingRevision(for: key), proposed)
+        }
         Task {
             do {
-                guard self.track == targetTrack else { return }
-                try await store.saveManualLyrics(hit.lrc, for: key, title: targetTrack.title, artist: targetTrack.artist)
-                if self.track == targetTrack {
-                    load(refresh: false)
+                guard self.track == targetTrack, generation == self.trackGeneration else { return }
+                if let expectedBaseline {
+                    let live = self.manualAdoptionBaseline(for: targetTrack)
+                    guard live.existingState == .unknown || live == expectedBaseline else { return }
                 }
+                try await store.saveManualLyrics(
+                    hit.lrc,
+                    for: key,
+                    title: targetTrack.title,
+                    artist: targetTrack.artist,
+                    expectedExisting: expectedExisting
+                )
+                // Playback may have switched away and back during the disk write.
+                // A later manual correction (even returning to the same numeric
+                // offset) wins over pending adoptions; among consecutive queued
+                // adoptions without intervening manual edits, only a newer
+                // adoption updates the timing (without bumping the manual edit
+                // revision counter).
+                guard self.track == targetTrack, generation == self.trackGeneration else { return }
+                if let change,
+                   preferences.lyricTimingRevision(for: change.key) == change.revision,
+                   adoptionID > (self.appliedAdoptionTimingIDs[change.key] ?? 0) {
+                    self.appliedAdoptionTimingIDs[change.key] = adoptionID
+                    preferences.saveLyricTiming(change.value, for: change.key, manualEdit: false)
+                }
+                // Do not let an earlier queued adoption's reload overwrite a
+                // newer queued adoption's in-flight save or conflict notice.
+                guard self.adoptionGeneration == adoptionID else { return }
+                load(refresh: false)
             } catch {
-                if self.track == targetTrack {
+                if self.track == targetTrack, generation == self.trackGeneration,
+                   self.adoptionGeneration == adoptionID {
+                    task?.cancel()
+                    translationTask?.cancel()
                     state = .failed(tr("保存失败：\(error.localizedDescription)", "Could not save: \(error.localizedDescription)"))
                 }
             }

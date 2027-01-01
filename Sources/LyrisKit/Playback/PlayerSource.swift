@@ -388,7 +388,14 @@ public enum MusicLibraryMatcher {
         guard !wantedTitles.isEmpty else { return false }
         let candidateTitles = keys(candidateTitle, variants: TextNormalizer.titleVariants)
         guard !wantedTitles.isDisjoint(with: candidateTitles) else { return false }
-        return recordingQualifiers(forTitle: candidateTitle) == recordingQualifiers(forTitle: wantedTitle)
+        guard recordingQualifiers(forTitle: candidateTitle) == recordingQualifiers(forTitle: wantedTitle) else {
+            return false
+        }
+        return !TextNormalizer.hasConflictingTitleSubtitle(candidateTitle, wantedTitle)
+            && !TextNormalizer.hasConflictingAliasGuests(
+                title: candidateTitle, artist: "",
+                otherTitle: wantedTitle, otherArtist: ""
+            )
     }
 
     /// Returns true when metadata is strong enough to safely match persisted
@@ -449,6 +456,19 @@ public enum MusicLibraryMatcher {
         guard recordingQualifiers(forTitle: lhsTitle) == recordingQualifiers(forTitle: rhsTitle) else {
             return false
         }
+        guard !TextNormalizer.hasConflictingTitleSubtitle(lhsTitle, rhsTitle) else {
+            return false
+        }
+        guard !TextNormalizer.hasConflictingAliasGuests(
+            title: lhsTitle, artist: lhsArtist, otherTitle: rhsTitle, otherArtist: rhsArtist
+        ) else {
+            return false
+        }
+        guard !TextNormalizer.hasConflictingCreditDisambiguator(
+            title: lhsTitle, artist: lhsArtist, otherTitle: rhsTitle, otherArtist: rhsArtist
+        ) else {
+            return false
+        }
         if !leftArtists.isEmpty, !rightArtists.isEmpty {
             guard !leftArtists.isDisjoint(with: rightArtists) else { return false }
         }
@@ -464,6 +484,52 @@ public enum MusicLibraryMatcher {
         let artistVerified = !leftArtists.isEmpty && !rightArtists.isEmpty
         let durationVerified = lhsDuration > 0 && rhsDuration > 0
         return artistVerified || durationVerified
+    }
+
+    /// A station can report one persistent ID for successive songs. Keep
+    /// the existing recording checks for library transfers, but don't let
+    /// that ID override contradictory metadata on the playing stream.
+    public static func isSamePlayingSong(
+        persistentID lhsPID: String, title lhsTitle: String, artist lhsArtist: String, duration lhsDuration: TimeInterval,
+        asPersistentID rhsPID: String, title rhsTitle: String, artist rhsArtist: String, duration rhsDuration: TimeInterval
+    ) -> Bool {
+        guard isSameRecording(
+            persistentID: lhsPID, title: lhsTitle, artist: lhsArtist, duration: lhsDuration,
+            asPersistentID: rhsPID, title: rhsTitle, artist: rhsArtist, duration: rhsDuration
+        ) else { return false }
+        guard !TextNormalizer.hasConflictingAliasGuests(
+            title: lhsTitle, artist: lhsArtist, otherTitle: rhsTitle, otherArtist: rhsArtist
+        ) else { return false }
+        guard !TextNormalizer.hasConflictingTitleSubtitle(lhsTitle, rhsTitle) else { return false }
+        guard !TextNormalizer.hasConflictingCreditDisambiguator(
+            title: lhsTitle, artist: lhsArtist, otherTitle: rhsTitle, otherArtist: rhsArtist
+        ) else { return false }
+        let id = lhsPID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, id == rhsPID.trimmingCharacters(in: .whitespacesAndNewlines) else { return true }
+        if lhsDuration > 0, rhsDuration > 0, abs(lhsDuration - rhsDuration) > durationTolerance { return false }
+        if !lhsTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !rhsTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !isTitleCandidate(rhsTitle, forTitle: lhsTitle) { return false }
+        if !lhsArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !rhsArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           artistKeys(lhsArtist).isDisjoint(with: artistKeys(rhsArtist)) { return false }
+        return true
+    }
+
+    /// Spotify continues to use the URI. Apple Music can fill fields late,
+    /// and saving the same recording to the library can replace its ID.
+    public static func isSamePlayingSong(_ lhs: Track?, as rhs: Track?) -> Bool {
+        guard let lhs, let rhs else { return lhs == rhs }
+        guard PlayerSource(trackID: lhs.id) == .appleMusic, PlayerSource(trackID: rhs.id) == .appleMusic else {
+            return lhs.id == rhs.id
+        }
+        if lhs == rhs { return true }
+        let a = MusicTrackTarget(track: lhs)
+        let b = MusicTrackTarget(track: rhs)
+        return isSamePlayingSong(
+            persistentID: a.persistentID, title: a.title, artist: a.artist, duration: a.duration,
+            asPersistentID: b.persistentID, title: b.title, artist: b.artist, duration: b.duration
+        )
     }
 
     /// Returns `true` when at least one candidate passes title, edition,
@@ -499,6 +565,19 @@ public enum MusicLibraryMatcher {
             let candidateTitles = keys(candidate.title, variants: TextNormalizer.titleVariants)
             guard !wantedTitles.isDisjoint(with: candidateTitles) else { return false }
             guard recordingQualifiers(forTitle: candidate.title) == wantedQualifiers else {
+                return false
+            }
+            guard !TextNormalizer.hasConflictingTitleSubtitle(candidate.title, title) else {
+                return false
+            }
+            guard !TextNormalizer.hasConflictingAliasGuests(
+                title: title, artist: artist, otherTitle: candidate.title, otherArtist: candidate.artist
+            ) else {
+                return false
+            }
+            guard !TextNormalizer.hasConflictingCreditDisambiguator(
+                title: title, artist: artist, otherTitle: candidate.title, otherArtist: candidate.artist
+            ) else {
                 return false
             }
             if !wantedArtists.isEmpty {
@@ -572,15 +651,38 @@ public enum MusicLibraryMatcher {
         matchingIndices(title: title, artist: artist, duration: duration, among: candidates).first
     }
 
+    /// Read-only fallbacks, most recent first. Only the current rules can
+    /// establish an active recording identity or select a new storage key.
+    enum RecordingQualifierEra {
+        case current, singleClause, extendedAngles, middle, legacy
+    }
+
+    static let legacyQualifierEras: [RecordingQualifierEra] = [.singleClause, .extendedAngles, .middle, .legacy]
+
     /// Normalized recording-edition tags (language version, live, acoustic, remix,
     /// instrumental, cover, demo, custom mixes, or custom version designators like
     /// `(7 ver.)`) so distinct recordings of similar length never cross-match.
     public static func recordingQualifiers(forTitle title: String) -> Set<String> {
+        recordingQualifiers(forTitle: title, era: .current)
+    }
+
+    static func recordingQualifiers(forTitle title: String, includeExtended: Bool) -> Set<String> {
+        recordingQualifiers(forTitle: title, era: includeExtended ? .current : .legacy)
+    }
+
+    static func recordingQualifiers(forTitle title: String, era: RecordingQualifierEra) -> Set<String> {
+        let angleMode: TextNormalizer.AngleBracketMode = switch era {
+        case .current: .current
+        case .singleClause: .singleClause
+        case .extendedAngles: .extendedLegacy
+        case .middle: .shortLegacy
+        case .legacy: .none
+        }
         var tags: Set<String> = []
-        if let lang = TextNormalizer.languageEdition(title) {
+        if let lang = TextNormalizer.languageEdition(title, angleMode: angleMode) {
             tags.insert("lang:\(lang)")
         }
-        if TextNormalizer.hasInstrumentalMarker(title) {
+        if TextNormalizer.hasInstrumentalMarker(title, angleMode: angleMode) {
             tags.insert("instrumental")
         }
         if TextNormalizer.isCoverCredit(title) {
@@ -601,7 +703,7 @@ public enum MusicLibraryMatcher {
             "日文版", "日语版", "中文版", "国语版", "粤语版", "英文版", "英语版", "韩文版", "韩语版",
         ]
         var hasStandaloneExtendedClause = false
-        for rawSegment in TextNormalizer.qualifierSegments(of: simplified) {
+        for rawSegment in TextNormalizer.qualifierSegments(of: simplified, angleMode: angleMode) {
             let foldedSegment = rawSegment.folding(
                 options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
                 locale: Locale(identifier: "en_US_POSIX")
@@ -610,16 +712,11 @@ public enum MusicLibraryMatcher {
             // Split comma/semicolon-grouped qualifiers BEFORE skipping `feat.` so
             // `(feat. Bayside, Live)`, `(Live at East Hall, 2021)`, and
             // `(Bayside Remix, Extended)` keep their non-credit clauses intact.
-            let subClauses = foldedSegment
-                .split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "，" || $0 == "；" })
-                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
+            let subClauses = TextNormalizer.recordingClauses(foldedSegment, mode: angleMode)
             var segmentLiveSpecific: [String]? = nil
             var readingLiveDetails = false
             for trimmed in subClauses {
-                if ["feat.", "feat ", "ft.", "ft ", "featuring ", "with ", "prod.", "prod ", "from "].contains(where: {
-                    trimmed.hasPrefix($0)
-                }) {
+                if TextNormalizer.isCreditOrSourceClause(trimmed, mode: angleMode) {
                     readingLiveDetails = false
                     continue
                 }

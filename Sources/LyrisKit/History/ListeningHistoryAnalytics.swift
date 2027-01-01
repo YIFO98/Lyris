@@ -254,4 +254,55 @@ public enum ListeningHistoryAnalytics {
             displayEnd: end
         )
     }
+
+    /// Which player sources should be offered in the Listening History UI.
+    /// Hides Spotify filter chips and 0% breakdowns when Spotify is neither
+    /// installed on this Mac nor present in any saved listening record.
+    public struct SourceAvailability: Equatable, Sendable {
+        public let showsAppleMusic: Bool
+        public let showsSpotify: Bool
+
+        public init(showsAppleMusic: Bool, showsSpotify: Bool) {
+            self.showsAppleMusic = showsAppleMusic
+            self.showsSpotify = showsSpotify
+        }
+
+        public var availableFilters: [ListeningSourceFilter] {
+            var list: [ListeningSourceFilter] = [.all]
+            if showsAppleMusic { list.append(.appleMusic) }
+            if showsSpotify { list.append(.spotify) }
+            return list
+        }
+
+        public var showsSourceSelector: Bool {
+            showsAppleMusic && showsSpotify
+        }
+
+        public func normalizedFilter(_ current: ListeningSourceFilter) -> ListeningSourceFilter {
+            guard showsSourceSelector else { return .all }
+            switch current {
+            case .all:
+                return .all
+            case .appleMusic:
+                return showsAppleMusic ? .appleMusic : .all
+            case .spotify:
+                return showsSpotify ? .spotify : .all
+            }
+        }
+    }
+
+    public static func sourceAvailability(
+        entries: [ListeningHistoryStore.StoredEntry],
+        appleMusicInstalled: Bool,
+        spotifyInstalled: Bool
+    ) -> SourceAvailability {
+        let hasAppleMusicHistory = entries.contains { $0.record.source == .appleMusic && !$0.record.plays.isEmpty }
+        let hasSpotifyHistory = entries.contains { $0.record.source == .spotify && !$0.record.plays.isEmpty }
+        let showsAppleMusic = appleMusicInstalled || hasAppleMusicHistory
+        let showsSpotify = spotifyInstalled || hasSpotifyHistory
+        if !showsAppleMusic && !showsSpotify {
+            return SourceAvailability(showsAppleMusic: true, showsSpotify: false)
+        }
+        return SourceAvailability(showsAppleMusic: showsAppleMusic, showsSpotify: showsSpotify)
+    }
 }
